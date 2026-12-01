@@ -872,6 +872,70 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
             assert.equal(debLeg.fecha_aplicado, '2026-10-26');
             assert.equal(credLeg.fecha_aplicado, null);
             assert.equal(debLeg.transfer_group_id, credLeg.transfer_group_id);
+
+            // Modo 3 extendido: referencia, concepto, TFB manual y fecha aplicado de contraparte
+            const customPairRes = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-27',
+                    fecha_aplicado: '2026-10-27',
+                    fecha_aplicado_contraparte: '2026-10-28',
+                    documento: '602129979',
+                    documento_contraparte: 'CP-998877',
+                    codigo_transferencia: 'TFB000000000888',
+                    concepto: '2375 A 0613',
+                    concepto_contraparte: 'TRASLADO RECIBIDO DE #2375',
+                    monto: 3850,
+                    aplicar_inmediatamente: true,
+                    aplicar_contraparte: true
+                }
+            });
+            assert.equal(customPairRes.status, 201);
+            assert.equal(customPairRes.data.transfer_group_id, 'TFB000000000888');
+            assert.equal(customPairRes.data.documento_debito, '602129979');
+            assert.equal(customPairRes.data.documento_credito, 'CP-998877');
+            assert.equal(customPairRes.data.aplicado_contraparte, true);
+            const customDeb = mockDb.getState().movimientos_bancarios.find(m => m.id === customPairRes.data.debit_id);
+            const customCred = mockDb.getState().movimientos_bancarios.find(m => m.id === customPairRes.data.credit_id);
+            assert.equal(customDeb.transfer_group_id, 'TFB000000000888');
+            assert.equal(customDeb.documento, '602129979');
+            assert.equal(customDeb.concepto, '2375 A 0613');
+            assert.equal(customDeb.fecha_aplicado, '2026-10-27');
+            assert.equal(customCred.documento, 'CP-998877');
+            assert.equal(customCred.concepto, 'TRASLADO RECIBIDO DE #2375');
+            assert.equal(customCred.fecha_aplicado, '2026-10-28');
+        });
+
+        it('parseAndMatchBankStatement detecta patrones abreviados de 4 dígitos como "2375 A 0613" y "1900 A 2375"', () => {
+            const parsedShort = parseAndMatchBankStatement({
+                rawData: [
+                    ['FECHA', 'DOCUMENTO', 'DESCRIPCION', 'DEBITO', 'CREDITO'],
+                    ['30/11/2026', '602129979', '2375 A 0613', '3850.00', '0'],
+                    ['30/11/2026', '602144944', '1900 A 2375', '0', '33200.00'],
+                    ['30/11/2026', '602146402', 'PIPA COSTA DEL SOL DTE#67687', '42757.49', '0']
+                ],
+                pendientes: [],
+                cuentaId: 10,
+                empresaId: 1,
+                otrasCuentasInternas: [
+                    { id: 11, empresa_id: 1, empresa_codigo: '001', empresa_nombre: 'SIPE', banco_nombre: 'PROMERICA', numero: '10000060000613', nombre: 'CUENTA #0613' },
+                    { id: 12, empresa_id: 1, empresa_codigo: '001', empresa_nombre: 'SIPE', banco_nombre: 'PROMERICA', numero: '10000033001900', nombre: 'CUENTA #1900' }
+                ],
+                movimientosOtrasCuentas: []
+            });
+
+            assert.equal(parsedShort.transacciones[0].transferencia_interna_detectada?.tipo, 'NUMERO_CUENTA_INTERNA');
+            assert.equal(parsedShort.transacciones[0].transferencia_interna_detectada?.cuenta_contraparte_id, 11);
+            assert.equal(parsedShort.transacciones[0].tipo_remesa_codigo, 'TR');
+
+            assert.equal(parsedShort.transacciones[1].transferencia_interna_detectada?.tipo, 'NUMERO_CUENTA_INTERNA');
+            assert.equal(parsedShort.transacciones[1].transferencia_interna_detectada?.cuenta_contraparte_id, 12);
+            assert.equal(parsedShort.transacciones[1].tipo_remesa_codigo, 'TR');
+
+            assert.equal(parsedShort.transacciones[2].transferencia_interna_detectada, null);
         });
     });
 
@@ -905,6 +969,11 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
             assert.ok(concSrc.includes('/bancos/conciliacion/vincular-transferencia-interna'));
             assert.ok(concSrc.includes('es_transferencia_interna'));
             assert.ok(concSrc.includes('transferencia_interna_detectada'));
+            assert.ok(concSrc.includes('cuenta_contraparte_id'));
+            assert.ok(concSrc.includes('documento_contraparte'));
+            assert.ok(concSrc.includes('codigo_transferencia'));
+            assert.ok(concSrc.includes('aplicar_contraparte'));
+            assert.ok(concSrc.includes('isTransferRemesaCode'));
         });
     });
 });

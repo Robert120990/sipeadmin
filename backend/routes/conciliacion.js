@@ -26,6 +26,7 @@ const {
     getReaperturaApproverIds,
     notifyReaperturaEvent,
     generateNextTransferCode,
+    validateManualTransferCode,
     emitBankUpdate
 } = require('../services/bancosIntegrityService');
 const {
@@ -4350,11 +4351,17 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
         direccion_actual,
         fecha,
         fecha_aplicado,
+        fecha_aplicado_contraparte,
         documento,
+        documento_contraparte,
+        codigo_transferencia,
         concepto,
+        concepto_contraparte,
         monto,
         cod_cta,
+        cod_cta_contraparte,
         num_partida,
+        num_partida_contraparte,
         aplicar_inmediatamente = true,
         aplicar_contraparte = false
     } = req.body || {};
@@ -4389,7 +4396,9 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                         fecha,
                         fecha_aplicado,
                         documento,
-                        monto
+                        monto,
+                        ...(documento_contraparte ? { documento_contraparte } : {}),
+                        ...(codigo_transferencia ? { codigo_transferencia } : {})
                     }
                 });
                 if (idem.replayed) return { replayed: true, statusCode: idem.statusCode, body: idem.responseBody };
@@ -4641,7 +4650,13 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
             if (aplicarNow && !dbFechaAplActual) {
                 return abortTx(400, 'La fecha de aplicación no es válida.');
             }
-            const dbFechaAplCp = aplicar_contraparte ? (dbFechaAplActual || dbFecha) : null;
+            let dbFechaAplCp = null;
+            if (aplicar_contraparte) {
+                dbFechaAplCp = parseStrictDBDate(fecha_aplicado_contraparte || dbFechaAplActual || dbFecha);
+                if (!dbFechaAplCp) {
+                    return abortTx(400, 'La fecha de aplicación de la cuenta contraparte no es válida.');
+                }
+            }
 
             const [[ctaActual]] = await conn.query(
                 'SELECT c.id, c.empresa_id, c.numero, c.nombre, c.activa, e.nombre AS empresa_nombre, b.descripcion AS banco_nombre FROM cuentas_bancarias c LEFT JOIN empresas e ON c.empresa_id = e.id LEFT JOIN bancos b ON c.banco_id = b.id WHERE c.id = ? LIMIT 1',
@@ -4669,16 +4684,52 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 return abortTx(423, `Período cerrado hasta ${toDisplayDate(lockCred.lockedDate)} en la cuenta destino.`);
             }
 
-            const transferGroupId = await generateNextTransferCode(conn);
-            const cleanDoc = (String(documento || '').trim() || transferGroupId).slice(0, 100);
+            let transferGroupId = null;
+            if (codigo_transferencia && String(codigo_transferencia).trim()) {
+                const codeCheck = await validateManualTransferCode(conn, codigo_transferencia);
+                if (!codeCheck.ok) {
+                    return abortTx(codeCheck.status || 400, codeCheck.message);
+                }
+                transferGroupId = codeCheck.code;
+            } else {
+                transferGroupId = await generateNextTransferCode(conn);
+            }
+
+            const cleanDocActual = (String(documento || '').trim() || transferGroupId).slice(0, 100);
+            const cleanDocCp = (String(documento_contraparte || '').trim() || cleanDocActual).slice(0, 100);
+            const docDeb = dirActual === 'CARGO' ? cleanDocActual : cleanDocCp;
+            const docCred = dirActual === 'ABONO' ? cleanDocActual : cleanDocCp;
+
             const intercompany = Number(ctaDeb.empresa_id) !== Number(ctaCred.empresa_id);
-            const baseConcept = String(concepto || '').trim().toUpperCase();
-            const conceptoDeb = (baseConcept || `TRANSFERENCIA A ${ctaCred.banco_nombre || ''} #${ctaCred.numero}`).slice(0, 255);
-            const conceptoCred = (baseConcept || `TRANSFERENCIA DE ${ctaDeb.banco_nombre || ''} #${ctaDeb.numero}`).slice(0, 255);
+            const baseConceptActual = String(concepto || '').trim().toUpperCase();
+            const baseConceptCp = String(concepto_contraparte || '').trim().toUpperCase();
+            const fallbackConceptDeb = `TRANSFERENCIA A ${ctaCred.banco_nombre || ''} #${ctaCred.numero}`;
+            const fallbackConceptCred = `TRANSFERENCIA DE ${ctaDeb.banco_nombre || ''} #${ctaDeb.numero}`;
+            const conceptoDeb = (dirActual === 'CARGO'
+                ? (baseConceptActual || fallbackConceptDeb)
+                : (baseConceptCp || baseConceptActual || fallbackConceptDeb)).slice(0, 255);
+            const conceptoCred = (dirActual === 'ABONO'
+                ? (baseConceptActual || fallbackConceptCred)
+                : (baseConceptCp || baseConceptActual || fallbackConceptCred)).slice(0, 255);
+
+            const codCtaActual = cod_cta ? String(cod_cta).trim().slice(0, 50) : null;
+            const codCtaCp = cod_cta_contraparte !== undefined
+                ? (String(cod_cta_contraparte || '').trim().slice(0, 50) || null)
+                : codCtaActual;
+            const codCtaDeb = dirActual === 'CARGO' ? codCtaActual : codCtaCp;
+            const codCtaCred = dirActual === 'ABONO' ? codCtaActual : codCtaCp;
+
+            const numPartidaActual = num_partida ? String(num_partida).trim().slice(0, 50) : null;
+            const numPartidaCp = num_partida_contraparte !== undefined
+                ? (String(num_partida_contraparte || '').trim().slice(0, 50) || null)
+                : numPartidaActual;
+            const numPartidaDeb = dirActual === 'CARGO' ? numPartidaActual : numPartidaCp;
+            const numPartidaCred = dirActual === 'ABONO' ? numPartidaActual : numPartidaCp;
+
             const trDebId = await resolveTrId(ctaDeb.empresa_id, 'CARGO');
             const trCredId = await resolveTrId(ctaCred.empresa_id, 'ABONO');
-            const fpDeb = computeMovementFingerprint({ cuentaBancariaId: ctaDeb.id, fecha: dbFecha, documento: cleanDoc, cargo: parsedMonto, abono: 0, concepto: conceptoDeb });
-            const fpCred = computeMovementFingerprint({ cuentaBancariaId: ctaCred.id, fecha: dbFecha, documento: cleanDoc, cargo: 0, abono: parsedMonto, concepto: conceptoCred });
+            const fpDeb = computeMovementFingerprint({ cuentaBancariaId: ctaDeb.id, fecha: dbFecha, documento: docDeb, cargo: parsedMonto, abono: 0, concepto: conceptoDeb });
+            const fpCred = computeMovementFingerprint({ cuentaBancariaId: ctaCred.id, fecha: dbFecha, documento: docCred, cargo: 0, abono: parsedMonto, concepto: conceptoCred });
 
             const [resDeb] = await conn.query(
                 `INSERT INTO movimientos_bancarios
@@ -4686,7 +4737,7 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                      monto, cargo, abono, tipo_remesa_id, cod_cta, num_partida,
                      created_by, conciliado_by, conciliado_at, transfer_group_id, fingerprint, version)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-                [ctaDeb.empresa_id, ctaDeb.id, dbFecha, fechaAplDeb, cleanDoc, conceptoDeb, parsedMonto, parsedMonto, trDebId, cod_cta || null, num_partida || null, req.user?.id || null, fechaAplDeb ? (req.user?.id || null) : null, fechaAplDeb ? new Date() : null, transferGroupId, fpDeb]
+                [ctaDeb.empresa_id, ctaDeb.id, dbFecha, fechaAplDeb, docDeb, conceptoDeb, parsedMonto, parsedMonto, trDebId, codCtaDeb, numPartidaDeb, req.user?.id || null, fechaAplDeb ? (req.user?.id || null) : null, fechaAplDeb ? new Date() : null, transferGroupId, fpDeb]
             );
             const [resCred] = await conn.query(
                 `INSERT INTO movimientos_bancarios
@@ -4694,7 +4745,7 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                      monto, cargo, abono, tipo_remesa_id, cod_cta, num_partida,
                      created_by, conciliado_by, conciliado_at, transfer_group_id, fingerprint, version)
                  VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-                [ctaCred.empresa_id, ctaCred.id, dbFecha, fechaAplCred, cleanDoc, conceptoCred, parsedMonto, parsedMonto, trCredId, cod_cta || null, num_partida || null, req.user?.id || null, fechaAplCred ? (req.user?.id || null) : null, fechaAplCred ? new Date() : null, transferGroupId, fpCred]
+                [ctaCred.empresa_id, ctaCred.id, dbFecha, fechaAplCred, docCred, conceptoCred, parsedMonto, parsedMonto, trCredId, codCtaCred, numPartidaCred, req.user?.id || null, fechaAplCred ? (req.user?.id || null) : null, fechaAplCred ? new Date() : null, transferGroupId, fpCred]
             );
 
             await recordBankAudit(conn, {
@@ -4704,7 +4755,7 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 accion: 'CREATE_TRANSFER_DEBIT',
                 user: req.user,
                 ipAddress: req.ip,
-                after: { id: resDeb.insertId, transfer_group_id: transferGroupId, intercompany, cargo: parsedMonto, fecha: dbFecha }
+                after: { id: resDeb.insertId, transfer_group_id: transferGroupId, intercompany, cargo: parsedMonto, fecha: dbFecha, documento: docDeb }
             });
             await recordBankAudit(conn, {
                 cuentaBancariaId: ctaCred.id,
@@ -4713,15 +4764,20 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 accion: 'CREATE_TRANSFER_CREDIT',
                 user: req.user,
                 ipAddress: req.ip,
-                after: { id: resCred.insertId, transfer_group_id: transferGroupId, intercompany, abono: parsedMonto, fecha: dbFecha }
+                after: { id: resCred.insertId, transfer_group_id: transferGroupId, intercompany, abono: parsedMonto, fecha: dbFecha, documento: docCred }
             });
 
             const body = {
-                message: `Transferencia interna ${transferGroupId} creada y aplicada en cuenta actual.`,
+                message: dbFechaAplActual
+                    ? `Transferencia interna ${transferGroupId} creada y aplicada en cuenta actual.`
+                    : `Transferencia interna ${transferGroupId} registrada en ambas cuentas.`,
                 modo: cleanModo,
                 transfer_group_id: transferGroupId,
                 debit_id: resDeb.insertId,
                 credit_id: resCred.insertId,
+                documento_debito: docDeb,
+                documento_credito: docCred,
+                aplicado_contraparte: Boolean(dbFechaAplCp),
                 intercompany
             };
             if (idempotencyKey) {

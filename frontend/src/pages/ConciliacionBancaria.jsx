@@ -96,6 +96,61 @@ const formatCruceTipoLabel = (tipo) => {
     return tipo || 'CRUCE';
 };
 
+const isTransferRemesaCode = (cod) => ['TR', 'TRANSFERENCIA', '04'].includes(String(cod || '').trim().toUpperCase());
+
+const detectCounterpartAccountFromText = (text, allCuentas = [], currentCuentaId = null) => {
+    const upper = String(text || '').trim().toUpperCase();
+    if (!upper || !Array.isArray(allCuentas) || allCuentas.length === 0) return null;
+
+    const others = allCuentas.filter(c => c && String(c.id) !== String(currentCuentaId || ''));
+    if (others.length === 0) return null;
+
+    const digitsOnly = upper.replace(/\D+/g, '');
+    const last6Counts = new Map();
+    const last4Map = new Map();
+    for (const c of others) {
+        const d = String(c.numero || '').replace(/\D+/g, '');
+        if (d.length >= 6) {
+            const l6 = d.slice(-6);
+            last6Counts.set(l6, (last6Counts.get(l6) || 0) + 1);
+        }
+        if (d.length >= 4) {
+            const l4 = d.slice(-4);
+            if (!last4Map.has(l4)) last4Map.set(l4, []);
+            last4Map.get(l4).push(c);
+        }
+    }
+
+    if (digitsOnly.length >= 6) {
+        for (const c of others) {
+            const d = String(c.numero || '').replace(/\D+/g, '');
+            if (d.length >= 6 && digitsOnly.includes(d)) return c;
+        }
+        for (const c of others) {
+            const d = String(c.numero || '').replace(/\D+/g, '');
+            if (d.length >= 6) {
+                const l6 = d.slice(-6);
+                if (last6Counts.get(l6) === 1 && digitsOnly.includes(l6)) return c;
+            }
+        }
+    }
+
+    const pairMatch = upper.match(/(?:^|\b(?:DE|DESDE)\s+|#|\b)(\d{4})\s*(?:A|PARA|HACIA|->|\/)\s*#?(\d{4})\b/);
+    if (pairMatch) {
+        for (const tok of [pairMatch[1], pairMatch[2]]) {
+            const hits = last4Map.get(tok) || [];
+            if (hits.length === 1) return hits[0];
+        }
+    }
+
+    for (const m of upper.matchAll(/#(\d{4})\b/g)) {
+        const hits = last4Map.get(m[1]) || [];
+        if (hits.length === 1) return hits[0];
+    }
+
+    return null;
+};
+
 const readFileAsDataUrl = (file, forcePdfMime = false) => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -356,7 +411,19 @@ export default function ConciliacionBancaria() {
         cod_cta: '',
         num_partida: '',
         monto: 0,
-        aplicar_inmediatamente: true
+        aplicar_inmediatamente: true,
+        es_transferencia_interna: false,
+        empresa_contraparte_filter: '',
+        cuenta_contraparte_id: '',
+        movimiento_espejo_id: '',
+        usar_espejo_existente: false,
+        documento_contraparte: '',
+        codigo_transferencia: '',
+        concepto_contraparte: '',
+        cod_cta_contraparte: '',
+        num_partida_contraparte: '',
+        aplicar_contraparte: false,
+        fecha_aplicado_contraparte: todayStr
     });
     const [linkSearchTerm, setLinkSearchTerm] = useState('');
 
@@ -1909,7 +1976,7 @@ export default function ConciliacionBancaria() {
         }
     };
 
-    const handleOpenAssignModal = (row, index) => {
+    const handleOpenAssignModal = (row, index, overrides = null) => {
         setAssignTargetRow(row);
         setAssignTargetIndex(index !== undefined ? index : null);
         setAssignTab('CREAR');
@@ -1929,7 +1996,8 @@ export default function ConciliacionBancaria() {
             }
         }
 
-        const isCargo = row?.tipo === 'CARGO';
+        const effectiveTipo = overrides?.tipo || row?.tipo || 'CARGO';
+        const isCargo = effectiveTipo === 'CARGO';
         const matchingOptions = tiposRemesasCuenta.filter(tr => {
             const cod = String(tr.codigo || tr.id || '').toUpperCase().trim();
             const desc = String(tr.descripcion || '').toUpperCase();
@@ -1941,24 +2009,58 @@ export default function ConciliacionBancaria() {
         const fallbackCod = isCargo
             ? (matchingOptions.some(o => (o.codigo || o.id) === 'NC') ? 'NC' : (matchingOptions[0]?.codigo || matchingOptions[0]?.id || 'NC'))
             : (matchingOptions.some(o => (o.codigo || o.id) === 'RM') ? 'RM' : (matchingOptions[0]?.codigo || matchingOptions[0]?.id || 'RM'));
-        const chosenCod = row?.tipo_remesa_codigo || fallbackCod;
+        const chosenCod = overrides?.tipo_remesa_codigo || row?.tipo_remesa_codigo || fallbackCod;
         const matchedRemesa = tiposRemesasCuenta.find(tr =>
+            (overrides?.tipo_remesa_id && String(tr.id) === String(overrides.tipo_remesa_id)) ||
             (row?.tipo_remesa_id && String(tr.id) === String(row.tipo_remesa_id)) ||
             String(tr.codigo || tr.id || '').toUpperCase() === String(chosenCod).toUpperCase()
         );
 
+        const baseConcepto = row?.concepto_limpio || row?.conceptoSugerido || row?.descripcion || '';
+        const det = row?.transferencia_interna_detectada || null;
+        const detectedFromText = det?.cuenta_contraparte_id
+            ? null
+            : detectCounterpartAccountFromText(baseConcepto, cuentas, selectedCuentaId);
+        const suggestedCounterpartId = det?.cuenta_contraparte_id
+            ? String(det.cuenta_contraparte_id)
+            : (detectedFromText?.id ? String(detectedFromText.id) : '');
+        const hasEspejoId = det?.tipo === 'ESPEJO_OTRA_CUENTA' && det?.movimiento_espejo_id;
+        const isTransferSelected = overrides?.es_transferencia_interna !== undefined
+            ? Boolean(overrides.es_transferencia_interna)
+            : (isTransferRemesaCode(chosenCod) || Boolean(det?.cuenta_contraparte_id));
+        const finalCod = overrides?.tipo_remesa_codigo
+            ? overrides.tipo_remesa_codigo
+            : (isTransferSelected && !isTransferRemesaCode(chosenCod)
+                ? (matchingOptions.find(o => isTransferRemesaCode(o.codigo || o.id))?.codigo || chosenCod)
+                : chosenCod);
+        const finalRemesaMatch = tiposRemesasCuenta.find(tr =>
+            String(tr.codigo || tr.id || '').toUpperCase() === String(finalCod).toUpperCase()
+        ) || matchedRemesa;
+
         setAssignFormData({
-            tipo: row?.tipo || 'CARGO',
-            tipo_remesa_id: row?.tipo_remesa_id || matchedRemesa?.id || null,
-            tipo_remesa_codigo: chosenCod,
+            tipo: effectiveTipo,
+            tipo_remesa_id: overrides?.tipo_remesa_id !== undefined ? overrides.tipo_remesa_id : (finalRemesaMatch?.id || row?.tipo_remesa_id || null),
+            tipo_remesa_codigo: finalCod,
             fecha: ymdFecha,
             fecha_aplicado: ymdFecha || todayStr,
             documento: row?.documento || '',
-            concepto: row?.concepto_limpio || row?.conceptoSugerido || row?.descripcion || '',
+            concepto: baseConcepto,
             cod_cta: row?.cod_cta || '',
             num_partida: row?.num_partida || '',
             monto: Number(row?.monto || 0),
-            aplicar_inmediatamente: true
+            aplicar_inmediatamente: true,
+            es_transferencia_interna: Boolean(isTransferSelected),
+            empresa_contraparte_filter: '',
+            cuenta_contraparte_id: suggestedCounterpartId,
+            movimiento_espejo_id: hasEspejoId ? String(det.movimiento_espejo_id) : '',
+            usar_espejo_existente: Boolean(hasEspejoId),
+            documento_contraparte: '',
+            codigo_transferencia: '',
+            concepto_contraparte: '',
+            cod_cta_contraparte: '',
+            num_partida_contraparte: '',
+            aplicar_contraparte: false,
+            fecha_aplicado_contraparte: ymdFecha || todayStr
         });
         setLinkSearchTerm(row?.documento || '');
         setShowAssignModal(true);
@@ -1988,7 +2090,19 @@ export default function ConciliacionBancaria() {
             cod_cta: '',
             num_partida: '',
             monto: '',
-            aplicar_inmediatamente: true
+            aplicar_inmediatamente: true,
+            es_transferencia_interna: false,
+            empresa_contraparte_filter: '',
+            cuenta_contraparte_id: '',
+            movimiento_espejo_id: '',
+            usar_espejo_existente: false,
+            documento_contraparte: '',
+            codigo_transferencia: '',
+            concepto_contraparte: '',
+            cod_cta_contraparte: '',
+            num_partida_contraparte: '',
+            aplicar_contraparte: false,
+            fecha_aplicado_contraparte: todayStr
         });
         setLinkSearchTerm('');
         setShowAssignModal(true);
@@ -2006,22 +2120,90 @@ export default function ConciliacionBancaria() {
             return;
         }
 
+        const isInternalTransfer = isTransferRemesaCode(assignFormData.tipo_remesa_codigo) && Boolean(assignFormData.es_transferencia_interna);
+        if (isInternalTransfer) {
+            if (!assignFormData.cuenta_contraparte_id) {
+                addToast(
+                    assignFormData.tipo === 'CARGO'
+                        ? 'Selecciona la cuenta destino para la transferencia interna'
+                        : 'Selecciona la cuenta origen para la transferencia interna',
+                    'warning'
+                );
+                return;
+            }
+            if (String(assignFormData.cuenta_contraparte_id) === String(selectedCuentaId)) {
+                addToast('La cuenta origen y la cuenta destino no pueden ser la misma', 'warning');
+                return;
+            }
+        }
+
         setSubmitting(true);
         try {
-            const res = await api.post('/bancos/conciliacion/crear-y-aplicar', {
-                cuenta_bancaria_id: selectedCuentaId,
-                ...assignFormData,
-                concepto_limpio: assignFormData.concepto || null,
-                tipo_remesa_id: assignFormData.tipo_remesa_id || null,
-                cod_cta: assignFormData.cod_cta || null,
-                num_partida: assignFormData.num_partida || null
-            }, {
-                headers: { 'X-Idempotency-Key': makeIdempotencyKey() }
-            });
-            addToast(res.data.message || 'Movimiento procesado y guardado', 'success');
+            let res;
+            if (isInternalTransfer) {
+                const useMirror = Boolean(assignFormData.usar_espejo_existente && assignFormData.movimiento_espejo_id);
+                const payload = useMirror
+                    ? {
+                        modo: 'CREAR_Y_VINCULAR_ESPEJO',
+                        cuenta_bancaria_id: Number(selectedCuentaId),
+                        movimiento_contraparte_id: Number(assignFormData.movimiento_espejo_id),
+                        fecha: assignFormData.fecha,
+                        fecha_aplicado: assignFormData.aplicar_inmediatamente ? (assignFormData.fecha_aplicado || assignFormData.fecha || todayStr) : null,
+                        documento: assignFormData.documento || '',
+                        concepto: assignFormData.concepto || '',
+                        cod_cta: assignFormData.cod_cta || null,
+                        num_partida: assignFormData.num_partida || null,
+                        aplicar_inmediatamente: Boolean(assignFormData.aplicar_inmediatamente)
+                    }
+                    : {
+                        modo: 'CREAR_PAR_COMPLETO',
+                        cuenta_bancaria_id: Number(selectedCuentaId),
+                        cuenta_contraparte_id: Number(assignFormData.cuenta_contraparte_id),
+                        direccion_actual: assignFormData.tipo,
+                        fecha: assignFormData.fecha,
+                        fecha_aplicado: assignFormData.aplicar_inmediatamente ? (assignFormData.fecha_aplicado || assignFormData.fecha || todayStr) : null,
+                        fecha_aplicado_contraparte: assignFormData.aplicar_contraparte
+                            ? (assignFormData.fecha_aplicado_contraparte || assignFormData.fecha_aplicado || assignFormData.fecha || todayStr)
+                            : null,
+                        documento: assignFormData.documento || '',
+                        documento_contraparte: assignFormData.documento_contraparte || '',
+                        codigo_transferencia: assignFormData.codigo_transferencia || '',
+                        concepto: assignFormData.concepto || '',
+                        concepto_contraparte: assignFormData.concepto_contraparte || '',
+                        monto: Number(assignFormData.monto),
+                        cod_cta: assignFormData.cod_cta || null,
+                        cod_cta_contraparte: assignFormData.cod_cta_contraparte || undefined,
+                        num_partida: assignFormData.num_partida || null,
+                        num_partida_contraparte: assignFormData.num_partida_contraparte || undefined,
+                        aplicar_inmediatamente: Boolean(assignFormData.aplicar_inmediatamente),
+                        aplicar_contraparte: Boolean(assignFormData.aplicar_contraparte)
+                    };
+                res = await api.post('/bancos/conciliacion/vincular-transferencia-interna', payload, {
+                    headers: { 'X-Idempotency-Key': makeIdempotencyKey() }
+                });
+                addToast(res.data?.message || 'Transferencia interna registrada exitosamente', 'success');
+            } else {
+                res = await api.post('/bancos/conciliacion/crear-y-aplicar', {
+                    cuenta_bancaria_id: selectedCuentaId,
+                    ...assignFormData,
+                    concepto_limpio: assignFormData.concepto || null,
+                    tipo_remesa_id: assignFormData.tipo_remesa_id || null,
+                    cod_cta: assignFormData.cod_cta || null,
+                    num_partida: assignFormData.num_partida || null
+                }, {
+                    headers: { 'X-Idempotency-Key': makeIdempotencyKey() }
+                });
+                addToast(res.data.message || 'Movimiento procesado y guardado', 'success');
+            }
 
             if (parsedExtract && assignTargetIndex !== null) {
                 const updatedTx = [...parsedExtract.transacciones];
+                const cpAcc = isInternalTransfer
+                    ? cuentas.find(c => String(c.id) === String(assignFormData.cuenta_contraparte_id))
+                    : null;
+                const localCreatedId = isInternalTransfer
+                    ? (res.data?.movimiento_id || (assignFormData.tipo === 'CARGO' ? res.data?.debit_id : res.data?.credit_id))
+                    : res.data.id;
                 updatedTx[assignTargetIndex] = {
                     ...updatedTx[assignTargetIndex],
                     procesado: true,
@@ -2030,8 +2212,19 @@ export default function ConciliacionBancaria() {
                     tipo_remesa_codigo: assignFormData.tipo_remesa_codigo,
                     cod_cta: assignFormData.cod_cta || null,
                     num_partida: assignFormData.num_partida || null,
+                    ...(isInternalTransfer ? {
+                        transferencia_interna_detectada: {
+                            tipo: 'VINCULADA',
+                            transfer_group_id: res.data?.transfer_group_id || null,
+                            cuenta_contraparte_id: cpAcc ? Number(cpAcc.id) : Number(assignFormData.cuenta_contraparte_id),
+                            banco_nombre: cpAcc?.banco_nombre || '',
+                            numero_cuenta: cpAcc?.numero || '',
+                            empresa_nombre: cpAcc?.empresa_nombre || '',
+                            motivo: `Vinculada (${res.data?.transfer_group_id || 'TFB'}) con ${cpAcc?.banco_nombre || ''} #${cpAcc?.numero || ''}`.trim()
+                        }
+                    } : {}),
                     match: {
-                        id: res.data.id,
+                        id: localCreatedId,
                         origen_tipo: 'MOV',
                         documento: assignFormData.documento,
                         concepto: assignFormData.concepto,
@@ -2040,6 +2233,11 @@ export default function ConciliacionBancaria() {
                     }
                 };
                 setParsedExtract({ ...parsedExtract, transacciones: updatedTx });
+                setSelectedExtractIndices(prev => {
+                    const next = new Set(prev);
+                    next.delete(assignTargetIndex);
+                    return next;
+                });
             }
 
             setShowAssignModal(false);
@@ -4437,10 +4635,17 @@ export default function ConciliacionBancaria() {
                                                                 onChange={e => {
                                                                     const cod = e.target.value;
                                                                     const tr = tiposRemesasCuenta.find(r => String(r.codigo || r.id) === String(cod));
-                                                                    updateExtractRowClassification(idx, {
+                                                                    const nextPatch = {
                                                                         tipo_remesa_codigo: cod,
                                                                         tipo_remesa_id: tr?.id || null
-                                                                    });
+                                                                    };
+                                                                    updateExtractRowClassification(idx, nextPatch);
+                                                                    if (isTransferRemesaCode(cod)) {
+                                                                        handleOpenAssignModal({ ...t, ...nextPatch }, idx, {
+                                                                            ...nextPatch,
+                                                                            es_transferencia_interna: true
+                                                                        });
+                                                                    }
                                                                 }}
                                                                 style={{ height: '26px', fontSize: '0.72rem', padding: '0 0.35rem', width: '78px' }}
                                                             >
@@ -4538,6 +4743,17 @@ export default function ConciliacionBancaria() {
                                                                         title="Crear transferencia interna en ambas cuentas (aplicada aquí y pendiente en contraparte)"
                                                                     >
                                                                         <ArrowRightLeft size={12} /> Crear Transf.
+                                                                    </button>
+                                                                )}
+                                                                {isTransferRemesaCode(t.tipo_remesa_codigo) && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenAssignModal(t, idx, { es_transferencia_interna: true })}
+                                                                        className="btn-secondary"
+                                                                        style={{ padding: '4px 8px', fontSize: '0.71rem', borderColor: 'rgba(139, 92, 246, 0.55)', color: '#c4b5fd', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                                                                        title="Configurar cuenta destino/origen, referencia y detalles de transferencia"
+                                                                    >
+                                                                        <ArrowRightLeft size={12} /> Destino / Ref
                                                                     </button>
                                                                 )}
                                                                 <button
@@ -4973,7 +5189,25 @@ export default function ConciliacionBancaria() {
                                         onChange={e => {
                                             const cod = e.target.value;
                                             const tr = opcionesTipoRemesa.find(o => String(o.codigo || o.id) === String(cod));
-                                            setAssignFormData({ ...assignFormData, tipo_remesa_codigo: cod, tipo_remesa_id: tr?.id || null });
+                                            const isTr = isTransferRemesaCode(cod);
+                                            setAssignFormData(prev => {
+                                                let nextCpId = prev.cuenta_contraparte_id;
+                                                if (isTr && !nextCpId) {
+                                                    const autoMatch = detectCounterpartAccountFromText(
+                                                        prev.concepto || assignTargetRow?.descripcion || '',
+                                                        cuentas,
+                                                        selectedCuentaId
+                                                    );
+                                                    if (autoMatch?.id) nextCpId = String(autoMatch.id);
+                                                }
+                                                return {
+                                                    ...prev,
+                                                    tipo_remesa_codigo: cod,
+                                                    tipo_remesa_id: tr?.id || null,
+                                                    es_transferencia_interna: isTr,
+                                                    cuenta_contraparte_id: nextCpId
+                                                };
+                                            });
                                         }}
                                         style={{ width: '100%', height: '36px', borderRadius: 'var(--border-radius)', fontSize: '0.825rem' }}
                                     >
@@ -5067,6 +5301,228 @@ export default function ConciliacionBancaria() {
                                 </div>
                             </div>
 
+                            {isTransferRemesaCode(assignFormData.tipo_remesa_codigo) && (() => {
+                                const cpAccountsFiltered = sortCuentas(
+                                    cuentas.filter(c =>
+                                        String(c.id) !== String(selectedCuentaId) &&
+                                        (!assignFormData.empresa_contraparte_filter || String(c.empresa_codigo || c.empresa_id) === String(assignFormData.empresa_contraparte_filter))
+                                    )
+                                );
+                                const selectedCpAcc = cuentas.find(c => String(c.id) === String(assignFormData.cuenta_contraparte_id));
+                                const currentAccObj = cuentas.find(c => String(c.id) === String(selectedCuentaId));
+                                const isIntercompany = Boolean(
+                                    selectedCpAcc && currentAccObj &&
+                                    Number(selectedCpAcc.empresa_id) !== Number(currentAccObj.empresa_id)
+                                );
+                                const originAcc = assignFormData.tipo === 'CARGO' ? currentAccObj : selectedCpAcc;
+                                const destAcc = assignFormData.tipo === 'CARGO' ? selectedCpAcc : currentAccObj;
+                                const hasValidEspejo = Boolean(
+                                    assignFormData.movimiento_espejo_id &&
+                                    assignTargetRow?.transferencia_interna_detectada?.cuenta_contraparte_id &&
+                                    String(assignFormData.cuenta_contraparte_id) === String(assignTargetRow.transferencia_interna_detectada.cuenta_contraparte_id)
+                                );
+
+                                return (
+                                    <div style={{
+                                        padding: '0.75rem 0.9rem',
+                                        borderRadius: 'var(--border-radius)',
+                                        background: 'rgba(139, 92, 246, 0.08)',
+                                        border: '1px solid rgba(139, 92, 246, 0.35)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '0.7rem'
+                                    }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 700, color: '#ddd6fe', cursor: 'pointer', userSelect: 'none' }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={Boolean(assignFormData.es_transferencia_interna)}
+                                                    onChange={e => setAssignFormData(prev => ({ ...prev, es_transferencia_interna: e.target.checked }))}
+                                                    style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                                                />
+                                                <ArrowRightLeft size={14} color="#c4b5fd" />
+                                                <span>Transferencia entre cuentas internas (vincular cuenta destino / origen)</span>
+                                            </label>
+                                            {assignFormData.es_transferencia_interna && isIntercompany && (
+                                                <span style={{
+                                                    fontSize: '0.72rem',
+                                                    padding: '0.15rem 0.45rem',
+                                                    borderRadius: '4px',
+                                                    fontWeight: 700,
+                                                    background: 'rgba(59, 130, 246, 0.2)',
+                                                    color: '#93c5fd',
+                                                    border: '1px solid rgba(59, 130, 246, 0.4)'
+                                                }}>
+                                                    Inter-Empresa
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        {assignFormData.es_transferencia_interna && (
+                                            <>
+                                                <div style={{
+                                                    padding: '0.45rem 0.65rem',
+                                                    borderRadius: '6px',
+                                                    background: 'rgba(15, 23, 42, 0.45)',
+                                                    border: '1px solid rgba(255,255,255,0.08)',
+                                                    display: 'flex',
+                                                    flexWrap: 'wrap',
+                                                    alignItems: 'center',
+                                                    gap: '0.45rem 0.75rem',
+                                                    fontSize: '0.76rem'
+                                                }}>
+                                                    <span style={{ color: '#f87171', fontWeight: 700 }}>
+                                                        Origen (Débito −): {originAcc ? `${originAcc.banco_nombre || ''} #${originAcc.numero}` : 'Seleccione cuenta origen'}
+                                                    </span>
+                                                    <span style={{ color: '#c4b5fd', fontWeight: 700 }}>→</span>
+                                                    <span style={{ color: '#34d399', fontWeight: 700 }}>
+                                                        Destino (Crédito +): {destAcc ? `${destAcc.banco_nombre || ''} #${destAcc.numero}` : 'Seleccione cuenta destino'}
+                                                    </span>
+                                                </div>
+
+                                                {hasValidEspejo && (
+                                                    <div style={{
+                                                        padding: '0.45rem 0.65rem',
+                                                        borderRadius: '6px',
+                                                        background: 'rgba(124, 58, 237, 0.14)',
+                                                        border: '1px solid rgba(167, 139, 250, 0.35)',
+                                                        display: 'flex',
+                                                        justifyContent: 'space-between',
+                                                        alignItems: 'center',
+                                                        flexWrap: 'wrap',
+                                                        gap: '0.5rem',
+                                                        fontSize: '0.75rem'
+                                                    }}>
+                                                        <span style={{ color: '#ede9fe' }}>
+                                                            Se detectó movimiento espejo #{assignFormData.movimiento_espejo_id} ({assignTargetRow?.transferencia_interna_detectada?.movimiento_espejo_fecha || ''}) en esta cuenta contraparte.
+                                                        </span>
+                                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', userSelect: 'none', fontWeight: 600 }}>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={Boolean(assignFormData.usar_espejo_existente)}
+                                                                onChange={e => setAssignFormData(prev => ({ ...prev, usar_espejo_existente: e.target.checked }))}
+                                                                style={{ width: '16px', height: '16px' }}
+                                                            />
+                                                            <span>Vincular con espejo existente</span>
+                                                        </label>
+                                                    </div>
+                                                )}
+
+                                                <div className="form-grid form-grid-2" style={{ gap: '0.7rem' }}>
+                                                    <div>
+                                                        <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
+                                                            Empresa {assignFormData.tipo === 'CARGO' ? 'Destino' : 'Origen'} (filtro):
+                                                        </label>
+                                                        <select
+                                                            value={assignFormData.empresa_contraparte_filter || ''}
+                                                            onChange={e => setAssignFormData(prev => ({ ...prev, empresa_contraparte_filter: e.target.value }))}
+                                                            style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
+                                                        >
+                                                            <option value="">Todas las empresas</option>
+                                                            {empresas.map(emp => (
+                                                                <option key={emp.id || emp.codigo} value={emp.codigo || emp.id}>
+                                                                    {emp.nombre}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+
+                                                    <div>
+                                                        <label style={{ fontSize: '0.76rem', color: assignFormData.tipo === 'CARGO' ? '#34d399' : '#f87171', fontWeight: 700, marginBottom: '0.2rem', display: 'block' }}>
+                                                            {assignFormData.tipo === 'CARGO' ? 'Cuenta Destino (Acreditar +) *:' : 'Cuenta Origen (Debitar −) *:'}
+                                                        </label>
+                                                        <select
+                                                            required
+                                                            value={assignFormData.cuenta_contraparte_id || ''}
+                                                            onChange={e => setAssignFormData(prev => ({ ...prev, cuenta_contraparte_id: e.target.value }))}
+                                                            style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
+                                                        >
+                                                            <option value="">
+                                                                {assignFormData.tipo === 'CARGO' ? 'Seleccione cuenta destino...' : 'Seleccione cuenta origen...'}
+                                                            </option>
+                                                            {cpAccountsFiltered.map(c => (
+                                                                <option key={c.id} value={c.id}>
+                                                                    {formatCuentaLabel(c)}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+
+                                                    {!(assignFormData.usar_espejo_existente && hasValidEspejo) && (
+                                                        <>
+                                                            <div>
+                                                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
+                                                                    Referencia Contraparte (opcional):
+                                                                </label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={assignFormData.documento_contraparte || ''}
+                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, documento_contraparte: e.target.value.toUpperCase() }))}
+                                                                    placeholder={assignFormData.documento ? `Por defecto: ${assignFormData.documento}` : 'Igual que Doc principal'}
+                                                                    style={{ width: '100%', height: '36px', fontFamily: 'monospace', textTransform: 'uppercase', fontSize: '0.825rem' }}
+                                                                />
+                                                            </div>
+
+                                                            <div>
+                                                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
+                                                                    Correlativo Transferencia TFB (opcional):
+                                                                </label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={assignFormData.codigo_transferencia || ''}
+                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, codigo_transferencia: e.target.value.toUpperCase() }))}
+                                                                    placeholder="Automático (TFB...)"
+                                                                    style={{ width: '100%', height: '36px', fontFamily: 'monospace', textTransform: 'uppercase', fontSize: '0.825rem' }}
+                                                                />
+                                                            </div>
+
+                                                            <div className="span-2">
+                                                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
+                                                                    Concepto en Cuenta {assignFormData.tipo === 'CARGO' ? 'Destino' : 'Origen'} (opcional):
+                                                                </label>
+                                                                <input
+                                                                    type="text"
+                                                                    value={assignFormData.concepto_contraparte || ''}
+                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, concepto_contraparte: e.target.value.toUpperCase() }))}
+                                                                    placeholder={assignFormData.concepto ? `Por defecto: ${assignFormData.concepto}` : 'Igual que concepto principal'}
+                                                                    style={{ width: '100%', height: '36px', textTransform: 'uppercase', fontSize: '0.825rem' }}
+                                                                />
+                                                            </div>
+                                                        </>
+                                                    )}
+                                                </div>
+
+                                                {!(assignFormData.usar_espejo_existente && hasValidEspejo) && (
+                                                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem', paddingTop: '0.15rem' }}>
+                                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={Boolean(assignFormData.aplicar_contraparte)}
+                                                                onChange={e => setAssignFormData(prev => ({ ...prev, aplicar_contraparte: e.target.checked }))}
+                                                                style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                                                            />
+                                                            <span>Conciliar también en cuenta {assignFormData.tipo === 'CARGO' ? 'destino' : 'origen'}</span>
+                                                        </label>
+                                                        {assignFormData.aplicar_contraparte && (
+                                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                                                                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Fecha aplicado contraparte:</span>
+                                                                <input
+                                                                    type="date"
+                                                                    value={assignFormData.fecha_aplicado_contraparte || assignFormData.fecha_aplicado || assignFormData.fecha || todayStr}
+                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, fecha_aplicado_contraparte: e.target.value }))}
+                                                                    style={{ width: '145px', height: '34px', fontSize: '0.8rem' }}
+                                                                    required
+                                                                />
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
+                                );
+                            })()}
+
                             <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.65rem', borderRadius: 'var(--border-radius)', border: '1px solid var(--border)' }}>
                                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
                                     <input
@@ -5086,7 +5542,12 @@ export default function ConciliacionBancaria() {
                                     Cancelar
                                 </button>
                                 <button type="submit" disabled={submitting} className="btn-primary" style={{ flex: '2 1 160px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', fontWeight: '700' }}>
-                                    <Check size={16} /> {submitting ? 'Guardando...' : 'Guardar y Conciliar'}
+                                    <Check size={16} />{' '}
+                                    {submitting
+                                        ? 'Guardando...'
+                                        : (isTransferRemesaCode(assignFormData.tipo_remesa_codigo) && assignFormData.es_transferencia_interna
+                                            ? (assignFormData.aplicar_inmediatamente ? 'Crear y Conciliar Transferencia' : 'Crear Transferencia Interna')
+                                            : (assignFormData.aplicar_inmediatamente ? 'Guardar y Conciliar' : 'Guardar Movimiento'))}
                                 </button>
                             </div>
                         </form>

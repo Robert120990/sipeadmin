@@ -2539,7 +2539,7 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
     }
 
     // 3. Sin cruce ni espejo: detectar si la descripción menciona otra cuenta bancaria interna
-    if (!tx.match && Array.isArray(otrasCuentasInternas) && otrasCuentasInternas.length > 0 && descDigits.length >= 6) {
+    if (!tx.match && Array.isArray(otrasCuentasInternas) && otrasCuentasInternas.length > 0 && descDigits.length >= 4) {
         const last6Map = uniqueLast6Map || (() => {
             const counts = new Map();
             for (const c of otrasCuentasInternas) {
@@ -2552,6 +2552,33 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
             return counts;
         })();
 
+        const last4EntriesMap = new Map();
+        for (const c of otrasCuentasInternas) {
+            if (cuentaId && Number(c.id) === Number(cuentaId)) continue;
+            const d = extractAccountDigits(c.numero);
+            if (d.length >= 4) {
+                const l4 = d.slice(-4);
+                if (!last4EntriesMap.has(l4)) last4EntriesMap.set(l4, []);
+                last4EntriesMap.get(l4).push(c);
+            }
+        }
+
+        const buildCuentaInternaHit = (c, confianza) => ({
+            tipo: 'NUMERO_CUENTA_INTERNA',
+            confianza,
+            transfer_group_id: null,
+            cuenta_contraparte_id: Number(c.id),
+            empresa_id: Number(c.empresa_id || 0),
+            empresa_codigo: c.empresa_codigo || '',
+            empresa_nombre: c.empresa_nombre || '',
+            banco_nombre: c.banco_nombre || '',
+            numero_cuenta: c.numero || '',
+            cuenta_nombre: c.nombre || '',
+            intercompany: Boolean(empresaId && c.empresa_id && Number(c.empresa_id) !== Number(empresaId)),
+            movimiento_espejo_id: null,
+            motivo: `Menciona cuenta interna ${c.banco_nombre || ''} #${c.numero} (${c.empresa_nombre || c.nombre || ''})`.trim()
+        });
+
         for (const c of otrasCuentasInternas) {
             if (cuentaId && Number(c.id) === Number(cuentaId)) continue;
             const cDigits = extractAccountDigits(c.numero);
@@ -2561,21 +2588,29 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
             const uniqueLast6Match = !fullMatch && hasTransferKw && last6Map.get(last6) === 1 && descDigits.includes(last6);
 
             if (fullMatch || uniqueLast6Match) {
-                return {
-                    tipo: 'NUMERO_CUENTA_INTERNA',
-                    confianza: fullMatch ? 'ALTA' : 'MEDIA',
-                    transfer_group_id: null,
-                    cuenta_contraparte_id: Number(c.id),
-                    empresa_id: Number(c.empresa_id || 0),
-                    empresa_codigo: c.empresa_codigo || '',
-                    empresa_nombre: c.empresa_nombre || '',
-                    banco_nombre: c.banco_nombre || '',
-                    numero_cuenta: c.numero || '',
-                    cuenta_nombre: c.nombre || '',
-                    intercompany: Boolean(empresaId && c.empresa_id && Number(c.empresa_id) !== Number(empresaId)),
-                    movimiento_espejo_id: null,
-                    motivo: `Menciona cuenta interna ${c.banco_nombre || ''} #${c.numero} (${c.empresa_nombre || c.nombre || ''})`.trim()
-                };
+                return buildCuentaInternaHit(c, fullMatch ? 'ALTA' : 'MEDIA');
+            }
+        }
+
+        // Patrones abreviados de transferencia interna por últimos 4 dígitos (ej: "2375 A 0613", "1900 A 2375", "DE #2375 PARA #0613")
+        const shortPairMatch = txDescUpper.match(/(?:^|\b(?:DE|DESDE)\s+|#|\b)(\d{4})\s*(?:A|PARA|HACIA|->|\/)\s*#?(\d{4})\b/);
+        if (shortPairMatch) {
+            const pairTokens = [shortPairMatch[1], shortPairMatch[2]];
+            for (const tok of pairTokens) {
+                const hits = last4EntriesMap.get(tok) || [];
+                if (hits.length === 1) {
+                    return buildCuentaInternaHit(hits[0], 'MEDIA');
+                }
+            }
+        }
+
+        if (hasTransferKw) {
+            const hash4Matches = [...txDescUpper.matchAll(/#(\d{4})\b/g)];
+            for (const hm of hash4Matches) {
+                const hits = last4EntriesMap.get(hm[1]) || [];
+                if (hits.length === 1) {
+                    return buildCuentaInternaHit(hits[0], 'MEDIA');
+                }
             }
         }
     }
