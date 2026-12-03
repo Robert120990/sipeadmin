@@ -159,3 +159,164 @@ describe('Consulta de Pedidos (RRS) - Helpers y Contratos', () => {
         });
     });
 });
+
+describe('Consulta de Pedidos (ADM-0023) - Filtros, búsqueda y ordenamiento por columna', () => {
+    const sampleOrders = [
+        {
+            id: 101,
+            numero: '30253417',
+            estacion_nombre: 'Shell Poliedro',
+            id_estacion: '016',
+            fecha: '2026-12-03',
+            estado: 'VISTO',
+            p_diesel: 2000,
+            p_regular: 4000,
+            p_super: 2500,
+            p_ion: 0,
+            total_galones: 8500,
+            forma_pago: 'SHELL EL POLIEDRO $39,783.38',
+            documento: 'DOC-9001',
+            observacion: 'Entrega mañana',
+            ncr_numero: ''
+        },
+        {
+            id: 102,
+            numero: '30253414',
+            estacion_nombre: 'Puma La Loma (San Martín)',
+            id_estacion: '014',
+            fecha: '2026-12-03',
+            estado: 'PENDIENTE',
+            p_diesel: 4000,
+            p_regular: 3000,
+            p_super: 1000,
+            p_ion: 0,
+            total_galones: 8000,
+            forma_pago: 'PUMA LA LOMA - $37,291.78',
+            documento: 'DOC-9002',
+            observacion: '',
+            ncr_numero: 'NC-44'
+        },
+        {
+            id: 103,
+            numero: '30252874',
+            estacion_nombre: 'Puma La Loma (San Martín)',
+            id_estacion: '014',
+            fecha: '2026-12-01',
+            estado: 'PENDIENTE',
+            p_diesel: 0,
+            p_regular: 0,
+            p_super: 0,
+            p_ion: 1000,
+            total_galones: 1000,
+            forma_pago: 'PUMA SAN MARTIN - $4,891.20',
+            documento: '',
+            observacion: 'Pedido Ion especial',
+            ncr_numero: ''
+        },
+        {
+            id: 104,
+            numero: '30252709',
+            estacion_nombre: 'Puma Miraflores',
+            id_estacion: '002',
+            fecha: '2026-11-30',
+            estado: 'RECIBIDO',
+            p_diesel: 5000,
+            p_regular: 2000,
+            p_super: 1000,
+            p_ion: 0,
+            total_galones: 8000,
+            forma_pago: 'PUMA MIRAFLORES $36,655.41',
+            documento: 'FAC-771',
+            observacion: '',
+            ncr_numero: ''
+        }
+    ];
+
+    it('debe soportar filtros numéricos con operadores, rangos, cero exacto y coincidencias con/sin comas', async () => {
+        const { matchesNumericFilter } = await import('../../frontend/src/utils/consultaPedidosFilters.js');
+
+        assert.strictEqual(matchesNumericFilter(2000, '2000'), true);
+        assert.strictEqual(matchesNumericFilter(2000, '2,000'), true);
+        assert.strictEqual(matchesNumericFilter(2500, '2500'), true);
+        assert.strictEqual(matchesNumericFilter(1000, '>0'), true);
+        assert.strictEqual(matchesNumericFilter(0, '>0'), false);
+        assert.strictEqual(matchesNumericFilter(0, '0'), true);
+        assert.strictEqual(matchesNumericFilter(0, '=0'), true);
+        assert.strictEqual(matchesNumericFilter(1000, '0'), false);
+        assert.strictEqual(matchesNumericFilter(4000, '>=4000'), true);
+        assert.strictEqual(matchesNumericFilter(3999, '>=4000'), false);
+        assert.strictEqual(matchesNumericFilter(3000, '2000-4000'), true);
+        assert.strictEqual(matchesNumericFilter(5000, '2000-4000'), false);
+        assert.strictEqual(matchesNumericFilter(5000, '<=5000'), true);
+        assert.strictEqual(matchesNumericFilter(5000, '!=0'), true);
+    });
+
+    it('debe filtrar por estación sin acentos, marca, fecha DD/MM/AAAA, estado, galones y monto en forma de pago', async () => {
+        const {
+            filterAndSortOrders,
+            computeOrdersSummary,
+            countActiveColumnFilters
+        } = await import('../../frontend/src/utils/consultaPedidosFilters.js');
+
+        // Marca Puma + acentos ignorados ("san martin")
+        const pumaSanMartin = filterAndSortOrders(sampleOrders, {
+            columnFilters: { estacion: 'puma san martin' }
+        });
+        assert.strictEqual(pumaSanMartin.length, 2);
+
+        // Solo pedidos con ION > 0
+        const onlyIon = filterAndSortOrders(sampleOrders, {
+            columnFilters: { p_ion: '>0' }
+        });
+        assert.deepStrictEqual(onlyIon.map((o) => o.numero), ['30252874']);
+
+        // Fecha formato DD/MM/AAAA + estado VISTO
+        const dec03Visto = filterAndSortOrders(sampleOrders, {
+            columnFilters: { fecha: '03/12/2026', estado: 'VISTO' }
+        });
+        assert.deepStrictEqual(dec03Visto.map((o) => o.numero), ['30253417']);
+
+        // Monto sin comas ni signo $ dentro de forma_pago + multi-token
+        const byAmount = filterAndSortOrders(sampleOrders, {
+            columnFilters: { forma_pago: 'poliedro 39783' }
+        });
+        assert.deepStrictEqual(byAmount.map((o) => o.numero), ['30253417']);
+
+        // Recálculo de KPI sobre el subconjunto filtrado
+        const kpi = computeOrdersSummary(pumaSanMartin);
+        assert.strictEqual(kpi.totalOrders, 2);
+        assert.strictEqual(kpi.totalDiesel, 4000);
+        assert.strictEqual(kpi.totalRegular, 3000);
+        assert.strictEqual(kpi.totalSuper, 1000);
+        assert.strictEqual(kpi.totalIon, 1000);
+        assert.strictEqual(kpi.totalGallons, 9000);
+
+        assert.strictEqual(countActiveColumnFilters({ estacion: 'puma', p_diesel: '>=2000', fecha: '  ' }), 2);
+    });
+
+    it('debe ordenar correctamente por fecha cronológica, columnas numéricas y estación', async () => {
+        const { filterAndSortOrders } = await import('../../frontend/src/utils/consultaPedidosFilters.js');
+
+        const byDateAsc = filterAndSortOrders(sampleOrders, {
+            sortConfig: { key: 'fecha', direction: 'asc' }
+        });
+        assert.deepStrictEqual(
+            byDateAsc.map((o) => o.fecha),
+            ['2026-11-30', '2026-12-01', '2026-12-03', '2026-12-03']
+        );
+
+        const byDieselDesc = filterAndSortOrders(sampleOrders, {
+            sortConfig: { key: 'p_diesel', direction: 'desc' }
+        });
+        assert.deepStrictEqual(
+            byDieselDesc.map((o) => o.p_diesel),
+            [5000, 4000, 2000, 0]
+        );
+
+        const byStationAsc = filterAndSortOrders(sampleOrders, {
+            sortConfig: { key: 'estacion_nombre', direction: 'asc' }
+        });
+        assert.strictEqual(byStationAsc[0].estacion_nombre, 'Puma La Loma (San Martín)');
+        assert.strictEqual(byStationAsc[3].estacion_nombre, 'Shell Poliedro');
+    });
+});

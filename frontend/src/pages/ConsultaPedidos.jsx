@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     Fuel,
     Search,
@@ -10,12 +10,23 @@ import {
     PackageCheck,
     Landmark,
     ArrowLeftRight,
-    Check
+    Check,
+    Filter,
+    RotateCcw,
+    ArrowUp,
+    ArrowDown,
+    ArrowUpDown
 } from 'lucide-react';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import Modal from '../components/Modal';
 import { formatDateDMY } from '../utils/date';
+import {
+    EMPTY_COLUMN_FILTERS,
+    filterAndSortOrders,
+    computeOrdersSummary,
+    countActiveColumnFilters
+} from '../utils/consultaPedidosFilters';
 import ConsultaPedidoDetailModal, { OrderStatusBadge } from '../components/pedidos/ConsultaPedidoDetailModal';
 import ConsultaPedidoReceiveModal from '../components/pedidos/ConsultaPedidoReceiveModal';
 
@@ -23,6 +34,21 @@ const formatNumber = (val, dec = 0) => {
     const num = parseFloat(val) || 0;
     return num.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
 };
+
+const TABLE_COLUMNS = [
+    { key: 'numero', label: 'PEDIDO #', align: 'left', width: '108px' },
+    { key: 'estacion_nombre', label: 'ESTACIÓN', align: 'left', width: '175px' },
+    { key: 'fecha', label: 'FECHA', align: 'left', width: '106px' },
+    { key: 'estado', label: 'ESTADO', align: 'left', width: '112px' },
+    { key: 'p_diesel', label: 'DIÉSEL', align: 'right', width: '88px' },
+    { key: 'p_regular', label: 'REGULAR', align: 'right', width: '88px' },
+    { key: 'p_super', label: 'SÚPER', align: 'right', width: '88px' },
+    { key: 'p_ion', label: 'ION', align: 'right', width: '78px' },
+    { key: 'total_galones', label: 'TOTAL GLN', align: 'right', width: '96px' },
+    { key: 'forma_pago', label: 'FORMA DE PAGO / REF.', align: 'left' }
+];
+
+const NUMERIC_FILTER_HINT = 'Buscar galones (ej. 4000, >0, >=3000, <5000, 1000-5000, 0)';
 
 export default function ConsultaPedidos() {
     const { addToast } = useToast();
@@ -33,6 +59,11 @@ export default function ConsultaPedidos() {
     const [searchTerm, setSearchTerm] = useState('');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
+
+    // Column filters & sorting (ADM-0023)
+    const [showColumnFilters, setShowColumnFilters] = useState(true);
+    const [columnFilters, setColumnFilters] = useState(EMPTY_COLUMN_FILTERS);
+    const [sortConfig, setSortConfig] = useState({ key: 'fecha', direction: 'desc' });
 
     const [orders, setOrders] = useState([]);
     const [summary, setSummary] = useState({
@@ -133,11 +164,107 @@ export default function ConsultaPedidos() {
         setSelectMethodOrder(null);
     };
 
+    const handleStatusTabChange = (nextStatus) => {
+        setStatusFilter(nextStatus);
+        // Evitar que un filtro de columna de estado incompatible deje vacía la nueva pestaña
+        setColumnFilters((prev) => {
+            if (!prev.estado) return prev;
+            if (nextStatus === 'RECIBIDO' && prev.estado !== 'RECIBIDO') {
+                return { ...prev, estado: '' };
+            }
+            if (nextStatus === 'PENDIENTE' && prev.estado === 'RECIBIDO') {
+                return { ...prev, estado: '' };
+            }
+            return prev;
+        });
+    };
+
+    const updateColumnFilter = useCallback((key, value) => {
+        setColumnFilters((prev) => ({ ...prev, [key]: value }));
+    }, []);
+
+    const clearColumnFilters = useCallback(() => {
+        setColumnFilters(EMPTY_COLUMN_FILTERS);
+    }, []);
+
+    const handleSort = useCallback((key) => {
+        setSortConfig((prev) => {
+            if (prev.key !== key) return { key, direction: 'asc' };
+            return { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' };
+        });
+    }, []);
+
+    const renderSortIcon = (key) => {
+        if (sortConfig.key !== key) {
+            return <ArrowUpDown size={12} style={{ opacity: 0.45, flexShrink: 0 }} />;
+        }
+        return sortConfig.direction === 'asc'
+            ? <ArrowUp size={12} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+            : <ArrowDown size={12} style={{ color: 'var(--primary)', flexShrink: 0 }} />;
+    };
+
+    const activeColumnFilterCount = useMemo(
+        () => countActiveColumnFilters(columnFilters),
+        [columnFilters]
+    );
+
+    const displayOrders = useMemo(
+        () => filterAndSortOrders(orders, { columnFilters, sortConfig }),
+        [orders, columnFilters, sortConfig]
+    );
+
+    const displaySummary = useMemo(
+        () => (activeColumnFilterCount > 0 ? computeOrdersSummary(displayOrders) : summary),
+        [activeColumnFilterCount, displayOrders, summary]
+    );
+
+    const uniqueStationsInTable = useMemo(() => {
+        const names = new Set();
+        orders.forEach((o) => {
+            const label = String(o.estacion_nombre || o.id_estacion || '').trim();
+            if (label) names.add(label);
+        });
+        const sorted = Array.from(names).sort((a, b) => a.localeCompare(b, 'es'));
+        const brands = [];
+        if (sorted.some((s) => s.toLowerCase().includes('puma'))) brands.push('Puma');
+        if (sorted.some((s) => s.toLowerCase().includes('shell'))) brands.push('Shell');
+        return [...brands, ...sorted];
+    }, [orders]);
+
+    const availableStatuses = useMemo(() => {
+        const base = statusFilter === 'PENDIENTE'
+            ? ['PENDIENTE', 'VISTO']
+            : statusFilter === 'RECIBIDO'
+                ? ['RECIBIDO']
+                : ['PENDIENTE', 'VISTO', 'RECIBIDO'];
+        const set = new Set(base);
+        orders.forEach((o) => {
+            const est = String(o.estado || '').trim().toUpperCase();
+            if (est) set.add(est);
+        });
+        return Array.from(set);
+    }, [orders, statusFilter]);
+
     const activeStationLabel = stationFilter === 'TODAS'
         ? 'Todas las estaciones'
         : (stations.find((s) => String(s.id_empresa) === String(stationFilter))?.titulo || `Estación ${stationFilter}`);
 
-    const hasActiveFilters = Boolean(searchTerm || startDate || endDate || stationFilter !== 'TODAS');
+    const hasActiveFilters = Boolean(searchTerm || startDate || endDate || stationFilter !== 'TODAS' || activeColumnFilterCount > 0);
+
+    const getColumnFilterStyle = (value, align = 'left') => {
+        const active = String(value || '').trim() !== '';
+        return {
+            height: '28px',
+            padding: '0 0.4rem',
+            fontSize: '0.73rem',
+            borderRadius: '6px',
+            width: '100%',
+            minWidth: 0,
+            textAlign: align,
+            borderColor: active ? 'var(--primary)' : undefined,
+            boxShadow: active ? '0 0 0 1px rgba(37, 99, 235, 0.25)' : undefined
+        };
+    };
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -163,6 +290,39 @@ export default function ConsultaPedidos() {
 
                     <button
                         type="button"
+                        onClick={() => setShowColumnFilters((v) => !v)}
+                        className="btn-secondary"
+                        style={{
+                            height: '36px',
+                            padding: '0 0.85rem',
+                            fontSize: '0.8rem',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                            borderColor: activeColumnFilterCount > 0 ? 'var(--primary)' : undefined
+                        }}
+                        title="Mostrar u ocultar búsqueda y filtros por columna"
+                    >
+                        <Filter size={14} />
+                        <span>{showColumnFilters ? 'Ocultar Filtros' : 'Filtrar Columnas'}</span>
+                        {activeColumnFilterCount > 0 && (
+                            <span
+                                style={{
+                                    fontSize: '0.7rem',
+                                    fontWeight: 'bold',
+                                    padding: '0.05rem 0.42rem',
+                                    borderRadius: '999px',
+                                    background: 'var(--primary)',
+                                    color: '#fff'
+                                }}
+                            >
+                                {activeColumnFilterCount}
+                            </span>
+                        )}
+                    </button>
+
+                    <button
+                        type="button"
                         onClick={() => fetchOrders(true)}
                         disabled={loading}
                         className="btn-primary"
@@ -182,8 +342,10 @@ export default function ConsultaPedidos() {
                         <span>Pedidos {statusFilter === 'TODOS' ? '' : statusFilter.toLowerCase()}</span>
                         <Layers size={15} color="var(--primary)" />
                     </div>
-                    <div style={{ fontSize: '1.35rem', fontWeight: 'bold', marginTop: '0.25rem' }}>{summary.totalOrders}</div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>En el listado actual</div>
+                    <div style={{ fontSize: '1.35rem', fontWeight: 'bold', marginTop: '0.25rem' }}>{displaySummary.totalOrders}</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                        {activeColumnFilterCount > 0 ? `De ${orders.length} cargados (filtrado)` : 'En el listado actual'}
+                    </div>
                 </div>
 
                 <div className="card glass" style={{ flex: '1 1 160px', padding: '0.85rem 1rem' }}>
@@ -192,7 +354,7 @@ export default function ConsultaPedidos() {
                         <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#d97706' }} />
                     </div>
                     <div style={{ fontSize: '1.25rem', fontWeight: 'bold', marginTop: '0.25rem', color: '#d97706' }}>
-                        {formatNumber(summary.totalDiesel)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>gln</span>
+                        {formatNumber(displaySummary.totalDiesel)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>gln</span>
                     </div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Galones pedidos</div>
                 </div>
@@ -203,7 +365,7 @@ export default function ConsultaPedidos() {
                         <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#059669' }} />
                     </div>
                     <div style={{ fontSize: '1.25rem', fontWeight: 'bold', marginTop: '0.25rem', color: '#059669' }}>
-                        {formatNumber(summary.totalRegular)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>gln</span>
+                        {formatNumber(displaySummary.totalRegular)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>gln</span>
                     </div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Galones pedidos</div>
                 </div>
@@ -214,7 +376,7 @@ export default function ConsultaPedidos() {
                         <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#dc2626' }} />
                     </div>
                     <div style={{ fontSize: '1.25rem', fontWeight: 'bold', marginTop: '0.25rem', color: '#dc2626' }}>
-                        {formatNumber(summary.totalSuper)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>gln</span>
+                        {formatNumber(displaySummary.totalSuper)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal', color: 'var(--text-muted)' }}>gln</span>
                     </div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Galones pedidos</div>
                 </div>
@@ -225,10 +387,10 @@ export default function ConsultaPedidos() {
                         <Fuel size={15} color="var(--primary)" />
                     </div>
                     <div style={{ fontSize: '1.25rem', fontWeight: 'bold', marginTop: '0.25rem', color: 'var(--primary)' }}>
-                        {formatNumber(summary.totalGallons)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal' }}>gln</span>
+                        {formatNumber(displaySummary.totalGallons)} <span style={{ fontSize: '0.75rem', fontWeight: 'normal' }}>gln</span>
                     </div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        {summary.totalIon > 0 ? `Incluye ${formatNumber(summary.totalIon)} gln Ion` : 'Suma de productos'}
+                        {displaySummary.totalIon > 0 ? `Incluye ${formatNumber(displaySummary.totalIon)} gln Ion` : 'Suma de productos'}
                     </div>
                 </div>
             </div>
@@ -248,7 +410,7 @@ export default function ConsultaPedidos() {
                                 <button
                                     key={tab.value}
                                     type="button"
-                                    onClick={() => setStatusFilter(tab.value)}
+                                    onClick={() => handleStatusTabChange(tab.value)}
                                     style={{
                                         height: '32px',
                                         padding: '0 0.75rem',
@@ -272,8 +434,8 @@ export default function ConsultaPedidos() {
                         <select
                             value={stationFilter}
                             onChange={(e) => setStationFilter(e.target.value)}
-                            style={{ height: '36px', fontSize: '0.825rem', minWidth: '185px', maxWidth: '240px', padding: '0 0.6rem' }}
-                            title="Filtrar por estación"
+                            style={{ height: '36px', fontSize: '0.825rem', minWidth: '185px', maxWidth: '240px', padding: '0 2rem 0 0.6rem' }}
+                            title="Filtrar por estación en servidor RRS"
                         >
                             <option value="TODAS">Todas las estaciones</option>
                             {stations.map((st) => (
@@ -290,8 +452,18 @@ export default function ConsultaPedidos() {
                                 placeholder="Buscar pedido, doc., referencia..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                style={{ height: '36px', fontSize: '0.825rem', width: '100%', paddingLeft: '30px', paddingRight: '0.6rem' }}
+                                style={{ height: '36px', fontSize: '0.825rem', width: '100%', padding: searchTerm ? '0 1.85rem 0 30px' : '0 0.6rem 0 30px' }}
                             />
+                            {searchTerm && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchTerm('')}
+                                    title="Limpiar búsqueda global"
+                                    style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', padding: 0 }}
+                                >
+                                    <X size={14} />
+                                </button>
+                            )}
                         </div>
 
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -318,13 +490,18 @@ export default function ConsultaPedidos() {
                                         setSearchTerm('');
                                         setStartDate('');
                                         setEndDate('');
+                                        clearColumnFilters();
                                     }}
                                     className="btn-secondary"
                                     style={{ height: '36px', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
-                                    title="Limpiar filtros"
+                                    title="Limpiar todos los filtros (barra superior y columnas)"
                                 >
-                                    <X size={14} />
-                                    <span>Limpiar</span>
+                                    <RotateCcw size={13} />
+                                    <span>
+                                        {activeColumnFilterCount > 0
+                                            ? `Limpiar (${displayOrders.length}/${orders.length})`
+                                            : 'Limpiar'}
+                                    </span>
                                 </button>
                             )}
                         </div>
@@ -334,21 +511,185 @@ export default function ConsultaPedidos() {
 
             {/* Orders Table */}
             <div className="card glass table-responsive" style={{ padding: 0 }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '980px' }}>
+                <datalist id="consulta-pedidos-estaciones-list">
+                    {uniqueStationsInTable.map((stName) => (
+                        <option key={stName} value={stName} />
+                    ))}
+                </datalist>
+
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '1060px' }}>
                     <thead>
                         <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border)' }}>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>PEDIDO #</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>ESTACIÓN</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>FECHA</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>ESTADO</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>DIÉSEL</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>REGULAR</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>SÚPER</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>ION</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>TOTAL GLN</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>FORMA DE PAGO / REF.</th>
-                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>ACCIONES</th>
+                            {TABLE_COLUMNS.map((col) => {
+                                const isSorted = sortConfig.key === col.key;
+                                return (
+                                    <th
+                                        key={col.key}
+                                        onClick={() => handleSort(col.key)}
+                                        title={`Clic para ordenar por ${col.label} (${isSorted && sortConfig.direction === 'asc' ? 'Descendente' : 'Ascendente'})`}
+                                        style={{
+                                            padding: '0.45rem 0.5rem',
+                                            textAlign: col.align,
+                                            fontSize: '0.74rem',
+                                            textTransform: 'uppercase',
+                                            letterSpacing: '0.03em',
+                                            width: col.width,
+                                            cursor: 'pointer',
+                                            userSelect: 'none',
+                                            whiteSpace: 'nowrap',
+                                            backgroundColor: isSorted ? 'rgba(37, 99, 235, 0.12)' : 'transparent',
+                                            color: isSorted ? 'var(--primary)' : undefined,
+                                            transition: 'background-color 0.15s ease'
+                                        }}
+                                    >
+                                        <div
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                justifyContent: col.align === 'right' ? 'flex-end' : 'flex-start',
+                                                gap: '0.28rem',
+                                                width: col.align === 'right' ? '100%' : 'auto'
+                                            }}
+                                        >
+                                            <span>{col.label}</span>
+                                            {renderSortIcon(col.key)}
+                                        </div>
+                                    </th>
+                                );
+                            })}
+                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', width: '118px', whiteSpace: 'nowrap' }}>
+                                ACCIONES
+                            </th>
                         </tr>
+
+                        {showColumnFilters && (
+                            <tr style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border)' }}>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.numero)}
+                                        placeholder="# pedido..."
+                                        value={columnFilters.numero}
+                                        onChange={(e) => updateColumnFilter('numero', e.target.value)}
+                                        title="Buscar por número de pedido, ID o documento"
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        list="consulta-pedidos-estaciones-list"
+                                        style={getColumnFilterStyle(columnFilters.estacion)}
+                                        placeholder="Estación / marca..."
+                                        value={columnFilters.estacion}
+                                        onChange={(e) => updateColumnFilter('estacion', e.target.value)}
+                                        title="Filtrar por estación o marca (ej. Puma, Shell, Poliedro, 014)"
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.fecha)}
+                                        placeholder="dd/mm/aaaa"
+                                        value={columnFilters.fecha}
+                                        onChange={(e) => updateColumnFilter('fecha', e.target.value)}
+                                        title="Buscar por fecha (ej. 03/12/2026, 03/12 o 2026-12)"
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <select
+                                        style={{ ...getColumnFilterStyle(columnFilters.estado), padding: '0 1.45rem 0 0.35rem' }}
+                                        value={columnFilters.estado}
+                                        onChange={(e) => updateColumnFilter('estado', e.target.value)}
+                                        title="Filtrar por estado"
+                                    >
+                                        <option value="">Todos</option>
+                                        {availableStatuses.map((estOpt) => (
+                                            <option key={estOpt} value={estOpt}>{estOpt}</option>
+                                        ))}
+                                    </select>
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.p_diesel, 'right')}
+                                        placeholder=">0, gln..."
+                                        value={columnFilters.p_diesel}
+                                        onChange={(e) => updateColumnFilter('p_diesel', e.target.value)}
+                                        title={NUMERIC_FILTER_HINT}
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.p_regular, 'right')}
+                                        placeholder=">0, gln..."
+                                        value={columnFilters.p_regular}
+                                        onChange={(e) => updateColumnFilter('p_regular', e.target.value)}
+                                        title={NUMERIC_FILTER_HINT}
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.p_super, 'right')}
+                                        placeholder=">0, gln..."
+                                        value={columnFilters.p_super}
+                                        onChange={(e) => updateColumnFilter('p_super', e.target.value)}
+                                        title={NUMERIC_FILTER_HINT}
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.p_ion, 'right')}
+                                        placeholder=">0..."
+                                        value={columnFilters.p_ion}
+                                        onChange={(e) => updateColumnFilter('p_ion', e.target.value)}
+                                        title={NUMERIC_FILTER_HINT}
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.total_galones, 'right')}
+                                        placeholder="Total..."
+                                        value={columnFilters.total_galones}
+                                        onChange={(e) => updateColumnFilter('total_galones', e.target.value)}
+                                        title={NUMERIC_FILTER_HINT}
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem' }}>
+                                    <input
+                                        type="text"
+                                        style={getColumnFilterStyle(columnFilters.forma_pago)}
+                                        placeholder="Pago, monto, ref..."
+                                        value={columnFilters.forma_pago}
+                                        onChange={(e) => updateColumnFilter('forma_pago', e.target.value)}
+                                        title="Buscar en forma de pago, monto (con o sin comas), documento, observación o NC"
+                                    />
+                                </th>
+                                <th style={{ padding: '0.3rem 0.35rem', textAlign: 'center', fontSize: '0.71rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem' }}>
+                                        <span>
+                                            {activeColumnFilterCount > 0
+                                                ? `${displayOrders.length}/${orders.length}`
+                                                : `${displayOrders.length} reg.`}
+                                        </span>
+                                        {activeColumnFilterCount > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={clearColumnFilters}
+                                                className="icon-btn"
+                                                style={{ width: '24px', height: '24px', padding: 0, color: '#f59e0b' }}
+                                                title="Limpiar filtros de columna"
+                                            >
+                                                <RotateCcw size={12} />
+                                            </button>
+                                        )}
+                                    </div>
+                                </th>
+                            </tr>
+                        )}
                     </thead>
                     <tbody>
                         {loading ? (
@@ -357,16 +698,31 @@ export default function ConsultaPedidos() {
                                     Cargando pedidos desde RRS...
                                 </td>
                             </tr>
-                        ) : orders.length === 0 ? (
+                        ) : displayOrders.length === 0 ? (
                             <tr>
                                 <td colSpan={11} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                                    {statusFilter === 'PENDIENTE'
-                                        ? 'No hay pedidos pendientes o vistos en este momento.'
-                                        : 'No se encontraron resultados con los filtros aplicados.'}
+                                    {orders.length > 0 && activeColumnFilterCount > 0 ? (
+                                        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' }}>
+                                            <span>Ningún pedido coincide con los filtros de columna aplicados ({orders.length} cargados).</span>
+                                            <button
+                                                type="button"
+                                                onClick={clearColumnFilters}
+                                                className="btn-secondary"
+                                                style={{ height: '30px', padding: '0 0.75rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                            >
+                                                <RotateCcw size={13} />
+                                                <span>Limpiar filtros de columna</span>
+                                            </button>
+                                        </div>
+                                    ) : statusFilter === 'PENDIENTE' ? (
+                                        'No hay pedidos pendientes o vistos en este momento.'
+                                    ) : (
+                                        'No se encontraron resultados con los filtros aplicados.'
+                                    )}
                                 </td>
                             </tr>
                         ) : (
-                            orders.map((order) => {
+                            displayOrders.map((order) => {
                                 const pDiesel = parseFloat(order.p_diesel) || 0;
                                 const pRegular = parseFloat(order.p_regular) || 0;
                                 const pSuper = parseFloat(order.p_super) || 0;
@@ -452,6 +808,33 @@ export default function ConsultaPedidos() {
                             })
                         )}
                     </tbody>
+                    {!loading && displayOrders.length > 0 && (
+                        <tfoot>
+                            <tr style={{ background: 'var(--bg-secondary)', borderTop: '2px solid var(--border)', fontWeight: 'bold' }}>
+                                <td colSpan={4} style={{ padding: '0.45rem 0.5rem', fontSize: '0.76rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                                    Totales {activeColumnFilterCount > 0 ? `filtrados (${displayOrders.length} de ${orders.length})` : `(${displayOrders.length} pedidos)`}
+                                </td>
+                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', color: '#d97706' }}>
+                                    {displaySummary.totalDiesel > 0 ? formatNumber(displaySummary.totalDiesel, 2) : '—'}
+                                </td>
+                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', color: '#059669' }}>
+                                    {displaySummary.totalRegular > 0 ? formatNumber(displaySummary.totalRegular, 2) : '—'}
+                                </td>
+                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', color: '#dc2626' }}>
+                                    {displaySummary.totalSuper > 0 ? formatNumber(displaySummary.totalSuper, 2) : '—'}
+                                </td>
+                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', color: '#7c3aed' }}>
+                                    {displaySummary.totalIon > 0 ? formatNumber(displaySummary.totalIon, 2) : '—'}
+                                </td>
+                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.82rem', textAlign: 'right', color: 'var(--primary)' }}>
+                                    {formatNumber(displaySummary.totalGallons, 2)}
+                                </td>
+                                <td colSpan={2} style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', color: 'var(--text-muted)', textAlign: 'right' }}>
+                                    gln totales
+                                </td>
+                            </tr>
+                        </tfoot>
+                    )}
                 </table>
             </div>
 
