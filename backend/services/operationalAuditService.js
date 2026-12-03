@@ -11,6 +11,7 @@ const { getRentabilidadPorEstacion, getElasticidadPreciosCompetencia } = require
 const { getSaldosBancosData } = require('./telegramDataService');
 const { buildMonthLikePatterns, parseBankDateDmyToIso } = require('./stationDiscrepancyAuditService');
 const { moneyFmt, numFmt, toDisplayDate, getDateStr } = require('./telegramTextAndDates');
+const { getTodaysBirthdays } = require('./birthdayNotifier');
 
 const resolveStationEmpCode = (rawId) => {
     if (rawId === null || rawId === undefined) return '';
@@ -180,6 +181,7 @@ const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountin
                     SELECT fecha, COALESCE(SUM(abono), 0.0) as total_abono
                     FROM movimientos_bancarios
                     WHERE abono > 0 AND fecha BETWEEN ? AND ?
+                      AND deleted_at IS NULL AND transfer_group_id IS NULL
                     GROUP BY fecha
                 `, [dInicio, dFinMas3]);
 
@@ -335,6 +337,7 @@ const getHomeResumenInteligente = async (user) => {
         '/dashboard/estrategia/rentabilidad'
     ]);
     const canManageTickets = userHasAnyPerm(user, ['manage_support_tickets']);
+    const canViewCumpleanosDashboard = Boolean(user?.ver_cumpleanos_dashboard);
 
     const todayStr = getDateStr(0);
     const yesterdayStr = getDateStr(-1);
@@ -346,7 +349,8 @@ const getHomeResumenInteligente = async (user) => {
         pedidosRes,
         bancosRes,
         auditoriaRes,
-        operativoUsuarioRes
+        operativoUsuarioRes,
+        cumpleanosRes
     ] = await Promise.all([
         // Bloque Ventas
         (async () => {
@@ -487,6 +491,17 @@ const getHomeResumenInteligente = async (user) => {
                 // Ignorar de forma segura
             }
             return out;
+        })(),
+
+        // Bloque Cumpleañeros del Día (habilitado explícitamente por usuario)
+        (async () => {
+            if (!canViewCumpleanosDashboard) return null;
+            try {
+                const rows = await getTodaysBirthdays(new Date());
+                return Array.isArray(rows) ? rows : [];
+            } catch (_e) {
+                return [];
+            }
         })()
     ]);
 
@@ -498,7 +513,8 @@ const getHomeResumenInteligente = async (user) => {
             abastecimiento: canViewCombustible,
             tesoreria: canViewBancos,
             auditoria: canViewAuditoria,
-            dossier_pdf: canViewDossier
+            dossier_pdf: canViewDossier,
+            cumpleanos_hoy: canViewCumpleanosDashboard
         },
         ventas: ventasRes,
         abastecimiento: tanquesRes ? {
@@ -507,7 +523,8 @@ const getHomeResumenInteligente = async (user) => {
         } : null,
         tesoreria: bancosRes,
         auditoria: auditoriaRes,
-        actividad_personal: operativoUsuarioRes
+        actividad_personal: operativoUsuarioRes,
+        cumpleanos_hoy: cumpleanosRes
     };
 };
 

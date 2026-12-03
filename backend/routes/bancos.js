@@ -11,6 +11,7 @@ const { signUploadUrl } = require('../utils/uploadSigner');
 const { parseReceiptDataUrl, matchExtractedReceiptToCatalog } = require('../services/recordatoriosPagosService');
 const telegramGeminiService = require('../services/telegramGeminiService');
 const {
+    round2,
     parseStrictPositiveAmount,
     parseStrictFiniteAmount,
     parseStrictDBDate,
@@ -239,9 +240,14 @@ const bancosViewPerms = [
     '/dashboard/bancos/transferencias',
     '/dashboard/bancos/conciliacion',
     '/dashboard/bancos/cheques',
+    '/dashboard/bancos/cheques-contado',
+    '/dashboard/bancos/impresion-cheques',
     '/dashboard/bancos/check-designer',
     '/dashboard/bancos/reportes/saldos-bancos',
     '/dashboard/bancos/reportes/saldos-chequera',
+    '/dashboard/bancos/reportes/cheques-fecha',
+    '/dashboard/bancos/reportes/movimientos-fecha',
+    '/dashboard/bancos/reportes/impresion-cheques',
     '/dashboard/operaciones/pedidos',
     '/dashboard/rrhh/planillas',
     'manage_cuentas',
@@ -250,6 +256,8 @@ const bancosViewPerms = [
     'manage_conciliacion_bancaria',
     'view_conciliacion_bancaria',
     'manage_cheques',
+    'manage_cheques_contado',
+    'manage_check_designer',
     'manage_pedidos',
     'view_rrhh_planillas'
 ];
@@ -1249,9 +1257,34 @@ router.put('/cuentas/:id', authenticateToken, requirePermission(cuentasManagePer
             }
             const tipoCuentaId = tipRows[0].id;
 
-            const activaBool = activa === 'S' || activa === true || activa === 1 ? 1 : 0;
+            const activaBool = activa === undefined
+                ? (existing.activa ? 1 : 0)
+                : (activa === 'S' || activa === true || activa === 1 ? 1 : 0);
             const nextSaldoIni = saldoIniNum !== undefined ? saldoIniNum : Number(existing.saldo_inicial || 0);
             const nextFechaIni = fecha_saldo_inicial !== undefined ? fechaIniDb : (existing.fecha_saldo_inicial ? toDBDate(existing.fecha_saldo_inicial) : null);
+
+            const prevSaldoIni = round2(existing.saldo_inicial || 0);
+            const prevFechaIni = existing.fecha_saldo_inicial ? toDBDate(existing.fecha_saldo_inicial) : null;
+            if (round2(nextSaldoIni) !== prevSaldoIni || (nextFechaIni || null) !== prevFechaIni) {
+                try {
+                    const [closedRows] = await conn.query(
+                        `SELECT fecha_corte FROM conciliacion_periodos WHERE cuenta_bancaria_id = ? AND estado = 'CERRADO' ORDER BY fecha_corte DESC LIMIT 1`,
+                        [id]
+                    );
+                    if (closedRows && closedRows.length > 0) {
+                        return {
+                            errorStatus: 423,
+                            errorBody: {
+                                message: 'No se puede modificar el saldo inicial ni su fecha mientras existan períodos cerrados en esta cuenta. Solicite reapertura primero.'
+                            }
+                        };
+                    }
+                } catch (errPeriodo) {
+                    if (!errPeriodo || (errPeriodo.code !== 'ER_NO_SUCH_TABLE' && errPeriodo.errno !== 1146)) {
+                        throw errPeriodo;
+                    }
+                }
+            }
 
             await conn.query(
                 'UPDATE cuentas_bancarias SET empresa_id = ?, numero = ?, nombre = ?, banco_id = ?, tipo_cuenta_id = ?, cod_cta = ?, activa = ?, orden = ?, saldo_inicial = ?, fecha_saldo_inicial = ? WHERE id = ?',
@@ -2882,6 +2915,24 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
             return res.status(400).json({ message: 'El rango de fechas indicado no es válido (use YYYY-MM-DD).' });
         }
 
+        const whereClauses = [
+            'mb.transfer_group_id IS NOT NULL',
+            'mb.deleted_at IS NULL'
+        ];
+        const queryParams = [];
+        if (dbDesde) {
+            whereClauses.push('mb.fecha >= ?');
+            queryParams.push(dbDesde);
+        }
+        if (dbHasta) {
+            whereClauses.push('mb.fecha <= ?');
+            queryParams.push(dbHasta);
+        }
+        const safePageNum = Math.max(1, parseInt(page, 10) || 1);
+        const rawSqlLimit = Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 300));
+        const sqlTransferLimit = Math.min(1000, rawSqlLimit * safePageNum);
+        queryParams.push(sqlTransferLimit * 2);
+
         const [rows] = await db.query(
             `SELECT mb.id, mb.empresa_id, mb.cuenta_bancaria_id, mb.fecha, mb.fecha_aplicado,
                     mb.documento, mb.concepto, mb.monto, mb.cargo, mb.abono,
@@ -2894,26 +2945,31 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
              LEFT JOIN empresas e ON mb.empresa_id = e.id
              LEFT JOIN cuentas_bancarias cb ON mb.cuenta_bancaria_id = cb.id
              LEFT JOIN bancos b ON cb.banco_id = b.id
-             WHERE mb.transfer_group_id IS NOT NULL
-               AND mb.deleted_at IS NULL
-             ORDER BY mb.fecha DESC, mb.id DESC`
+             WHERE ${whereClauses.join(' AND ')}
+             ORDER BY mb.fecha DESC, mb.id DESC
+             LIMIT ?`,
+            queryParams
         );
 
         const legIds = [...new Set((rows || []).map(r => Number(r.id)).filter(n => Number.isInteger(n) && n > 0))];
         const compMap = new Map();
         if (legIds.length > 0) {
             try {
-                const [compRows] = await db.query(
-                    `SELECT id, movimiento_id, nombre_original, archivo_url, mime_type, tamano_bytes, ancho, alto, nota, ocr_json, uploaded_by, uploaded_by_name, created_at
-                     FROM movimientos_bancarios_comprobantes
-                     WHERE movimiento_id IN (${legIds.map(() => '?').join(',')})
-                     ORDER BY created_at DESC, id DESC`,
-                    legIds
-                );
-                for (const c of (compRows || [])) {
-                    const mid = Number(c.movimiento_id);
-                    if (!compMap.has(mid)) compMap.set(mid, []);
-                    compMap.get(mid).push(formatSignedComprobanteRow(c));
+                const COMP_CHUNK_SIZE = 300;
+                for (let i = 0; i < legIds.length; i += COMP_CHUNK_SIZE) {
+                    const chunk = legIds.slice(i, i + COMP_CHUNK_SIZE);
+                    const [compRows] = await db.query(
+                        `SELECT id, movimiento_id, nombre_original, archivo_url, mime_type, tamano_bytes, ancho, alto, nota, ocr_json, uploaded_by, uploaded_by_name, created_at
+                         FROM movimientos_bancarios_comprobantes
+                         WHERE movimiento_id IN (${chunk.map(() => '?').join(',')})
+                         ORDER BY created_at DESC, id DESC`,
+                        chunk
+                    );
+                    for (const c of (compRows || [])) {
+                        const mid = Number(c.movimiento_id);
+                        if (!compMap.has(mid)) compMap.set(mid, []);
+                        compMap.get(mid).push(formatSignedComprobanteRow(c));
+                    }
                 }
             } catch (compErr) {
                 if (!compErr || (compErr.code !== 'ER_NO_SUCH_TABLE' && compErr.errno !== 1146)) {
@@ -3083,7 +3139,7 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
         allTransfers.sort((a, b) => String(b.fecha_ymd || '').localeCompare(String(a.fecha_ymd || '')) || String(b.transfer_group_id).localeCompare(String(a.transfer_group_id)));
 
         const total = allTransfers.length;
-        const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+        const safeLimit = Math.min(1000, Math.max(1, parseInt(limit, 10) || 50));
         const safePage = Math.max(1, parseInt(page, 10) || 1);
         const totalPages = Math.max(1, Math.ceil(total / safeLimit));
         const clampedPage = Math.min(safePage, totalPages);

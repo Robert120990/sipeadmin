@@ -277,9 +277,9 @@ describe('Módulo RRHH Planillas Unit & Integration Tests', () => {
             assert.equal(anularRes.success, true);
         }
 
-        // Verificar que los movimientos bancarios fueron eliminados
-        const [movsRestantes] = await adminDb.query('SELECT * FROM movimientos_bancarios WHERE id IN (?)', [movIds]);
-        assert.equal(movsRestantes.length, 0, 'Los movimientos bancarios deben haberse eliminado tras la anulación');
+        // Verificar que los movimientos bancarios fueron eliminados lógicamente (soft-delete)
+        const [movsRestantes] = await adminDb.query('SELECT * FROM movimientos_bancarios WHERE id IN (?) AND deleted_at IS NULL', [movIds]);
+        assert.equal(movsRestantes.length, 0, 'Los movimientos bancarios deben quedar marcados como soft-deleted tras la anulación');
 
         // Verificar que la planilla volvió a estado "pendiente"
         const [planillasRevertidas] = await saasDb.query(

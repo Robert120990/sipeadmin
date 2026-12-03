@@ -1343,7 +1343,7 @@ const getPagosPlanilla = async ({ companyId, anio, mes, quincena }) => {
         JOIN cuentas_bancarias cb ON p.cuenta_bancaria_id = cb.id
         LEFT JOIN bancos b ON cb.banco_id = b.id
         LEFT JOIN empresas e ON cb.empresa_id = e.id
-        LEFT JOIN movimientos_bancarios m ON p.movimiento_bancario_id = m.id
+        LEFT JOIN movimientos_bancarios m ON p.movimiento_bancario_id = m.id AND m.deleted_at IS NULL
         WHERE p.company_id = ? AND p.periodo_anio = ? AND p.periodo_mes = ? AND p.quincena = ?
         ORDER BY p.id ASC
     `, [companyId, anio, mes, quincena]));
@@ -1391,7 +1391,7 @@ const registrarPagoPlanilla = async ({ companyId, anio, mes, quincena, pagos, us
 
             // Buscar la cuenta bancaria para conocer su empresa_id
             const [ctaRows] = await conn.query(
-                'SELECT cb.id, cb.numero, cb.nombre, cb.empresa_id, b.descripcion as banco_nombre ' +
+                'SELECT cb.id, cb.numero, cb.nombre, cb.empresa_id, cb.activa, b.descripcion as banco_nombre ' +
                 'FROM cuentas_bancarias cb LEFT JOIN bancos b ON cb.banco_id = b.id WHERE cb.id = ?',
                 [item.cuenta_bancaria_id]
             );
@@ -1399,6 +1399,9 @@ const registrarPagoPlanilla = async ({ companyId, anio, mes, quincena, pagos, us
                 throw new Error(`Cuenta bancaria #${item.cuenta_bancaria_id} no encontrada`);
             }
             const cta = ctaRows[0];
+            if (cta.activa !== undefined && !cta.activa) {
+                throw new Error(`La cuenta bancaria #${cta.numero} está inactiva`);
+            }
 
             // Buscar tipo_remesa_id adecuado en esa empresa (TR para transferencia, CH para cheque, NC para nota de cargo)
             let remCode = 'TR';
@@ -1597,7 +1600,7 @@ const anularPagoPlanilla = async ({ pagoId, io }) => {
     const [pagoRows] = await withRetry(() => adminDb.query(`
         SELECT p.*, m.fecha_aplicado
         FROM rh_planilla_pagos p
-        LEFT JOIN movimientos_bancarios m ON p.movimiento_bancario_id = m.id
+        LEFT JOIN movimientos_bancarios m ON p.movimiento_bancario_id = m.id AND m.deleted_at IS NULL
         WHERE p.id = ?
     `, [pagoId]));
 
@@ -1653,7 +1656,10 @@ const anularPagoPlanilla = async ({ pagoId, io }) => {
                     }
                 });
             }
-            await conn.query('DELETE FROM movimientos_bancarios WHERE id = ?', [pago.movimiento_bancario_id]);
+            await conn.query(
+                'UPDATE movimientos_bancarios SET deleted_at = NOW(), motivo_eliminacion = ?, version = version + 1 WHERE id = ? AND deleted_at IS NULL',
+                [`Anulación de pago de planilla #${pagoId}`, pago.movimiento_bancario_id]
+            );
         }
         await conn.query('DELETE FROM rh_planilla_pagos WHERE id = ?', [pagoId]);
     });

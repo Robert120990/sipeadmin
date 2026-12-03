@@ -524,7 +524,7 @@ describe('Tier 2 — Boundary Value Analysis, Negative Cases, RBAC & Adversarial
             assert.match(applyOcrMatch[0], /dirtyFieldsRef|dirtyFields|editedFields/, 'applyOcrAnalysisToForm debe verificar campos editados manualmente');
             assert.match(applyOcrMatch[0], /isEmpty/, 'applyOcrAnalysisToForm debe verificar campos vacíos antes de sobrescribir');
 
-            const processFilesMatch = modalSrc.match(/const\s+handleProcessFiles\s*=[\s\S]{0,3500}finally\s*\{/);
+            const processFilesMatch = modalSrc.match(/const\s+handleProcessFiles\s*=[\s\S]{0,7000}finally\s*\{/);
             assert.ok(processFilesMatch, 'Debe existir handleProcessFiles en ControlPagosModal.jsx');
             assert.match(processFilesMatch[0], /isFullyPaid[\s\S]{0,900}\/comprobantes/, 'CANCELADO (isFullyPaid) debe subir capturas inmediatamente a /comprobantes');
         });

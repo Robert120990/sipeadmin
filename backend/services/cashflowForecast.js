@@ -3,7 +3,7 @@ const getDb = (...args) => dbModule.getDb(...args);
 const getExternalDb = (...args) => dbModule.getExternalDb ? dbModule.getExternalDb(...args) : null;
 const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
 const withRetry = (...args) => dbModule.withRetry(...args);
-const { computeAccountReconciliationSummary, round2 } = require('./bancosIntegrityService');
+const { computeAccountsReconciliationSummaryBatch, round2 } = require('./bancosIntegrityService');
 
 /**
  * Genera el flujo de caja proyectado a 30 o 60 días
@@ -33,8 +33,10 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
         if (db) {
             const [ctaRows] = await db.query('SELECT id FROM cuentas_bancarias WHERE activa = 1');
             if (Array.isArray(ctaRows) && ctaRows.length > 0) {
-                const summaries = await Promise.all(
-                    ctaRows.map(c => computeAccountReconciliationSummary(db, c.id, todayStr))
+                const summaries = await computeAccountsReconciliationSummaryBatch(
+                    db,
+                    ctaRows.map(c => c.id),
+                    todayStr
                 );
                 for (const s of summaries) {
                     if (!s) continue;

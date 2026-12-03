@@ -2,7 +2,7 @@ const dbModule = require('../db');
 const getDb = (...args) => dbModule.getDb(...args);
 const getExternalDb = (...args) => dbModule.getExternalDb(...args);
 const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
-const { computeAccountReconciliationSummary, round2 } = require('./bancosIntegrityService');
+const { computeAccountsReconciliationSummaryBatch, round2 } = require('./bancosIntegrityService');
 const {
     BANK_NAME_MAP,
     escapeHtml,
@@ -80,8 +80,10 @@ const buildLocalAccountBalances = async (today) => {
         return null;
     }
 
-    const summaries = await Promise.all(
-        rows.map(r => computeAccountReconciliationSummary(db, r.id, today))
+    const summaries = await computeAccountsReconciliationSummaryBatch(
+        db,
+        rows.map(r => r.id),
+        today
     );
 
     const accounts = [];

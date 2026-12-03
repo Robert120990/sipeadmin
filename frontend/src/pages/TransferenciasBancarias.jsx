@@ -80,6 +80,7 @@ export default function TransferenciasBancarias() {
     const navigate = useNavigate();
     const { addToast } = useToast();
     const { confirm } = useConfirm();
+    const rootRef = useRef(null);
 
     const todayStr = useMemo(() => getSvTodayYMD(), []);
 
@@ -424,9 +425,10 @@ export default function TransferenciasBancarias() {
         }
     }, [addToast, autoOcrEnabled, lastOcrResult, runOcrAnalysis]);
 
-    // Listener global Ctrl+V con guard estricto para modales encima
+    // Listener global Ctrl+V con guard estricto para modales encima y pestañas inactivas
     useEffect(() => {
         const handlePaste = (e) => {
+            if (!rootRef.current || rootRef.current.offsetParent === null) return;
             if (viewerOpen || previewOpen || confirmOpenRef.current) return;
             const items = e.clipboardData?.items;
             if (!items) return;
@@ -756,7 +758,7 @@ export default function TransferenciasBancarias() {
     }, [cuentas, filters.empresa_id]);
 
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* Header */}
             <div className="page-header" style={{ marginBottom: '0.25rem' }}>
                 <div>

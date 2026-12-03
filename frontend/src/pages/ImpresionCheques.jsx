@@ -195,8 +195,8 @@ export default function ImpresionCheques() {
 
     // Totales de la selección
     const selectedCheques = useMemo(() => {
-        return cheques.filter(c => selectedIds.includes(c.id));
-    }, [cheques, selectedIds]);
+        return visibleCheques.filter(c => selectedIds.includes(c.id));
+    }, [visibleCheques, selectedIds]);
 
     const totalMontoSeleccionado = useMemo(() => {
         return selectedCheques.reduce((sum, c) => sum + (parseFloat(c.valor) || 0), 0);

@@ -277,6 +277,144 @@ async function computeAccountReconciliationSummary(dbOrConn, cuentaId, dbHasta) 
     };
 }
 
+/**
+ * Versión batch de computeAccountReconciliationSummary.
+ * Procesa múltiples cuentas en lotes de 200 mediante 2 queries agregadas en paralelo,
+ * con fallback transparente a computeAccountReconciliationSummary ante mocks simples.
+ */
+async function computeAccountsReconciliationSummaryBatch(dbOrConn, cuentaIds, dbHasta) {
+    if (!Array.isArray(cuentaIds) || cuentaIds.length === 0) {
+        return [];
+    }
+
+    const uniqueIds = [];
+    const seen = new Set();
+    for (const rawId of cuentaIds) {
+        const numId = Number(rawId);
+        if (Number.isInteger(numId) && numId > 0 && !seen.has(numId)) {
+            seen.add(numId);
+            uniqueIds.push(numId);
+        }
+    }
+
+    if (uniqueIds.length === 0) {
+        return cuentaIds.map(() => null);
+    }
+
+    const fallbackSingle = () => Promise.all(
+        cuentaIds.map(id => computeAccountReconciliationSummary(dbOrConn, id, dbHasta))
+    );
+
+    const BATCH_SIZE = 200;
+    const summaryById = new Map();
+
+    try {
+        for (let offset = 0; offset < uniqueIds.length; offset += BATCH_SIZE) {
+            const batchIds = uniqueIds.slice(offset, offset + BATCH_SIZE);
+            const placeholders = batchIds.map(() => '?').join(', ');
+
+            const movSql = `SELECT cb.id AS cuenta_bancaria_id, cb.saldo_inicial, cb.fecha_saldo_inicial,
+                COALESCE(SUM(m.abono), 0) AS batch_abonos_libros,
+                COALESCE(SUM(m.cargo), 0) AS batch_cargos_libros,
+                COALESCE(SUM(CASE WHEN m.id IS NOT NULL AND (m.fecha_aplicado IS NULL OR m.fecha_aplicado > ?) THEN m.abono ELSE 0 END), 0) AS batch_abonos_transito,
+                COALESCE(SUM(CASE WHEN m.id IS NOT NULL AND (m.fecha_aplicado IS NULL OR m.fecha_aplicado > ?) THEN m.cargo ELSE 0 END), 0) AS batch_cargos_transito
+                FROM cuentas_bancarias cb
+                LEFT JOIN movimientos_bancarios m
+                    ON m.cuenta_bancaria_id = cb.id
+                    AND m.deleted_at IS NULL
+                    AND m.fecha <= ?
+                    AND (cb.fecha_saldo_inicial IS NULL OR m.fecha >= cb.fecha_saldo_inicial)
+                WHERE cb.id IN (${placeholders})
+                GROUP BY cb.id, cb.saldo_inicial, cb.fecha_saldo_inicial`;
+
+            const chkSql = `SELECT cb.id AS cuenta_bancaria_id,
+                COALESCE(SUM(CASE WHEN ch.id IS NOT NULL AND ch.es_reservado = FALSE THEN ch.valor ELSE 0 END), 0) AS batch_cheques_libros,
+                COALESCE(SUM(CASE WHEN ch.id IS NOT NULL AND ch.es_reservado = FALSE AND (ch.fecha_aplicado IS NULL OR ch.fecha_aplicado > ?) THEN ch.valor ELSE 0 END), 0) AS batch_cheques_transito,
+                COALESCE(SUM(CASE WHEN ch.id IS NOT NULL AND ch.es_reservado = TRUE THEN 1 ELSE 0 END), 0) AS batch_reservados_count,
+                COALESCE(SUM(CASE WHEN ch.id IS NOT NULL AND ch.es_reservado = TRUE THEN ch.valor ELSE 0 END), 0) AS batch_reservados_monto
+                FROM cuentas_bancarias cb
+                LEFT JOIN cheques ch
+                    ON ch.cuenta_bancaria_id = cb.id
+                    AND ch.deleted_at IS NULL
+                    AND ch.cheque_anulado = FALSE
+                    AND ch.fue_noemitido = FALSE
+                    AND ch.fecha <= ?
+                    AND (cb.fecha_saldo_inicial IS NULL OR ch.fecha >= cb.fecha_saldo_inicial)
+                WHERE cb.id IN (${placeholders})
+                GROUP BY cb.id`;
+
+            const [[movRows], [chkRows]] = await Promise.all([
+                dbOrConn.query(movSql, [dbHasta, dbHasta, dbHasta, ...batchIds]),
+                dbOrConn.query(chkSql, [dbHasta, dbHasta, ...batchIds])
+            ]);
+
+            if (
+                !Array.isArray(movRows) ||
+                !Array.isArray(chkRows) ||
+                movRows.length === 0 ||
+                movRows.length !== chkRows.length ||
+                movRows.length > batchIds.length ||
+                movRows.some(r => !r || r.batch_abonos_libros === undefined || r.cuenta_bancaria_id === undefined) ||
+                chkRows.some(r => !r || r.batch_cheques_libros === undefined || r.cuenta_bancaria_id === undefined)
+            ) {
+                return fallbackSingle();
+            }
+
+            const chkById = new Map();
+            for (const cRow of chkRows) {
+                chkById.set(Number(cRow.cuenta_bancaria_id), cRow);
+            }
+
+            for (const mRow of movRows) {
+                const cid = Number(mRow.cuenta_bancaria_id);
+                const cRow = chkById.get(cid);
+                if (!cRow) {
+                    return fallbackSingle();
+                }
+
+                const saldoInicial = round2(mRow.saldo_inicial || 0);
+                const fechaSaldoInicial = mRow.fecha_saldo_inicial ? parseStrictDBDate(mRow.fecha_saldo_inicial) : null;
+
+                const totalAbonosLibros = round2(mRow.batch_abonos_libros || 0);
+                const totalCargosLibros = round2(mRow.batch_cargos_libros || 0);
+                const totalChequesLibros = round2(cRow.batch_cheques_libros || 0);
+
+                const abonosEnTransito = round2(mRow.batch_abonos_transito || 0);
+                const cargosEnTransito = round2(mRow.batch_cargos_transito || 0);
+                const chequesEnTransito = round2(cRow.batch_cheques_transito || 0);
+                const cargosChequesEnTransito = round2(cargosEnTransito + chequesEnTransito);
+
+                const saldoChequera = round2(saldoInicial + totalAbonosLibros - totalCargosLibros - totalChequesLibros);
+                const saldoConciliadoLibros = round2(saldoChequera - abonosEnTransito + cargosChequesEnTransito);
+
+                summaryById.set(cid, {
+                    saldo_inicial: saldoInicial,
+                    fecha_saldo_inicial: fechaSaldoInicial,
+                    total_abonos_libros: totalAbonosLibros,
+                    total_cargos_libros: totalCargosLibros,
+                    total_cheques_libros: totalChequesLibros,
+                    saldo_chequera: saldoChequera,
+                    abonos_en_transito: abonosEnTransito,
+                    cargos_en_transito: cargosEnTransito,
+                    cheques_en_transito: chequesEnTransito,
+                    cargos_cheques_en_transito: cargosChequesEnTransito,
+                    saldo_conciliado_libros: saldoConciliadoLibros,
+                    cheques_reservados_count: Number(cRow.batch_reservados_count || 0),
+                    cheques_reservados_monto: round2(cRow.batch_reservados_monto || 0)
+                });
+            }
+        }
+    } catch (_) {
+        return fallbackSingle();
+    }
+
+    return cuentaIds.map(rawId => {
+        const numId = Number(rawId);
+        if (!Number.isInteger(numId) || numId <= 0) return null;
+        return summaryById.get(numId) || null;
+    });
+}
+
 function parseYmdUtcMs(ymd) {
     const clean = parseStrictDBDate(ymd);
     if (!clean) return null;
@@ -1078,42 +1216,62 @@ function formatTransferCode(num) {
  * Genera el siguiente correlativo único TFB para transferencias internas entre cuentas.
  */
 async function generateNextTransferCode(dbOrConn) {
-    let maxSeq = 0;
+    let lockAcquired = false;
     try {
-        const [rows] = await dbOrConn.query(
-            `SELECT transfer_group_id
-             FROM movimientos_bancarios
-             WHERE transfer_group_id LIKE 'TFB%'
-             ORDER BY LENGTH(transfer_group_id) DESC, transfer_group_id DESC
-             LIMIT 25`
-        );
-        for (const r of (rows || [])) {
-            const m = String(r.transfer_group_id || '').trim().match(/^TFB(\d+)$/i);
-            if (m) {
-                const n = parseInt(m[1], 10);
-                if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
-            }
+        const [lockRows] = await dbOrConn.query("SELECT GET_LOCK('sipe_tfb_seq', 5) AS acquired");
+        if (Array.isArray(lockRows) && lockRows[0] && Number(lockRows[0].acquired) === 1) {
+            lockAcquired = true;
         }
     } catch (_) {
-        // Fallback seguro si no existe tabla/columna
+        // Fallback seguro para mocks simples que no implementan GET_LOCK
     }
 
-    const baseSeq = maxSeq + 1;
-    for (let attempt = 0; attempt < 5; attempt++) {
-        const candidate = formatTransferCode(baseSeq + attempt);
+    try {
+        let maxSeq = 0;
         try {
-            const [dup] = await dbOrConn.query(
-                'SELECT id FROM movimientos_bancarios WHERE transfer_group_id = ? LIMIT 1',
-                [candidate]
+            const [rows] = await dbOrConn.query(
+                `SELECT transfer_group_id
+                 FROM movimientos_bancarios
+                 WHERE transfer_group_id LIKE 'TFB%'
+                 ORDER BY LENGTH(transfer_group_id) DESC, transfer_group_id DESC
+                 LIMIT 25`
             );
-            if (!dup || dup.length === 0) {
-                return candidate;
+            for (const r of (rows || [])) {
+                const m = String(r.transfer_group_id || '').trim().match(/^TFB(\d+)$/i);
+                if (m) {
+                    const n = parseInt(m[1], 10);
+                    if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+                }
             }
         } catch (_) {
-            return candidate;
+            // Fallback seguro si no existe tabla/columna
+        }
+
+        const baseSeq = maxSeq + 1;
+        for (let attempt = 0; attempt < 5; attempt++) {
+            const candidate = formatTransferCode(baseSeq + attempt);
+            try {
+                const [dup] = await dbOrConn.query(
+                    'SELECT id FROM movimientos_bancarios WHERE transfer_group_id = ? LIMIT 1 FOR UPDATE',
+                    [candidate]
+                );
+                if (!dup || dup.length === 0) {
+                    return candidate;
+                }
+            } catch (_) {
+                return candidate;
+            }
+        }
+        return `TFB${Date.now()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    } finally {
+        if (lockAcquired) {
+            try {
+                await dbOrConn.query("SELECT RELEASE_LOCK('sipe_tfb_seq')");
+            } catch (_) {
+                // Fallback seguro para mocks o conexiones cerradas
+            }
         }
     }
-    return `TFB${Date.now()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
 /**
@@ -1169,6 +1327,7 @@ module.exports = {
     normalizeMovementDirection,
     computeMovementFingerprint,
     computeAccountReconciliationSummary,
+    computeAccountsReconciliationSummaryBatch,
     classifyCheckAging,
     summarizeChecksAging,
     getLiveAccountCheckbookSummary,

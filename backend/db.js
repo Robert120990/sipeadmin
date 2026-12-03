@@ -113,6 +113,7 @@ const initDB = async () => {
                 role_id INT,
                 status ENUM('active', 'inactive') DEFAULT 'active',
                 token_version INT NOT NULL DEFAULT 1,
+                ver_cumpleanos_dashboard TINYINT(1) NOT NULL DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (role_id) REFERENCES roles(id)
             );
@@ -122,6 +123,7 @@ const initDB = async () => {
         try { await pool.query('ALTER TABLE users ADD COLUMN nombre VARCHAR(100)'); } catch(e) { if(e.code !== 'ER_DUP_FIELDNAME') console.error(e); }
         try { await pool.query('ALTER TABLE users ADD COLUMN email VARCHAR(100)'); } catch(e) { if(e.code !== 'ER_DUP_FIELDNAME') console.error(e); }
         try { await pool.query('ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 1'); } catch(e) { if(e.code !== 'ER_DUP_FIELDNAME') console.error(e); }
+        try { await pool.query('ALTER TABLE users ADD COLUMN ver_cumpleanos_dashboard TINYINT(1) NOT NULL DEFAULT 0'); } catch(e) { if(e.code !== 'ER_DUP_FIELDNAME') console.error(e); }
 
         await pool.query(`
             CREATE TABLE IF NOT EXISTS permissions (
@@ -1776,6 +1778,7 @@ const initDB = async () => {
             await ensureIndex('movimientos_bancarios', 'idx_mov_cta_fp', '(cuenta_bancaria_id, fingerprint)');
             await ensureIndex('movimientos_bancarios', 'idx_mov_deleted', '(deleted_at)');
             await ensureIndex('movimientos_bancarios', 'idx_mov_transfer_group', '(transfer_group_id)');
+            await ensureIndex('movimientos_bancarios', 'idx_mov_saldo_covering', '(cuenta_bancaria_id, deleted_at, fecha, fecha_aplicado, abono, cargo)');
 
             // 3. cheques
             try {
@@ -1908,6 +1911,7 @@ const initDB = async () => {
                     INDEX idx_baud_entidad (entidad, entidad_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
             `);
+            await ensureIndex('bancos_auditoria_detalle', 'idx_bad_created_id', '(created_at, id)');
 
             await pool.query(`
                 CREATE TABLE IF NOT EXISTS bancos_idempotency_keys (

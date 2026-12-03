@@ -506,14 +506,30 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
 
         const fechaSaldoInicial = cuenta.fecha_saldo_inicial ? parseStrictDBDate(cuenta.fecha_saldo_inicial) : null;
 
-        // 2. Última validación registrada para la cuenta
+        // 2. Última validación registrada para la cuenta (hasta dbHasta)
         let ultimaValidacion = null;
         try {
             const [valRows] = await withRetry(() => db.query(
-                'SELECT * FROM validaciones_saldo_banco WHERE cuenta_bancaria_id = ? ORDER BY fecha_validacion DESC, id DESC LIMIT 1',
-                [cuentaId]
+                'SELECT * FROM validaciones_saldo_banco WHERE cuenta_bancaria_id = ? AND COALESCE(fecha_corte, DATE(fecha_validacion)) <= ? ORDER BY COALESCE(fecha_corte, DATE(fecha_validacion)) DESC, id DESC LIMIT 1',
+                [cuentaId, dbHasta]
             ));
-            ultimaValidacion = valRows[0] || null;
+            const rows = valRows || [];
+            if (rows.length > 0) {
+                const withDates = rows
+                    .map((row) => ({
+                        row,
+                        ymd: parseStrictDBDate(row.fecha_corte) || parseStrictDBDate(row.fecha_validacion)
+                    }))
+                    .filter((item) => Boolean(item.ymd));
+                if (withDates.length > 0) {
+                    const eligible = withDates
+                        .filter((item) => item.ymd <= dbHasta)
+                        .sort((a, b) => b.ymd.localeCompare(a.ymd) || (Number(b.row.id || 0) - Number(a.row.id || 0)));
+                    ultimaValidacion = eligible[0]?.row || null;
+                } else {
+                    ultimaValidacion = rows[0] || null;
+                }
+            }
         } catch (e) {
             console.warn('validaciones_saldo_banco query warning:', e.message);
         }
@@ -525,6 +541,7 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
             movFloorSql = ' AND m.fecha >= ?';
             movAplParams.push(fechaSaldoInicial);
         }
+        movAplParams.push(dbHasta);
         const [movimientosAplicadosRows] = await withRetry(() => db.query(
             'SELECT m.id, "MOV" as origen_tipo, m.tipo_remesa_id, tr.codigo as tipo_doc, ' +
             'm.fecha, m.fecha_aplicado, m.documento, m.concepto, "" as beneficiario, ' +
@@ -534,7 +551,7 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
             'WHERE m.cuenta_bancaria_id = ? ' +
             'AND m.deleted_at IS NULL ' +
             'AND m.fecha_aplicado IS NOT NULL ' +
-            `AND m.fecha_aplicado BETWEEN ? AND ?${movFloorSql} ` +
+            `AND m.fecha_aplicado BETWEEN ? AND ?${movFloorSql} AND m.fecha <= ? ` +
             'ORDER BY m.fecha_aplicado DESC, m.id DESC',
             movAplParams
         ));
@@ -546,6 +563,7 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
             chkFloorSql = ' AND ch.fecha >= ?';
             chkAplParams.push(fechaSaldoInicial);
         }
+        chkAplParams.push(dbHasta);
         const [chequesAplicadosRows] = await withRetry(() => db.query(
             'SELECT ch.id, "CK" as origen_tipo, "CH" as tipo_doc, ' +
             'ch.fecha, ch.fecha_aplicado, ch.cheque as documento, ch.concepto, ch.a_nombre as beneficiario, ' +
@@ -555,7 +573,7 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
             'AND ch.deleted_at IS NULL ' +
             'AND ch.fecha_aplicado IS NOT NULL ' +
             'AND ch.cheque_anulado = FALSE AND ch.fue_noemitido = FALSE AND ch.es_reservado = FALSE ' +
-            `AND ch.fecha_aplicado BETWEEN ? AND ?${chkFloorSql} ` +
+            `AND ch.fecha_aplicado BETWEEN ? AND ?${chkFloorSql} AND ch.fecha <= ? ` +
             'ORDER BY ch.fecha_aplicado DESC, ch.id DESC',
             chkAplParams
         ));
@@ -2365,6 +2383,39 @@ router.post('/crear-masivo-y-aplicar', express.json({ limit: '20mb' }), authenti
     }
 });
 
+/** Verifica si un documento pertenece a algún cruce agrupado ACTIVO de la cuenta. */
+async function findActiveCruceForDocument(conn, cuentaBancariaId, origenTipo, entidadId) {
+    try {
+        const targetCuentaId = Number(cuentaBancariaId);
+        const [activeCruces] = await conn.query(
+            `SELECT id FROM conciliacion_cruces WHERE cuenta_bancaria_id = ? AND estado = 'ACTIVO'`,
+            [targetCuentaId]
+        );
+        const validActiveCruces = (activeCruces || []).filter(
+            (c) => Number(c.cuenta_bancaria_id ?? targetCuentaId) === targetCuentaId &&
+                String(c.estado || 'ACTIVO').toUpperCase() === 'ACTIVO'
+        );
+        const activeCruceIds = validActiveCruces.map((c) => Number(c.id));
+        if (activeCruceIds.length === 0) return null;
+
+        const [cruceItems] = await conn.query(
+            `SELECT id, cruce_id, origen_tipo, entidad_id FROM conciliacion_cruce_items WHERE cruce_id IN (${activeCruceIds.map(() => '?').join(',')})`,
+            activeCruceIds
+        );
+        const activeCruceIdSet = new Set(activeCruceIds);
+        const targetId = Number(entidadId);
+        const conflictingItem = (cruceItems || []).find((ci) =>
+            activeCruceIdSet.has(Number(ci.cruce_id)) &&
+            ci.origen_tipo === origenTipo &&
+            Number(ci.entidad_id) === targetId
+        );
+        return conflictingItem ? Number(conflictingItem.cruce_id) : null;
+    } catch (errCruceGuard) {
+        if (!isNoSuchTableError(errCruceGuard)) throw errCruceGuard;
+        return null;
+    }
+}
+
 // ── 6. Edición Controlada de Movimiento ──────────────────────────────────────
 router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionManagePerms), async (req, res) => {
     const id = parseInt(req.params.id, 10);
@@ -2390,8 +2441,9 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     return { errorStatus: 409, errorBody: { message: 'El cheque fue modificado por otro usuario. Recargue los datos.' } };
                 }
 
+                const montoChanged = monto !== undefined && round2(monto) !== round2(chk.valor);
                 let nuevoMonto = Number(chk.valor);
-                if (monto !== undefined && round2(monto) !== round2(chk.valor)) {
+                if (montoChanged) {
                     if (!tienePermisoMonto) {
                         return { errorStatus: 403, errorBody: { message: 'No tienes autorización para modificar el monto de un cheque.' } };
                     }
@@ -2402,10 +2454,12 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     nuevoMonto = parsed;
                 }
 
-                const dbFecha = fecha !== undefined ? parseStrictDBDate(fecha) : parseStrictDBDate(chk.fecha);
+                const prevFecha = parseStrictDBDate(chk.fecha);
+                const dbFecha = fecha !== undefined ? parseStrictDBDate(fecha) : prevFecha;
                 if (!dbFecha) {
                     return { errorStatus: 400, errorBody: { message: 'Fecha inválida.' } };
                 }
+                const fechaChanged = fecha !== undefined && dbFecha !== prevFecha;
 
                 const lockCheck = await isDateInClosedPeriod(conn, chk.cuenta_bancaria_id, [chk.fecha, dbFecha, chk.fecha_aplicado]);
                 if (lockCheck.closed) {
@@ -2413,6 +2467,19 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                         errorStatus: 423,
                         errorBody: { message: `Período cerrado hasta ${toDisplayDate(lockCheck.lockedDate)}. Solicite reapertura para editar este cheque.` }
                     };
+                }
+
+                if (montoChanged || fechaChanged) {
+                    const activeCruceId = await findActiveCruceForDocument(conn, chk.cuenta_bancaria_id, 'CK', id);
+                    if (activeCruceId) {
+                        return {
+                            errorStatus: 409,
+                            errorBody: {
+                                message: `El cheque #${chk.cheque || id} pertenece al cruce agrupado activo #${activeCruceId}. Desconcilie el cruce antes de modificar su monto o fecha.`,
+                                cruce_id: activeCruceId
+                            }
+                        };
+                    }
                 }
 
                 const newConcepto = concepto !== undefined ? String(concepto).trim().toUpperCase().slice(0, 255) : (chk.concepto || '');
@@ -2430,7 +2497,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     accion: 'UPDATE_CONCILIACION',
                     user: req.user,
                     ipAddress: req.ip,
-                    before: { concepto: chk.concepto, cheque: chk.cheque, fecha: parseStrictDBDate(chk.fecha), valor: Number(chk.valor) },
+                    before: { concepto: chk.concepto, cheque: chk.cheque, fecha: prevFecha, valor: Number(chk.valor) },
                     after: { concepto: newConcepto, cheque: newDoc, fecha: dbFecha, valor: nuevoMonto }
                 });
 
@@ -2448,8 +2515,9 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                 return { errorStatus: 409, errorBody: { message: 'El movimiento fue modificado por otro usuario. Recargue los datos.' } };
             }
 
+            const montoChanged = monto !== undefined && round2(monto) !== round2(mov.monto);
             let nuevoMonto = Number(mov.monto);
-            if (monto !== undefined && round2(monto) !== round2(mov.monto)) {
+            if (montoChanged) {
                 if (!tienePermisoMonto) {
                     return { errorStatus: 403, errorBody: { message: 'No tienes autorización para modificar el monto de un movimiento bancario.' } };
                 }
@@ -2460,10 +2528,12 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                 nuevoMonto = parsed;
             }
 
-            const dbFecha = fecha !== undefined ? parseStrictDBDate(fecha) : parseStrictDBDate(mov.fecha);
+            const prevFecha = parseStrictDBDate(mov.fecha);
+            const dbFecha = fecha !== undefined ? parseStrictDBDate(fecha) : prevFecha;
             if (!dbFecha) {
                 return { errorStatus: 400, errorBody: { message: 'Fecha inválida.' } };
             }
+            const fechaChanged = fecha !== undefined && dbFecha !== prevFecha;
 
             const lockCheck = await isDateInClosedPeriod(conn, mov.cuenta_bancaria_id, [mov.fecha, dbFecha, mov.fecha_aplicado]);
             if (lockCheck.closed) {
@@ -2471,6 +2541,28 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     errorStatus: 423,
                     errorBody: { message: `Período cerrado hasta ${toDisplayDate(lockCheck.lockedDate)}. Solicite reapertura para editar este movimiento.` }
                 };
+            }
+
+            if (montoChanged || fechaChanged) {
+                if (mov.transfer_group_id && String(mov.transfer_group_id).trim() !== '') {
+                    return {
+                        errorStatus: 409,
+                        errorBody: {
+                            message: `Este movimiento pertenece a la transferencia interna ${mov.transfer_group_id}. No puede modificarse su monto o fecha desde conciliación.`,
+                            transfer_group_id: mov.transfer_group_id
+                        }
+                    };
+                }
+                const activeCruceId = await findActiveCruceForDocument(conn, mov.cuenta_bancaria_id, 'MOV', id);
+                if (activeCruceId) {
+                    return {
+                        errorStatus: 409,
+                        errorBody: {
+                            message: `El movimiento #${id} pertenece al cruce agrupado activo #${activeCruceId}. Desconcilie el cruce antes de modificar su monto o fecha.`,
+                            cruce_id: activeCruceId
+                        }
+                    };
+                }
             }
 
             const esCargo = Number(mov.cargo) > 0;
@@ -2499,7 +2591,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                 accion: 'UPDATE_CONCILIACION',
                 user: req.user,
                 ipAddress: req.ip,
-                before: { concepto: mov.concepto, documento: mov.documento, fecha: parseStrictDBDate(mov.fecha), monto: Number(mov.monto), cargo: Number(mov.cargo), abono: Number(mov.abono) },
+                before: { concepto: mov.concepto, documento: mov.documento, fecha: prevFecha, monto: Number(mov.monto), cargo: Number(mov.cargo), abono: Number(mov.abono) },
                 after: { concepto: newConcepto, documento: newDoc, fecha: dbFecha, monto: nuevoMonto, cargo: nuevoCargo, abono: nuevoAbono }
             });
 
@@ -2802,8 +2894,14 @@ router.get('/periodos', authenticateToken, requirePermission(conciliacionViewPer
     const { cuenta_id, all } = req.query;
     try {
         const db = getDb();
+        const hasCuentaParam = cuenta_id !== undefined && String(cuenta_id).trim() !== '';
+        const parsedCtaId = hasCuentaParam ? parseInt(cuenta_id, 10) : null;
+        if (hasCuentaParam && (!Number.isInteger(parsedCtaId) || parsedCtaId <= 0)) {
+            return res.status(400).json({ message: 'ID de cuenta inválido.' });
+        }
+
         let periodos = [];
-        if (cuenta_id) {
+        if (parsedCtaId) {
             const [rows] = await withRetry(() => db.query(
                 `SELECT p.*, cb.numero as cuenta_numero, cb.nombre as cuenta_nombre, b.descripcion as banco_nombre
                  FROM conciliacion_periodos p
@@ -2812,7 +2910,7 @@ router.get('/periodos', authenticateToken, requirePermission(conciliacionViewPer
                  WHERE p.cuenta_bancaria_id = ?
                  ORDER BY p.fecha_corte DESC
                  LIMIT 50`,
-                [parseInt(cuenta_id, 10)]
+                [parsedCtaId]
             ));
             periodos = rows.map(p => ({ ...p, fecha_corte_display: toDisplayDate(p.fecha_corte) }));
         }
@@ -2825,10 +2923,10 @@ router.get('/periodos', authenticateToken, requirePermission(conciliacionViewPer
             WHERE 1=1
         `;
         const params = [];
-        if (cuenta_id && all !== '1') {
+        if (parsedCtaId && all !== '1') {
             solicitudesQuery += ' AND s.cuenta_bancaria_id = ?';
-            params.push(parseInt(cuenta_id, 10));
-        } else if (all === '1' && !canApproveReapertura(req.user)) {
+            params.push(parsedCtaId);
+        } else if (!canApproveReapertura(req.user)) {
             return res.status(403).json({ message: 'No autorizado para listar solicitudes globales.' });
         }
         solicitudesQuery += ' ORDER BY FIELD(s.estado, "PENDIENTE", "APROBADA", "RECHAZADA", "CANCELADA"), s.solicitado_at DESC LIMIT 100';
@@ -3784,31 +3882,58 @@ router.get('/cruces', authenticateToken, requirePermission(conciliacionViewPerms
         ? parseInt(req.query.cuenta_id || req.query.cuenta_bancaria_id, 10)
         : null;
     const estadoFilter = req.query.estado ? String(req.query.estado).trim().toUpperCase() : null;
+    const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 200));
 
     try {
         const db = getDb();
         let cruces = [];
         let items = [];
         try {
+            const whereParts = [];
+            const queryParams = [];
+            if (Number.isInteger(cuentaFilter) && cuentaFilter > 0) {
+                whereParts.push('cuenta_bancaria_id = ?');
+                queryParams.push(cuentaFilter);
+            }
+            if (estadoFilter && estadoFilter !== 'TODOS') {
+                whereParts.push('estado = ?');
+                queryParams.push(estadoFilter);
+            }
+            const whereSql = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')} ` : '';
+            queryParams.push(limit);
+
             const [cRows] = await withRetry(() => db.query(
-                'SELECT * FROM conciliacion_cruces ORDER BY fecha_aplicado DESC, id DESC'
+                `SELECT * FROM conciliacion_cruces ${whereSql}ORDER BY fecha_aplicado DESC, id DESC LIMIT ?`,
+                queryParams
             ));
             cruces = cRows || [];
-            if (cruces.length > 0) {
-                const [iRows] = await withRetry(() => db.query(
-                    'SELECT * FROM conciliacion_cruce_items ORDER BY id ASC'
-                ));
-                items = iRows || [];
+
+            if (Number.isInteger(cuentaFilter) && cuentaFilter > 0) {
+                cruces = cruces.filter((c) => Number(c.cuenta_bancaria_id) === cuentaFilter);
+            }
+            if (estadoFilter && estadoFilter !== 'TODOS') {
+                cruces = cruces.filter((c) => String(c.estado || '').toUpperCase() === estadoFilter);
+            }
+            if (cruces.length > limit) {
+                cruces = cruces.slice(0, limit);
+            }
+
+            const cruceIds = [...new Set(cruces.map((c) => Number(c.id)).filter((id) => Number.isInteger(id) && id > 0))];
+            if (cruceIds.length > 0) {
+                const CHUNK_SIZE = 200;
+                for (let i = 0; i < cruceIds.length; i += CHUNK_SIZE) {
+                    const chunk = cruceIds.slice(i, i + CHUNK_SIZE);
+                    const [iRows] = await withRetry(() => db.query(
+                        `SELECT * FROM conciliacion_cruce_items WHERE cruce_id IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`,
+                        chunk
+                    ));
+                    if (iRows && iRows.length > 0) {
+                        items.push(...iRows);
+                    }
+                }
             }
         } catch (errCruces) {
             if (!isNoSuchTableError(errCruces)) throw errCruces;
-        }
-
-        if (Number.isInteger(cuentaFilter) && cuentaFilter > 0) {
-            cruces = cruces.filter((c) => Number(c.cuenta_bancaria_id) === cuentaFilter);
-        }
-        if (estadoFilter && estadoFilter !== 'TODOS') {
-            cruces = cruces.filter((c) => String(c.estado || '').toUpperCase() === estadoFilter);
         }
 
         const itemsByCruce = new Map();

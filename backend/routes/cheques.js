@@ -1044,6 +1044,7 @@ router.get('/contado/solicitudes', authenticateToken, requirePermission(contadoP
     try {
         const { estacion, pendientes } = req.query;
         if (!estacion) return res.status(400).json({ message: 'Falta parametro estacion' });
+        const limitNum = Math.min(2000, Math.max(1, parseInt(req.query.limit, 10) || 500));
 
         const externalDb = await getExternalDb();
         const db = getDb();
@@ -1063,7 +1064,8 @@ router.get('/contado/solicitudes', authenticateToken, requirePermission(contadoP
             query += " AND TRIM(COALESCE(a.num_cheque,'')) = ''";
         }
 
-        query += " ORDER BY a.fecha, b.nombre";
+        query += " ORDER BY a.fecha, b.nombre LIMIT ?";
+        params.push(limitNum);
         const [rows] = await externalDb.query(query, params);
 
         let chequesLocal = [];
@@ -1075,7 +1077,7 @@ router.get('/contado/solicitudes', authenticateToken, requirePermission(contadoP
                     FROM cheques ch
                     LEFT JOIN cuentas_bancarias cb ON ch.cuenta_bancaria_id = cb.id
                     LEFT JOIN bancos b ON cb.banco_id = b.id
-                    WHERE ch.empresa_id = ? AND ch.deleted_at IS NULL AND ch.cheque_anulado = FALSE
+                    WHERE ch.empresa_id = ? AND ch.deleted_at IS NULL AND ch.cheque_anulado = FALSE AND ch.fue_noemitido = FALSE AND ch.es_reservado = FALSE
                 `, [empRows[0].id]);
                 chequesLocal = chqRows || [];
             }

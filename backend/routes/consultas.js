@@ -8,6 +8,7 @@ const withRetry = (...args) => dbModule.withRetry(...args);
 const { authenticateToken, requirePermission } = require('../middleware/auth');
 const { sendSafeError } = require('../utils/errorHandler');
 const { getElSalvadorTodayYMD } = require('../utils/dateSv');
+const { buildLatestPortalCostsMap, resolveFuelCostBreakdown } = require('../utils/fuelMarginCosts');
 const {
     ventasViewPerms,
     fletesViewPerms,
@@ -37,7 +38,7 @@ const { registerConsultasCompetenciaRoutes } = require('./consultasCompetenciaRo
 const {
     round2,
     parseStrictDBDate,
-    computeAccountReconciliationSummary,
+    computeAccountsReconciliationSummaryBatch,
     classifyCheckAging,
     summarizeChecksAging
 } = require('../services/bancosIntegrityService');
@@ -1250,9 +1251,10 @@ const getConsolidadoVentasData = async (date) => {
             resumenCierreLocal = (resumenCierreRows || []).map(r => mapCierreRowConExplicacion(r, turnosPorEmpresa, sysDate));
         }
 
-        // Obtener costos de combustibles vigentes para la quincena de la fecha consultada
+        // Obtener costos de combustibles reales desde facturas/pedidos de pipas (portal_pedidos) y tablas quincenales
         let quincenaRow = null;
-        let stationCostsMap = {};
+        let quincenaIsExact = false;
+        let portalOrderRows = [];
         let stationQuincenalMap = {};
         try {
             const db = getDb();
@@ -1266,6 +1268,7 @@ const getConsolidadoVentasData = async (date) => {
 
             if (qRows && qRows.length > 0) {
                 quincenaRow = qRows[0];
+                quincenaIsExact = true;
             } else {
                 // Quincena anterior más cercana a la fecha
                 const [qFallback] = await withRetry(() => db.query(
@@ -1288,55 +1291,19 @@ const getConsolidadoVentasData = async (date) => {
                 }
             }
 
-            // 2. Costos de compra mayorista (Bulk) por estación desde portal_pedidos en o cerca del período
-            const fechaDesde = quincenaRow ? quincenaRow.periodo_inicio : date;
-            const fechaHasta = quincenaRow ? quincenaRow.periodo_fin : date;
-
-            const [portalCostsRows] = await withRetry(() => db.query(
-                `SELECT id_estacion, estacion_nombre,
-                        AVG(NULLIF(costo_diesel, 0)) as costo_diesel,
-                        AVG(NULLIF(costo_regular, 0)) as costo_regular,
-                        AVG(NULLIF(costo_super, 0)) as costo_super,
-                        AVG(NULLIF(costo_ion, 0)) as costo_ion
+            // 2. Facturas/pedidos mayoristas (Bulk) por estación ordenados del más reciente hacia atrás hasta la fecha consultada
+            const [rawPortalOrders] = await withRetry(() => db.query(
+                `SELECT id, numero_orden, id_estacion, estacion_nombre, fecha_pedido,
+                        costo_diesel, costo_regular, costo_super, costo_ion, items_json
                  FROM portal_pedidos
                  WHERE tipo_producto = 'Bulk'
                    AND (costo_diesel > 0 OR costo_regular > 0 OR costo_super > 0 OR costo_ion > 0)
-                   AND (
-                       (fecha_pedido BETWEEN ? AND ?)
-                       OR (fecha_pedido BETWEEN DATE_SUB(?, INTERVAL 20 DAY) AND DATE_ADD(?, INTERVAL 5 DAY))
-                   )
-                 GROUP BY id_estacion, estacion_nombre`,
-                [fechaDesde, fechaHasta, date, date]
+                   AND fecha_pedido <= DATE_ADD(?, INTERVAL 1 DAY)
+                 ORDER BY fecha_pedido DESC, id DESC
+                 LIMIT 300`,
+                [date]
             ));
-
-            const mapStationCode = (id, name) => {
-                if (id) {
-                    const clean = String(id).padStart(3, '0');
-                    if (['002', '004', '006', '008', '014', '015', '016'].includes(clean)) return clean;
-                    if (String(id).trim() === '7') return '016';
-                }
-                const n = (name || '').toUpperCase();
-                if (n.includes('MIRAFLORES')) return '002';
-                if (n.includes('DESVIO') || n.includes('DESVÍO')) return '004';
-                if (n.includes('CHALCHUAPA')) return '006';
-                if (n.includes('COSTA')) return '008';
-                if (n.includes('LOMA') || n.includes('SAN MARTIN')) return '014';
-                if (n.includes('14 AVENIDA')) return '015';
-                if (n.includes('POLIEDRO')) return '016';
-                return null;
-            };
-
-            (portalCostsRows || []).forEach(r => {
-                const stCode = mapStationCode(r.id_estacion, r.estacion_nombre);
-                if (stCode) {
-                    stationCostsMap[stCode] = {
-                        costo_diesel: Number(r.costo_diesel || 0),
-                        costo_regular: Number(r.costo_regular || 0),
-                        costo_super: Number(r.costo_super || 0),
-                        costo_ion: Number(r.costo_ion || 0)
-                    };
-                }
-            });
+            portalOrderRows = rawPortalOrders || [];
 
             // 2b. Precios base mayoristas específicos por estación fijados para esta quincena
             stationQuincenalMap = {};
@@ -1402,73 +1369,37 @@ const getConsolidadoVentasData = async (date) => {
             // Predeterminados aplicados
         }
 
-        const FOVIAL_COTRANS = 0.30000;
-        const IVA_RATE = 0.13;
-
-        const getFuelBaseCost = (idEmpresa, fuelType) => {
-            const idKey = String(idEmpresa).padStart(3, '0');
-            
-            // 1. Costo base oficial específico por estación para la quincena (Base Facturación Puma)
-            const stQ = stationQuincenalMap[idKey];
-            if (stQ && stQ[`costo_${fuelType}`] > 0) {
-                return stQ[`costo_${fuelType}`];
+        const mapStationCodeForMargin = (id, name) => {
+            if (id) {
+                const clean = String(id).padStart(3, '0');
+                if (['002', '004', '006', '008', '014', '015', '016'].includes(clean)) return clean;
+                if (String(id).trim() === '7') return '016';
             }
-
-            // 2. Costo base deducido de factura/portal específico de la estación
-            const stCost = stationCostsMap[idKey];
-            if (stCost && stCost[`costo_${fuelType}`] > 0) {
-                const flete = stationFletes[idKey] !== undefined ? stationFletes[idKey] : 0.04000;
-                const portalPrice = stCost[`costo_${fuelType}`];
-                // En facturación Puma mayorista, el precio unitario es (Base + Flete + FOVIAL/COTRANS $0.30)
-                // Se deduce el FOVIAL y el flete para obtener la Base Facturación pura
-                const baseFromPortal = Math.max(0, portalPrice - flete - FOVIAL_COTRANS);
-                if (baseFromPortal > 1.0) {
-                    return Math.round(baseFromPortal * 100000) / 100000;
-                }
-                return portalPrice;
-            }
-
-            // 3. Costo base de referencia quincenal general
-            if (quincenaRow && Number(quincenaRow[`precio_${fuelType}`] || 0) > 0) {
-                return Number(quincenaRow[`precio_${fuelType}`]);
-            }
-
-            // 4. Costo heredado de externalDb
-            const legacyKey = fuelType === 'ion' ? 'IONDIESEL' : fuelType.toUpperCase();
-            if (legacyCostsMap[idKey] && Number(legacyCostsMap[idKey][legacyKey] || 0) > 0) {
-                return Number(legacyCostsMap[idKey][legacyKey]);
-            }
-
-            // 5. Precios de referencia oficiales según informe de liquidación Puma
-            const defaultBases = { diesel: 3.82810, regular: 3.71200, super: 3.98000, ion: 4.02739 };
-            return defaultBases[fuelType] || 0;
+            const n = (name || '').toUpperCase();
+            if (n.includes('MIRAFLORES')) return '002';
+            if (n.includes('DESVIO') || n.includes('DESVÍO')) return '004';
+            if (n.includes('CHALCHUAPA')) return '006';
+            if (n.includes('COSTA')) return '008';
+            if (n.includes('LOMA') || n.includes('SAN MARTIN')) return '014';
+            if (n.includes('14 AVENIDA')) return '015';
+            if (n.includes('POLIEDRO')) return '016';
+            return null;
         };
 
-        // Desglose de costos oficiales:
-        // Subtotal = Base + Flete
-        // IVA = Subtotal * 0.13
-        // FOVIAL/COTRANS = $0.30 fijo
-        // Costo Total = Subtotal + IVA + FOVIAL/COTRANS = (Base + Flete) * 1.13 + 0.30
-        const getFuelCostBreakdown = (idEmpresa, fuelType) => {
-            const idKey = String(idEmpresa).padStart(3, '0');
-            const baseCost = getFuelBaseCost(idKey, fuelType);
-            if (baseCost <= 0) return { base: 0, flete: 0, subtotal: 0, iva: 0, fovial: 0, total: 0 };
+        const portalCostsMap = buildLatestPortalCostsMap(portalOrderRows, mapStationCodeForMargin, stationFletes);
+        const defaultBases = { diesel: 3.82810, regular: 3.71200, super: 3.98000, ion: 4.02739 };
 
-            const flete = stationFletes[idKey] !== undefined ? stationFletes[idKey] : 0.04000;
-            const subtotal = Math.round((baseCost + flete) * 100000) / 100000;
-            const iva = Math.round(subtotal * IVA_RATE * 100000) / 100000;
-            const fovial = FOVIAL_COTRANS;
-            const total = Math.round((subtotal + iva + fovial) * 100000) / 100000;
-
-            return {
-                base: Math.round(baseCost * 100000) / 100000,
-                flete: Math.round(flete * 100000) / 100000,
-                subtotal,
-                iva,
-                fovial,
-                total
-            };
-        };
+        const getFuelCostBreakdown = (idEmpresa, fuelType) => resolveFuelCostBreakdown({
+            idEmpresa,
+            fuelType,
+            portalCostsMap,
+            stationQuincenalMap,
+            quincenaRow,
+            quincenaIsExact,
+            legacyCostsMap,
+            stationFletes,
+            defaultBases
+        });
 
         const calcMargin = (retailPrice, totalCost) => {
             const p = Number(retailPrice || 0);
@@ -2379,8 +2310,10 @@ router.get('/consultas/:type', authenticateToken, requirePermission(saldosConsul
             }
         }
 
-        const summaries = await Promise.all(
-            accountsList.map(cb => computeAccountReconciliationSummary(db, cb.id, fechaCorte))
+        const summaries = await computeAccountsReconciliationSummaryBatch(
+            db,
+            accountsList.map(cb => cb.id),
+            fechaCorte
         );
 
         const allPendingChecksDetalle = [];
