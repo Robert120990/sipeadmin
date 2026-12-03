@@ -59,7 +59,7 @@ export default function Toolbox({ onAddField }) {
                         draggable
                         onDragStart={(e) => handleDragStart(e, variable)}
                         onDragEnd={handleDragEnd}
-                        onClick={() => onAddField(variable.tipo, variable.etiqueta)}
+                        onClick={() => onAddField(variable.tipo, 10, 10, variable.etiqueta)}
                         style={{
                             display: 'flex',
                             alignItems: 'center',

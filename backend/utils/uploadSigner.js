@@ -1,8 +1,41 @@
 const crypto = require('crypto');
-const { authenticateToken, JWT_SECRET } = require('../middleware/auth');
+const { authenticateToken, requirePermission, JWT_SECRET } = require('../middleware/auth');
 
 const DEFAULT_SIGN_TTL_SECONDS = 6 * 60 * 60; // 6 horas
 const PROTECTED_UPLOAD_DIRS = new Set(['pagos', 'bancos', 'movimientos', 'tareas']);
+
+const BANCOS_UPLOAD_VIEW_PERMS = [
+    '/dashboard/bancos/cuentas',
+    '/dashboard/bancos/movimientos',
+    '/dashboard/bancos/transferencias',
+    '/dashboard/bancos/conciliacion',
+    '/dashboard/bancos/cheques',
+    '/dashboard/bancos/cheques-contado',
+    '/dashboard/bancos/impresion-cheques',
+    '/dashboard/bancos/check-designer',
+    '/dashboard/bancos/reportes/saldos-bancos',
+    '/dashboard/bancos/reportes/saldos-chequera',
+    '/dashboard/bancos/reportes/cheques-fecha',
+    '/dashboard/bancos/reportes/movimientos-fecha',
+    '/dashboard/bancos/reportes/impresion-cheques',
+    '/dashboard/operaciones/pedidos',
+    '/dashboard/rrhh/planillas',
+    'manage_cuentas',
+    'manage_chequeras',
+    'manage_movimientos',
+    'manage_conciliacion_bancaria',
+    'view_conciliacion_bancaria',
+    'manage_cheques',
+    'manage_cheques_contado',
+    'manage_check_designer',
+    'manage_pedidos',
+    'view_rrhh_planillas'
+];
+
+const PROTECTED_DIR_PERMISSIONS = {
+    movimientos: BANCOS_UPLOAD_VIEW_PERMS,
+    bancos: BANCOS_UPLOAD_VIEW_PERMS
+};
 
 /**
  * Genera una firma HMAC-SHA256 con expiración para servir archivos de /api/uploads/
@@ -89,19 +122,43 @@ function normalizeUploadSubpath(rawSubpath = '') {
     return '/' + parts.join('/');
 }
 
+function applyProtectedNoCacheHeaders(res) {
+    if (res && typeof res.setHeader === 'function') {
+        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
+    }
+}
+
 function verifyProtectedUploadAccess(req, res, next, normalizedPath) {
     if (!normalizedPath) {
         return res.status(400).json({ message: 'Ruta de archivo inválida' });
     }
 
+    const segments = normalizedPath.split('/').filter(Boolean);
+    // segments: ['api', 'uploads', '<dir>', ...]
+    const dirKey = (segments[0] === 'api' && segments[1] === 'uploads')
+        ? String(segments[2] || '').toLowerCase()
+        : String(segments[0] || '').toLowerCase();
+    const requiredPerms = PROTECTED_DIR_PERMISSIONS[dirKey] || null;
+
     const exp = req.query?.exp;
     const sig = req.query?.sig;
     if (exp && sig && verifySignedUploadUrl(normalizedPath, exp, sig)) {
+        applyProtectedNoCacheHeaders(res);
         return next();
     }
 
     if (req.headers && req.headers.authorization) {
-        return authenticateToken(req, res, next);
+        return authenticateToken(req, res, () => {
+            if (requiredPerms) {
+                return requirePermission(requiredPerms)(req, res, () => {
+                    applyProtectedNoCacheHeaders(res);
+                    return next();
+                });
+            }
+            applyProtectedNoCacheHeaders(res);
+            return next();
+        });
     }
 
     return res.status(401).json({

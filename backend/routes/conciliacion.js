@@ -2066,28 +2066,79 @@ router.post('/crear-masivo-y-aplicar', express.json({ limit: '20mb' }), authenti
                 });
             }
 
-            // 1. Aplicar coincidencias dentro de la misma transacción
+            // 1. Aplicar coincidencias dentro de la misma transacción (con bloqueo de doble conciliación, período previo y cruces activos)
             let conciliadosCount = 0;
             const movCoinc = preparedCoincidencias.filter(c => c.tipo === 'MOV');
             const chkCoinc = preparedCoincidencias.filter(c => c.tipo === 'CK');
 
+            if (movCoinc.length > 0 || chkCoinc.length > 0) {
+                try {
+                    const [activeCruces] = await conn.query(
+                        `SELECT id FROM conciliacion_cruces WHERE cuenta_bancaria_id = ? AND estado = 'ACTIVO'`,
+                        [cuentaId]
+                    );
+                    const validActiveCruces = (activeCruces || []).filter(
+                        (c) => Number(c.cuenta_bancaria_id ?? cuentaId) === cuentaId &&
+                            String(c.estado || 'ACTIVO').toUpperCase() === 'ACTIVO'
+                    );
+                    const activeCruceIds = validActiveCruces.map((c) => Number(c.id));
+                    if (activeCruceIds.length > 0) {
+                        const [cruceItems] = await conn.query(
+                            `SELECT id, cruce_id, origen_tipo, entidad_id FROM conciliacion_cruce_items WHERE cruce_id IN (${activeCruceIds.map(() => '?').join(',')})`,
+                            activeCruceIds
+                        );
+                        const activeCruceIdSet = new Set(activeCruceIds);
+                        const movIdSet = new Set(movCoinc.map(c => Number(c.id)));
+                        const chkIdSet = new Set(chkCoinc.map(c => Number(c.id)));
+                        const conflictingItem = (cruceItems || []).find((ci) =>
+                            activeCruceIdSet.has(Number(ci.cruce_id)) &&
+                            ((ci.origen_tipo === 'MOV' && movIdSet.has(Number(ci.entidad_id))) ||
+                             (ci.origen_tipo === 'CK' && chkIdSet.has(Number(ci.entidad_id))))
+                        );
+                        if (conflictingItem) {
+                            return abortTx(409, {
+                                message: `El documento ${conflictingItem.origen_tipo} #${conflictingItem.entidad_id} pertenece al cruce agrupado activo #${conflictingItem.cruce_id}. Debe gestionar o desconciliar el cruce completo.`,
+                                cruce_id: Number(conflictingItem.cruce_id)
+                            });
+                        }
+                    }
+                } catch (errCruceGuard) {
+                    if (!isNoSuchTableError(errCruceGuard)) throw errCruceGuard;
+                }
+            }
+
             if (movCoinc.length > 0) {
                 const movIds = movCoinc.map(c => c.id);
                 const [existingMovs] = await conn.query(
-                    `SELECT id, cuenta_bancaria_id, fecha_aplicado, deleted_at FROM movimientos_bancarios WHERE id IN (${movIds.map(() => '?').join(',')}) FOR UPDATE`,
+                    `SELECT id, cuenta_bancaria_id, fecha, fecha_aplicado, deleted_at FROM movimientos_bancarios WHERE id IN (${movIds.map(() => '?').join(',')}) FOR UPDATE`,
                     movIds
                 );
                 if (existingMovs.length !== new Set(movIds).size) {
                     return abortTx(404, { message: 'Una o más coincidencias de movimientos no existen.' });
                 }
+                const prevAppliedMovDates = [];
                 for (const m of existingMovs) {
                     if (Number(m.cuenta_bancaria_id) !== cuentaId || m.deleted_at) {
                         return abortTx(409, { message: `El movimiento #${m.id} no pertenece a la cuenta o fue eliminado.` });
                     }
+                    if (m.fecha_aplicado) prevAppliedMovDates.push(m.fecha_aplicado);
+                }
+                const prevMovLock = await isDateInClosedPeriod(conn, cuentaId, prevAppliedMovDates);
+                if (prevMovLock.closed) {
+                    return abortTx(423, {
+                        message: `Período cerrado hasta ${toDisplayDate(prevMovLock.lockedDate)}. La coincidencia incluye un movimiento conciliado en período cerrado (${toDisplayDate(prevMovLock.offendingDate)}).`,
+                        locked_until: prevMovLock.lockedDate,
+                        periodo_id: prevMovLock.periodo?.id
+                    });
+                }
+                for (const m of existingMovs) {
+                    if (m.fecha_aplicado) {
+                        return abortTx(409, { message: `El movimiento #${m.id} ya se encuentra conciliado (${toDisplayDate(m.fecha_aplicado)}). Desconcilie primero antes de re-aplicar.` });
+                    }
                 }
                 for (const mc of movCoinc) {
                     const [u] = await conn.query(
-                        'UPDATE movimientos_bancarios SET fecha_aplicado = ?, conciliado_by = ?, conciliado_at = NOW(), version = version + 1 WHERE id = ? AND deleted_at IS NULL',
+                        'UPDATE movimientos_bancarios SET fecha_aplicado = ?, conciliado_by = ?, conciliado_at = NOW(), version = version + 1 WHERE id = ? AND deleted_at IS NULL AND fecha_aplicado IS NULL',
                         [mc.fecha_aplicado, req.user?.id || null, mc.id]
                     );
                     conciliadosCount += Number(u.affectedRows || 0);
@@ -2097,20 +2148,35 @@ router.post('/crear-masivo-y-aplicar', express.json({ limit: '20mb' }), authenti
             if (chkCoinc.length > 0) {
                 const chkIds = chkCoinc.map(c => c.id);
                 const [existingChks] = await conn.query(
-                    `SELECT id, cuenta_bancaria_id, cheque_anulado, fue_noemitido, es_reservado, deleted_at FROM cheques WHERE id IN (${chkIds.map(() => '?').join(',')}) FOR UPDATE`,
+                    `SELECT id, cuenta_bancaria_id, cheque, fecha, fecha_aplicado, cheque_anulado, fue_noemitido, es_reservado, deleted_at FROM cheques WHERE id IN (${chkIds.map(() => '?').join(',')}) FOR UPDATE`,
                     chkIds
                 );
                 if (existingChks.length !== new Set(chkIds).size) {
                     return abortTx(404, { message: 'Una o más coincidencias de cheques no existen.' });
                 }
+                const prevAppliedChkDates = [];
                 for (const ch of existingChks) {
                     if (Number(ch.cuenta_bancaria_id) !== cuentaId || ch.deleted_at || ch.cheque_anulado || ch.fue_noemitido || ch.es_reservado) {
                         return abortTx(409, { message: `El cheque #${ch.id} no es conciliable.` });
                     }
+                    if (ch.fecha_aplicado) prevAppliedChkDates.push(ch.fecha_aplicado);
+                }
+                const prevChkLock = await isDateInClosedPeriod(conn, cuentaId, prevAppliedChkDates);
+                if (prevChkLock.closed) {
+                    return abortTx(423, {
+                        message: `Período cerrado hasta ${toDisplayDate(prevChkLock.lockedDate)}. La coincidencia incluye un cheque conciliado en período cerrado (${toDisplayDate(prevChkLock.offendingDate)}).`,
+                        locked_until: prevChkLock.lockedDate,
+                        periodo_id: prevChkLock.periodo?.id
+                    });
+                }
+                for (const ch of existingChks) {
+                    if (ch.fecha_aplicado) {
+                        return abortTx(409, { message: `El cheque #${ch.cheque || ch.id} ya se encuentra conciliado (${toDisplayDate(ch.fecha_aplicado)}). Desconcilie primero antes de re-aplicar.` });
+                    }
                 }
                 for (const cc of chkCoinc) {
                     const [u] = await conn.query(
-                        'UPDATE cheques SET fecha_aplicado = ?, conciliado_by = ?, conciliado_at = NOW(), version = version + 1 WHERE id = ? AND deleted_at IS NULL',
+                        'UPDATE cheques SET fecha_aplicado = ?, conciliado_by = ?, conciliado_at = NOW(), version = version + 1 WHERE id = ? AND deleted_at IS NULL AND fecha_aplicado IS NULL',
                         [cc.fecha_aplicado, req.user?.id || null, cc.id]
                     );
                     conciliadosCount += Number(u.affectedRows || 0);

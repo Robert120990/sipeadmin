@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { getDb, getExternalDb, withTransaction } = require('../db');
 const { authenticateToken, requirePermission } = require('../middleware/auth');
@@ -60,6 +61,13 @@ const toDisplayDate = (dateVal) => {
 };
 
 const toDBDate = (dateStr) => formatDateYMD(dateStr);
+
+const generateTempChequeLlave = () => 'T' + crypto.randomBytes(9).toString('hex'); // 19 chars (<= VARCHAR(20))
+
+const sanitizeNumPartida = (val) => {
+    const clean = String(val || '').trim().slice(0, 50);
+    return clean || null;
+};
 
 const getIdempotencyKey = (req) => {
     const hdr = req.headers?.['x-idempotency-key'] || req.headers?.['idempotency-key'];
@@ -499,7 +507,7 @@ router.post('/', authenticateToken, requirePermission(chequeManagePerms), async 
             let numCuentaFinal = numero_cuenta || '';
 
             if (cuenta_bancaria_id) {
-                const [ctaRows] = await conn.query('SELECT id, empresa_id, numero FROM cuentas_bancarias WHERE id = ? AND activa = TRUE', [cuenta_bancaria_id]);
+                const [ctaRows] = await conn.query('SELECT id, empresa_id, numero FROM cuentas_bancarias WHERE id = ? AND activa = TRUE FOR UPDATE', [cuenta_bancaria_id]);
                 if (ctaRows.length === 0) {
                     await cleanupPendingIdempotency(conn, idempotencyKey, 'cheques_create');
                     return { errorStatus: 400, errorBody: { message: 'Cuenta bancaria no encontrada o inactiva' } };
@@ -523,7 +531,7 @@ router.post('/', authenticateToken, requirePermission(chequeManagePerms), async 
                 empresaId = empRows[0].id;
 
                 const [cuentaRows] = await conn.query(
-                    'SELECT id FROM cuentas_bancarias WHERE empresa_id = ? AND numero = ? AND activa = TRUE',
+                    'SELECT id FROM cuentas_bancarias WHERE empresa_id = ? AND numero = ? AND activa = TRUE FOR UPDATE',
                     [empresaId, numero_cuenta]
                 );
                 if (cuentaRows.length === 0) {
@@ -557,9 +565,10 @@ router.post('/', authenticateToken, requirePermission(chequeManagePerms), async 
                 }
             }
 
-            const tempLlave = `TMP-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+            const tempLlave = generateTempChequeLlave();
             const cleanConcepto = String(concepto || '').trim().toUpperCase().slice(0, 255);
             const cleanNombre = String(a_nombre || '').trim().slice(0, 150);
+            const cleanPartida = sanitizeNumPartida(num_partida);
 
             const [result] = await conn.query(
                 `INSERT INTO cheques
@@ -569,7 +578,7 @@ router.post('/', authenticateToken, requirePermission(chequeManagePerms), async 
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
                 [
                     empresaId, cuentaBancariaId, tempLlave, dbFecha, esAnulado ? 1 : 0, cleanCheque, valorNum, cleanNombre,
-                    dbFechaAplicado, cleanConcepto, esReservado ? 1 : 0, es_pago_contado ? 1 : 0, fueNoEmitido ? 1 : 0, num_partida || null,
+                    dbFechaAplicado, cleanConcepto, esReservado ? 1 : 0, es_pago_contado ? 1 : 0, fueNoEmitido ? 1 : 0, cleanPartida,
                     req.user?.id || null, dbFechaAplicado ? (req.user?.id || null) : null, dbFechaAplicado ? new Date() : null
                 ]
             );
@@ -878,6 +887,7 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
 
             const cleanConcepto = String(concepto || '').trim().toUpperCase().slice(0, 255);
             const cleanNombre = String(a_nombre || '').trim().slice(0, 150);
+            const cleanPartida = sanitizeNumPartida(num_partida);
 
             await conn.query(
                 `UPDATE cheques
@@ -890,7 +900,7 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
                 [
                     empresaId, cuentaBancariaId, dbFecha, esAnulado ? 1 : 0, cleanCheque,
                     valorNum, cleanNombre, dbFechaAplicado, cleanConcepto,
-                    esReservado ? 1 : 0, es_pago_contado ? 1 : 0, fueNoEmitido ? 1 : 0, num_partida || null,
+                    esReservado ? 1 : 0, es_pago_contado ? 1 : 0, fueNoEmitido ? 1 : 0, cleanPartida,
                     valorOrig, benefOrig, concOrig, anuladoBy, anuladoAt, req.user?.id || null, id
                 ]
             );
@@ -1195,7 +1205,7 @@ router.post('/contado/generar', authenticateToken, requirePermission(contadoPerm
 
             if (cuenta_bancaria_id) {
                 const [ctaRows] = await conn.query(
-                    'SELECT id, empresa_id, numero FROM cuentas_bancarias WHERE id = ? AND activa = TRUE',
+                    'SELECT id, empresa_id, numero FROM cuentas_bancarias WHERE id = ? AND activa = TRUE FOR UPDATE',
                     [cuenta_bancaria_id]
                 );
                 if (ctaRows.length === 0) {
@@ -1214,7 +1224,7 @@ router.post('/contado/generar', authenticateToken, requirePermission(contadoPerm
                 empresaId = empRows[0].id;
 
                 const [cuentaRows] = await conn.query(
-                    'SELECT id FROM cuentas_bancarias WHERE empresa_id = ? AND numero = ? AND activa = TRUE',
+                    'SELECT id FROM cuentas_bancarias WHERE empresa_id = ? AND numero = ? AND activa = TRUE FOR UPDATE',
                     [empresaId, numero_cuenta]
                 );
                 if (cuentaRows.length === 0) {
@@ -1242,7 +1252,7 @@ router.post('/contado/generar', authenticateToken, requirePermission(contadoPerm
             const nombreBeneficiario = a_nombre ? String(a_nombre).trim().slice(0, 150) : '';
             const cleanConcepto = String(concepto || 'PAGO A PROVEEDOR (CONTADO)').trim().toUpperCase().slice(0, 255) || 'PAGO A PROVEEDOR (CONTADO)';
 
-            const tempLlave = `TMP-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+            const tempLlave = generateTempChequeLlave();
             const [insRes] = await conn.query(
                 `INSERT INTO cheques
                     (empresa_id, cuenta_bancaria_id, llave, fecha, cheque, valor, a_nombre, concepto,
@@ -1270,11 +1280,17 @@ router.post('/contado/generar', authenticateToken, requirePermission(contadoPerm
                 }
             }
 
-            // Actualizar BD externa ANTES de hacer commit local; si falla, hace rollback automático del cheque local
-            await externalDb.query(
-                "UPDATE solicitud_chq_contado SET num_cheque = ?, llave_cheque = ? WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ?",
+            // Actualizar BD externa de forma condicional y atómica ANTES del commit local;
+            // si otra petición concurrente ya asignó cheque (affectedRows === 0), lanzar 409 para rollback completo.
+            const [extUpdRes] = await externalDb.query(
+                "UPDATE solicitud_chq_contado SET num_cheque = ?, llave_cheque = ? WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ? AND TRIM(COALESCE(num_cheque, '')) = ''",
                 [cleanCheque, llaveCheque, llave, llave, estacionSol]
             );
+            if (extUpdRes && typeof extUpdRes.affectedRows === 'number' && extUpdRes.affectedRows === 0) {
+                const conflictErr = new Error('Esta solicitud ya fue procesada por otra operación concurrente.');
+                conflictErr.statusCode = 409;
+                throw conflictErr;
+            }
 
             await recordBankAudit(conn, {
                 cuentaBancariaId,
@@ -1317,6 +1333,9 @@ router.post('/contado/generar', authenticateToken, requirePermission(contadoPerm
 
         res.json(txResult.body);
     } catch (error) {
+        if (error && error.statusCode) {
+            return res.status(error.statusCode).json({ message: error.message });
+        }
         sendSafeError(res, error, 'Error al generar cheque');
     }
 });
@@ -1373,13 +1392,18 @@ router.post('/contado/marcar-emitido', authenticateToken, requirePermission(cont
             }
             const s = solRows[0];
 
+            if (registrar_en_bancos && s.num_cheque && String(s.num_cheque).trim() !== '') {
+                await cleanupPendingIdempotency(conn, idempotencyKey, 'cheques_contado_marcar_emitido');
+                return { errorStatus: 409, errorBody: { message: `Esta solicitud ya tiene asignado el cheque #${String(s.num_cheque).trim()}.` } };
+            }
+
             let llaveCheque = null;
             let cuentaIdUsed = null;
             let talonarioRes = { chequeraId: null, talonarioAlerta: null };
 
             if (registrar_en_bancos && cuenta_bancaria_id) {
                 const [ctaRows] = await conn.query(
-                    'SELECT id, empresa_id FROM cuentas_bancarias WHERE id = ? AND activa = TRUE',
+                    'SELECT id, empresa_id FROM cuentas_bancarias WHERE id = ? AND activa = TRUE FOR UPDATE',
                     [cuenta_bancaria_id]
                 );
                 if (!ctaRows || ctaRows.length === 0) {
@@ -1409,7 +1433,7 @@ router.post('/contado/marcar-emitido', authenticateToken, requirePermission(cont
                 const codProveedor = s.cod_proveedor ? String(s.cod_proveedor).trim() : '';
                 const nombreBeneficiario = (nombreProveedor || nombreManual || codProveedor || '').slice(0, 150);
 
-                const tempLlave = `TMP-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+                const tempLlave = generateTempChequeLlave();
                 const [insRes] = await conn.query(
                     `INSERT INTO cheques
                         (empresa_id, cuenta_bancaria_id, llave, fecha, cheque, valor, a_nombre, concepto,
@@ -1457,10 +1481,22 @@ router.post('/contado/marcar-emitido', authenticateToken, requirePermission(cont
                 });
             }
 
-            await externalDb.query(
-                "UPDATE solicitud_chq_contado SET num_cheque = ?, llave_cheque = COALESCE(?, llave_cheque) WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ?",
-                [cleanCheque, llaveCheque, llave, llave, estacionSol]
-            );
+            if (llaveCheque) {
+                const [extUpdRes] = await externalDb.query(
+                    "UPDATE solicitud_chq_contado SET num_cheque = ?, llave_cheque = COALESCE(?, llave_cheque) WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ? AND TRIM(COALESCE(num_cheque, '')) = ''",
+                    [cleanCheque, llaveCheque, llave, llave, estacionSol]
+                );
+                if (extUpdRes && typeof extUpdRes.affectedRows === 'number' && extUpdRes.affectedRows === 0) {
+                    const conflictErr = new Error('Esta solicitud ya fue marcada o procesada por otra operación concurrente.');
+                    conflictErr.statusCode = 409;
+                    throw conflictErr;
+                }
+            } else {
+                await externalDb.query(
+                    "UPDATE solicitud_chq_contado SET num_cheque = ?, llave_cheque = COALESCE(?, llave_cheque) WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ?",
+                    [cleanCheque, llaveCheque, llave, llave, estacionSol]
+                );
+            }
 
             const body = {
                 success: true,
@@ -1493,6 +1529,9 @@ router.post('/contado/marcar-emitido', authenticateToken, requirePermission(cont
 
         res.json(txResult.body);
     } catch (error) {
+        if (error && error.statusCode) {
+            return res.status(error.statusCode).json({ message: error.message });
+        }
         sendSafeError(res, error, 'Error al marcar cheque como emitido');
     }
 });
@@ -1535,8 +1574,27 @@ router.post('/contado/sincronizar-emitidos', authenticateToken, requirePermissio
         const [chequesLocal] = await db.query(`
             SELECT ch.id, ch.llave, ch.cheque, ch.fecha, ch.valor, ch.a_nombre
             FROM cheques ch
-            WHERE ch.empresa_id = ? AND ch.deleted_at IS NULL AND ch.cheque_anulado = FALSE
+            WHERE ch.empresa_id = ?
+              AND ch.deleted_at IS NULL
+              AND ch.cheque_anulado = FALSE
+              AND ch.fue_noemitido = FALSE
+              AND ch.es_reservado = FALSE
         `, [empresaId]);
+
+        const usedChequeIds = new Set();
+        const usedChequeNums = new Set();
+        const usedChequeLlaves = new Set();
+
+        try {
+            const [alreadyLinkedRows] = await externalDb.query(
+                "SELECT TRIM(num_cheque) AS num_cheque, TRIM(COALESCE(llave_cheque, '')) AS llave_cheque FROM solicitud_chq_contado WHERE id_empresa = ? AND TRIM(COALESCE(num_cheque, '')) != ''",
+                [estacion]
+            );
+            for (const row of (alreadyLinkedRows || [])) {
+                if (row.num_cheque) usedChequeNums.add(String(row.num_cheque).trim());
+                if (row.llave_cheque) usedChequeLlaves.add(String(row.llave_cheque).trim());
+            }
+        } catch (_) { /* tabla/consulta opcional en mocks */ }
 
         const [solicitudes] = await externalDb.query(`
             SELECT a.llave, a.fecha, a.cod_proveedor, COALESCE(b.nombre,'') as nombre,
@@ -1546,29 +1604,62 @@ router.post('/contado/sincronizar-emitidos', authenticateToken, requirePermissio
             WHERE a.id_empresa = ? AND TRIM(COALESCE(a.num_cheque,'')) = ''
         `, [estacion]);
 
+        const diffYmdDays = (ymdA, ymdB) => {
+            if (!ymdA || !ymdB) return null;
+            const tA = Date.parse(`${ymdA}T12:00:00Z`);
+            const tB = Date.parse(`${ymdB}T12:00:00Z`);
+            if (!Number.isFinite(tA) || !Number.isFinite(tB)) return null;
+            return Math.abs(Math.round((tA - tB) / 86400000));
+        };
+
         let syncedCount = 0;
         for (const sol of solicitudes) {
             const rMonto = Number(sol.monto || 0);
             const rFecha = sol.fecha ? toDBDate(sol.fecha) : '';
             const rNombre = (sol.nombre || '').trim().toLowerCase();
 
-            const match = chequesLocal.find(c => {
+            const scoredMatches = [];
+            for (const c of (chequesLocal || [])) {
+                const cNum = String(c.cheque || '').trim();
+                const cLlave = String(c.llave || '').trim();
+                if (!cNum) continue;
+                if (usedChequeIds.has(c.id) || usedChequeNums.has(cNum) || (cLlave && usedChequeLlaves.has(cLlave))) {
+                    continue;
+                }
                 const cMonto = Number(c.valor || 0);
-                if (Math.abs(cMonto - rMonto) > 0.01) return false;
+                if (Math.abs(cMonto - rMonto) > 0.01) continue;
+
                 const cFecha = c.fecha ? toDBDate(c.fecha) : '';
                 const cNombre = (c.a_nombre || '').trim().toLowerCase();
+                const dayDiff = diffYmdDays(rFecha, cFecha);
 
-                if (rNombre && cNombre && (rNombre.includes(cNombre) || cNombre.includes(rNombre))) return true;
-                if (rFecha && cFecha && rFecha === cFecha) return true;
-                return false;
-            });
+                const hasNames = rNombre.length >= 3 && cNombre.length >= 3;
+                if (hasNames) {
+                    const nameMatch = rNombre.includes(cNombre) || cNombre.includes(rNombre);
+                    if (!nameMatch) continue;
+                    if (dayDiff !== null && dayDiff > 15) continue;
+                    scoredMatches.push({ c, priority: 0, dayDiff: dayDiff ?? 999 });
+                } else if (rFecha && cFecha && rFecha === cFecha) {
+                    scoredMatches.push({ c, priority: 1, dayDiff: 0 });
+                }
+            }
+
+            scoredMatches.sort((a, b) => (a.priority - b.priority) || (a.dayDiff - b.dayDiff));
+            const match = scoredMatches[0]?.c || null;
 
             if (match && match.cheque) {
-                await externalDb.query(
-                    "UPDATE solicitud_chq_contado SET num_cheque = ?, llave_cheque = ? WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ?",
-                    [String(match.cheque).trim(), match.llave, sol.llave, sol.llave, estacion]
+                const cleanMatchNum = String(match.cheque).trim();
+                const cleanMatchLlave = String(match.llave || '').trim();
+                const [updRes] = await externalDb.query(
+                    "UPDATE solicitud_chq_contado SET num_cheque = ?, llave_cheque = ? WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ? AND TRIM(COALESCE(num_cheque, '')) = ''",
+                    [cleanMatchNum, match.llave, sol.llave, sol.llave, estacion]
                 );
-                syncedCount++;
+                usedChequeIds.add(match.id);
+                usedChequeNums.add(cleanMatchNum);
+                if (cleanMatchLlave) usedChequeLlaves.add(cleanMatchLlave);
+                if (!updRes || typeof updRes.affectedRows !== 'number' || updRes.affectedRows > 0) {
+                    syncedCount++;
+                }
             }
         }
 

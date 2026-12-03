@@ -107,13 +107,15 @@ const useDesigner = (formatId) => {
 
     const crearCampoNuevo = (tipoCampo, x, y, etiquetaExtra) => {
         const variable = VARIABLES_DISPONIBLES.find(v => v.tipo === tipoCampo);
+        const safeX = (typeof x === 'number' && Number.isFinite(x)) ? x : 10;
+        const safeY = (typeof y === 'number' && Number.isFinite(y)) ? y : 10;
         return {
             id: uuidv4(),
             tipo: tipoCampo,
             variable: tipoCampo,
             etiqueta: tipoCampo === 'texto_fijo' ? (etiquetaExtra || variable?.etiqueta || 'NO NEGOCIABLE') : `Nuevo ${variable?.etiqueta || tipoCampo}`,
-        x: snapToGridValue(x, snapToGrid),
-        y: snapToGridValue(y, snapToGrid),
+        x: snapToGridValue(safeX, snapToGrid),
+        y: snapToGridValue(safeY, snapToGrid),
         ancho: 150,
         alto: 30,
         rotacion: 0,

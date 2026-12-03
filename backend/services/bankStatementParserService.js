@@ -404,8 +404,14 @@ function detectHeaderAndColumns(rows, bancoFormato = 'AUTO') {
     const genericDebit = ['debito', 'debitos', 'debe', 'cargo', 'cargos', 'retiro', 'retiros', 'salida', 'salidas', 'egreso'];
     const genericCredit = ['credito', 'creditos', 'haber', 'abono', 'abonos', 'deposito', 'depositos', 'entrada', 'entradas', 'ingreso'];
     const genericAmount = ['monto', 'valor', 'importe', 'total'];
-    const genericType = ['tipo', 'd/c', 'dc', 'naturaleza', 'signo', 'operacion'];
+    const genericType = ['tipo', 'd/c', 'c/a', 'dc', 'naturaleza', 'signo', 'operacion', 'cargo/abono', 'abono/cargo', 'debito/credito', 'credito/debito'];
     const genericBalance = ['saldo', 'balance', 'saldo disponible', 'saldo actual'];
+
+    const combinedTypeHeaders = new Set([
+        'd/c', 'c/a', 'dc', 'cargo/abono', 'abono/cargo',
+        'debito/credito', 'credito/debito', 'd / c', 'c / a',
+        'cargo / abono', 'abono / cargo', 'debito / credito', 'credito / debito'
+    ]);
 
     const matchAny = (normCell, candidates) => {
         if (!normCell) return false;
@@ -415,6 +421,7 @@ function detectHeaderAndColumns(rows, bancoFormato = 'AUTO') {
     let headerRowIndex = -1;
     let bestScore = 0;
     let bestCols = null;
+    let bestTipoHeaderNorm = '';
 
     const scanLimit = Math.min(rows.length, 25);
     for (let r = 0; r < scanLimit; r++) {
@@ -432,6 +439,7 @@ function detectHeaderAndColumns(rows, bancoFormato = 'AUTO') {
             saldo: null
         };
         let score = 0;
+        let tipoHeaderNorm = '';
 
         for (let c = 0; c < row.length; c++) {
             const norm = normalizeHeader(row[c]);
@@ -439,6 +447,10 @@ function detectHeaderAndColumns(rows, bancoFormato = 'AUTO') {
 
             if (cols.fecha === null && matchAny(norm, profile?.dateHeaders ? [...profile.dateHeaders, ...genericDate] : genericDate)) {
                 cols.fecha = c;
+                score += 2;
+            } else if (cols.tipo === null && (combinedTypeHeaders.has(norm) || /(^|\b)(d\s*\/\s*c|c\s*\/\s*a|cargo\s*\/\s*abono|abono\s*\/\s*cargo|debito\s*\/\s*credito|credito\s*\/\s*debito)(\b|$)/.test(norm))) {
+                cols.tipo = c;
+                tipoHeaderNorm = norm;
                 score += 2;
             } else if (cols.cargo === null && matchAny(norm, profile?.debitHeaders ? [...profile.debitHeaders, ...genericDebit] : genericDebit)) {
                 cols.cargo = c;
@@ -460,6 +472,7 @@ function detectHeaderAndColumns(rows, bancoFormato = 'AUTO') {
                 score += 2;
             } else if (cols.tipo === null && matchAny(norm, genericType)) {
                 cols.tipo = c;
+                tipoHeaderNorm = norm;
                 score += 1;
             }
         }
@@ -468,6 +481,7 @@ function detectHeaderAndColumns(rows, bancoFormato = 'AUTO') {
             bestScore = score;
             headerRowIndex = r;
             bestCols = cols;
+            bestTipoHeaderNorm = tipoHeaderNorm;
         }
     }
 
@@ -475,14 +489,16 @@ function detectHeaderAndColumns(rows, bancoFormato = 'AUTO') {
         return {
             hasHeaders: true,
             headerRowIndex,
-            columns: bestCols
+            columns: bestCols,
+            tipoHeaderNorm: bestTipoHeaderNorm
         };
     }
 
     return {
         hasHeaders: false,
         headerRowIndex: -1,
-        columns: null
+        columns: null,
+        tipoHeaderNorm: ''
     };
 }
 
@@ -2639,9 +2655,19 @@ function runDeterministicMatchingAndEnrichment({
     transferCounterpartsByGroup = new Map()
 }) {
     const usedPendingKeys = new Set();
+    const usedConciliatedKeys = new Set();
     const normDoc = (v) => String(v || '').trim().replace(/^0+/, '').toUpperCase();
     const getPendingDir = getNormalizedPendingDir;
     const getPendingDateYMD = getNormalizedPendingDateYMD;
+    const getDateFieldYMD = (val) => {
+        if (!val) return null;
+        if (val instanceof Date && !Number.isNaN(val.getTime())) {
+            return val.toISOString().slice(0, 10);
+        }
+        const raw = String(val).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+        return parseBankDate(raw, preferMDY)?.ymd || null;
+    };
     const daysDiff = (ymdA, ymdB) => {
         if (!ymdA || !ymdB) return 999;
         return getYmdDaysDiff(ymdA, ymdB);
@@ -2651,14 +2677,19 @@ function runDeterministicMatchingAndEnrichment({
         const txDoc = normDoc(tx.documento);
         const txDir = tx.tipo;
 
-        // 0. Verificar si ya existe conciliado (anti-duplicado por re-importación)
+        // 0. Verificar si ya existe conciliado (anti-duplicado por re-importación con consumo 1:1)
         const alreadyConciliated = conciliadosExistentes.find(c => {
+            const cKey = `${c.origen_tipo || 'MOV'}_${c.id}`;
+            if (usedConciliatedKeys.has(cKey)) return false;
             if (getPendingDir(c) !== txDir) return false;
             if (Math.abs(Number(c.monto || 0) - tx.monto) >= 0.01) return false;
             const cDoc = normDoc(c.documento);
-            if (txDoc && cDoc && txDoc === cDoc) return true;
-            const cYmd = getPendingDateYMD(c);
-            return cYmd === tx.fecha_ymd;
+            if (txDoc && cDoc) {
+                return txDoc === cDoc;
+            }
+            const cAplYmd = getDateFieldYMD(c.fecha_aplicado);
+            const cFechaYmd = getPendingDateYMD(c);
+            return Boolean((cAplYmd && cAplYmd === tx.fecha_ymd) || (cFechaYmd && cFechaYmd === tx.fecha_ymd));
         });
 
         let match = null;
@@ -2667,6 +2698,7 @@ function runDeterministicMatchingAndEnrichment({
         let diferenciaMonto = 0;
 
         if (alreadyConciliated) {
+            usedConciliatedKeys.add(`${alreadyConciliated.origen_tipo || 'MOV'}_${alreadyConciliated.id}`);
             matchType = 'YA_CONCILIADO';
             match = {
                 id: alreadyConciliated.id,
@@ -3227,10 +3259,18 @@ function parseAndMatchBankStatement({
             }
             if (cols.tipo !== null) {
                 const tipoCell = String(row[cols.tipo] || '').trim().toUpperCase();
-                if (/^(D|DB|DR|DEB|DEBITO|DÉBITO|CARGO|C|-)$/i.test(tipoCell)) {
+                const isCargoAbonoHeader = /(^|\b)(c\s*\/\s*a|cargo\s*\/\s*abono|abono\s*\/\s*cargo)(\b|$)/i.test(detection.tipoHeaderNorm || '');
+                const cargoRegex = isCargoAbonoHeader
+                    ? /^(C|CARGO|D|DB|DR|DEB|DEBITO|DÉBITO|-)$/i
+                    : /^(D|DB|DR|DEB|DEBITO|DÉBITO|CARGO|-)$/i;
+                const abonoRegex = isCargoAbonoHeader
+                    ? /^(A|ABONO|CR|CRED|CREDITO|CRÉDITO|\+)$/i
+                    : /^(C|CR|CRED|CREDITO|CRÉDITO|ABONO|A|\+)$/i;
+
+                if (cargoRegex.test(tipoCell)) {
                     explicitTypeHint = 'CARGO';
                     explicitColDirection = true;
-                } else if (/^(C|CR|CRED|CREDITO|CRÉDITO|ABONO|A|\+)$/i.test(tipoCell)) {
+                } else if (abonoRegex.test(tipoCell)) {
                     explicitTypeHint = 'ABONO';
                     explicitColDirection = true;
                 }

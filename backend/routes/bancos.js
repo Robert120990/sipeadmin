@@ -3421,6 +3421,15 @@ router.put('/movimientos/:id', authenticateToken, requirePermission(movimientosM
             if (!existing || existing.deleted_at) {
                 return { errorStatus: 404, errorBody: { message: 'Movimiento bancario no encontrado.' } };
             }
+            if (existing.transfer_group_id && String(existing.transfer_group_id).trim() !== '') {
+                return {
+                    errorStatus: 409,
+                    errorBody: {
+                        message: `Este movimiento pertenece a la transferencia interna ${existing.transfer_group_id}. Para preservar la partida doble, gestiónela desde Transferencias Internas.`,
+                        transfer_group_id: existing.transfer_group_id
+                    }
+                };
+            }
             if (existing.es_contabilizado) {
                 return { errorStatus: 409, errorBody: { message: 'No se puede editar un movimiento ya contabilizado.' } };
             }
@@ -3567,6 +3576,15 @@ router.delete('/movimientos/:id', authenticateToken, requirePermission(movimient
             const [[existing]] = await conn.query('SELECT * FROM movimientos_bancarios WHERE id = ? FOR UPDATE', [id]);
             if (!existing || existing.deleted_at) {
                 return { errorStatus: 404, errorBody: { message: 'Movimiento bancario no encontrado.' } };
+            }
+            if (existing.transfer_group_id && String(existing.transfer_group_id).trim() !== '') {
+                return {
+                    errorStatus: 409,
+                    errorBody: {
+                        message: `Este movimiento pertenece a la transferencia interna ${existing.transfer_group_id}. Para preservar la partida doble, gestiónela desde Transferencias Internas.`,
+                        transfer_group_id: existing.transfer_group_id
+                    }
+                };
             }
             if (existing.es_contabilizado) {
                 return { errorStatus: 409, errorBody: { message: 'No se puede eliminar un movimiento contabilizado.' } };

@@ -363,21 +363,24 @@ export default function TransferenciasBancarias() {
                 data_url: dataUrl,
                 mime_type: mimeType
             });
-            const ext = res.data?.extracted;
+            const ext = res.data?.analisis || res.data?.extracted;
             if (!ext) return;
             setLastOcrResult(ext);
             const filled = [];
-            if (ext.monto && Number(ext.monto) > 0 && !dirtyFieldsRef.current.has('monto')) {
-                setMonto(String(Number(ext.monto).toFixed(2)));
-                filled.push(`Monto ${moneyFmt(ext.monto)}`);
+            const detectedMonto = Number(ext.monto ?? ext.monto_usd ?? 0);
+            if (Number.isFinite(detectedMonto) && detectedMonto > 0 && !dirtyFieldsRef.current.has('monto')) {
+                setMonto(String(detectedMonto.toFixed(2)));
+                filled.push(`Monto ${moneyFmt(detectedMonto)}`);
             }
-            if (ext.fecha && /^\d{4}-\d{2}-\d{2}$/.test(ext.fecha) && !dirtyFieldsRef.current.has('fecha')) {
-                setFecha(ext.fecha);
-                filled.push(`Fecha ${ext.fecha}`);
+            const detectedFecha = ext.fecha || ext.fecha_pago || '';
+            if (detectedFecha && /^\d{4}-\d{2}-\d{2}$/.test(detectedFecha) && !dirtyFieldsRef.current.has('fecha')) {
+                setFecha(detectedFecha);
+                filled.push(`Fecha ${detectedFecha}`);
             }
-            if (ext.referencia && !dirtyFieldsRef.current.has('documento')) {
-                setDocumento(String(ext.referencia).toUpperCase().slice(0, 100));
-                filled.push(`Ref. #${ext.referencia}`);
+            const detectedRef = ext.referencia || ext.documento || ext.referencia_doc || '';
+            if (detectedRef && !dirtyFieldsRef.current.has('documento')) {
+                setDocumento(String(detectedRef).toUpperCase().slice(0, 100));
+                filled.push(`Ref. #${detectedRef}`);
             }
             if (filled.length > 0) {
                 addToast(`OCR detectó: ${filled.join(' · ')}`, 'success');

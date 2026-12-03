@@ -309,7 +309,7 @@ const initDB = async () => {
                 es_contabilizado BOOLEAN DEFAULT FALSE,
                 es_pago_contado BOOLEAN DEFAULT FALSE,
                 fue_noemitido BOOLEAN DEFAULT FALSE,
-                num_partida VARCHAR(10),
+                num_partida VARCHAR(50),
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 FOREIGN KEY (empresa_id) REFERENCES empresas(id),
@@ -1781,6 +1781,16 @@ const initDB = async () => {
             try {
                 await pool.query('ALTER TABLE cheques MODIFY COLUMN concepto VARCHAR(255)');
             } catch (_) { /* ignore if already 255 or compatible */ }
+            try {
+                const [npCols] = await pool.query(
+                    `SELECT CHARACTER_MAXIMUM_LENGTH AS max_len
+                     FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cheques' AND COLUMN_NAME = 'num_partida'`
+                );
+                if (npCols && npCols.length > 0 && Number(npCols[0].max_len || 0) > 0 && Number(npCols[0].max_len) < 50) {
+                    await pool.query('ALTER TABLE cheques MODIFY COLUMN num_partida VARCHAR(50) NULL');
+                }
+            } catch (_) { /* ignore if INFORMATION_SCHEMA unavailable in mocks */ }
             await ensureColumn('cheques', 'created_by', 'created_by INT NULL');
             await ensureColumn('cheques', 'updated_by', 'updated_by INT NULL');
             await ensureColumn('cheques', 'conciliado_by', 'conciliado_by INT NULL');
@@ -1799,6 +1809,7 @@ const initDB = async () => {
             await ensureIndex('cheques', 'idx_chq_cta_fecha', '(cuenta_bancaria_id, fecha)');
             await ensureIndex('cheques', 'idx_chq_cta_num', '(cuenta_bancaria_id, cheque)');
             await ensureIndex('cheques', 'idx_chq_deleted', '(deleted_at)');
+            await ensureIndex('cheques', 'idx_cheques_cta_num_activo', '(cuenta_bancaria_id, cheque, deleted_at, cheque_anulado)');
 
             // 4. validaciones_saldo_banco
             await ensureColumn('validaciones_saldo_banco', 'fecha_corte', 'fecha_corte DATE NULL');
@@ -2003,6 +2014,7 @@ const initDB = async () => {
             `);
 
             await ensureColumn('movimientos_bancarios', 'comprobante_url', 'comprobante_url VARCHAR(500) NULL DEFAULT NULL');
+            await ensureIndex('movimientos_bancarios', 'idx_mov_comprobante_url', '(comprobante_url(191))');
             await pool.query(`
                 CREATE TABLE IF NOT EXISTS movimientos_bancarios_comprobantes (
                     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -2019,9 +2031,51 @@ const initDB = async () => {
                     uploaded_by_name VARCHAR(100) NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (movimiento_id) REFERENCES movimientos_bancarios(id) ON DELETE CASCADE,
-                    INDEX idx_mbc_movimiento (movimiento_id)
+                    INDEX idx_mbc_movimiento (movimiento_id),
+                    INDEX idx_mbc_archivo_url (archivo_url(191))
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
             `);
+            await ensureIndex('movimientos_bancarios_comprobantes', 'idx_mbc_archivo_url', '(archivo_url(191))');
+
+            try {
+                await pool.query(`
+                    CREATE TABLE IF NOT EXISTS check_format (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        name VARCHAR(100) NOT NULL,
+                        banco_id INT,
+                        description TEXT,
+                        width DECIMAL(10,2) NOT NULL DEFAULT 152.4,
+                        height DECIMAL(10,2) NOT NULL DEFAULT 69.85,
+                        orientation ENUM('vertical', 'horizontal') NOT NULL DEFAULT 'horizontal',
+                        margin_top DECIMAL(10,2) DEFAULT 0,
+                        margin_right DECIMAL(10,2) DEFAULT 0,
+                        margin_bottom DECIMAL(10,2) DEFAULT 0,
+                        margin_left DECIMAL(10,2) DEFAULT 0,
+                        resolution INT NOT NULL DEFAULT 96,
+                        printer_name VARCHAR(255),
+                        is_active BOOLEAN DEFAULT TRUE,
+                        design_json JSON NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                        UNIQUE KEY uk_name (name),
+                        FOREIGN KEY (banco_id) REFERENCES bancos(id) ON DELETE SET NULL
+                    )
+                `);
+                await pool.query(`
+                    CREATE TABLE IF NOT EXISTS printer_calibration (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        printer_name VARCHAR(255) NOT NULL,
+                        offset_x DECIMAL(10,2) DEFAULT 0,
+                        offset_y DECIMAL(10,2) DEFAULT 0,
+                        scale DECIMAL(5,2) DEFAULT 1.00,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                        UNIQUE KEY uk_printer (printer_name)
+                    )
+                `);
+            } catch (cdErr) {
+                console.warn('Migration check_format/printer_calibration:', cdErr.message);
+            }
 
             // 7. Permisos granulares de Bancos y Conciliacion
             const bancosPerms = [

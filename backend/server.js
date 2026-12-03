@@ -4,7 +4,7 @@ const http = require('http');
 const crypto = require('crypto');
 const dotenv = require('dotenv');
 const { initDB, getDbIfReady, closeAllPools } = require('./db');
-const { guardProtectedUploadsMiddleware } = require('./utils/uploadSigner');
+const { guardProtectedUploadsMiddleware, PROTECTED_UPLOAD_DIRS } = require('./utils/uploadSigner');
 
 dotenv.config();
 
@@ -302,7 +302,19 @@ app.use('/api/check-designer', checkDesignerRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/tickets', ticketsRoutes);
 app.use('/api/uploads', guardProtectedUploadsMiddleware);
-app.use('/api/uploads', express.static(UPLOADS_DIR, { dotfiles: 'deny', index: false, maxAge: '7d' }));
+app.use('/api/uploads', express.static(UPLOADS_DIR, {
+    dotfiles: 'deny',
+    index: false,
+    maxAge: '7d',
+    setHeaders(res, filePath) {
+        const rel = path.relative(UPLOADS_DIR, filePath).replace(/\\/g, '/');
+        const firstSeg = (rel.split('/')[0] || '').toLowerCase();
+        if (PROTECTED_UPLOAD_DIRS.has(firstSeg)) {
+            res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+            res.setHeader('Pragma', 'no-cache');
+        }
+    }
+}));
 app.get('/api/uploads/:filename', (req, res) => {
     const safeName = path.basename(req.params.filename || '');
     if (!safeName || !/^[a-zA-Z0-9._-]+$/.test(safeName)) {

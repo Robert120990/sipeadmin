@@ -86,6 +86,17 @@ const ChequesContado = () => {
         }
     };
 
+    const handleEstacionChange = (newEstacion) => {
+        setEstacion(newEstacion);
+        setSolicitudes([]);
+        setSelectedSolicitud(null);
+        setShowModal(false);
+        setCuentaSelected('');
+        setCuentaResumen(null);
+        setChequeNum('');
+        setRegistrarEnBancos(false);
+    };
+
     const handleConsultar = async () => {
         if (!estacion) return addToast('Seleccione una estación', 'error');
         setLoading(true);
@@ -360,7 +371,7 @@ const ChequesContado = () => {
             <div className="card glass" style={{ padding: '1rem 1.25rem', display: 'flex', gap: '0.85rem', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: '1 1 220px', flexWrap: 'wrap' }}>
                     <label style={{ fontSize: '0.8rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}>ESTACIÓN</label>
-                    <select value={estacion} onChange={e => setEstacion(e.target.value)} style={{ flex: '1 1 180px', maxWidth: '300px', height: '36px', fontSize: '0.825rem' }}>
+                    <select value={estacion} onChange={e => handleEstacionChange(e.target.value)} style={{ flex: '1 1 180px', maxWidth: '300px', height: '36px', fontSize: '0.825rem' }}>
                         <option value="">Seleccione...</option>
                         {estaciones.map(emp => (
                             <option key={emp.id} value={emp.id}>{emp.id} - {emp.nombre}</option>

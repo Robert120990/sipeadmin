@@ -3,9 +3,9 @@ const { generateWithGeminiFallback } = require('./telegramGeminiService');
 const dbModule = require('../db');
 const getDb = (...args) => dbModule.getDb(...args);
 const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
-const getExternalDb = (...args) => dbModule.getExternalDb(...args);
 const withRetry = (...args) => dbModule.withRetry(...args);
 const { getTanquesAutonomia } = require('./fuelIntelligence');
+const { getSaldosBancosData } = require('./telegramDataService');
 
 /**
  * Formatea una fecha YYYY-MM-DD a texto en español (ej. sábado, 19 de septiembre de 2026)
@@ -122,76 +122,20 @@ const getFlashEjecutivo = async () => {
         console.warn('Error al obtener ventas de hoy:', err.message);
     }
 
-    // 2. Saldos disponibles en bancos (desde SP de bancos o cuentas activas)
+    // 2. Saldos disponibles en bancos usando fuente única de verdad (fórmula oficial con saldo_inicial, cheques y sobregiros)
     let totalBancos = 0;
     let bancosDetalle = [];
-    const bankNameMap = {
-        'AMERICA CENTRAL': 'BAC Credomatic',
-        'CITIBANK': 'Banco Cuscatlán',
-        'AGRICOLA': 'Banco Agrícola',
-        'PROMERICA': 'Banco Promerica',
-        'DAVIVIENDA': 'Banco Davivienda',
-        'HIPOTECARIO': 'Banco Hipotecario',
-        'ATLANTIDA': 'Banco Atlántida',
-        'BANCO AZUL': 'Banco Azul',
-        'CONSTELACION': 'Constelación',
-        'FOMENTO AGROPECUARIO': 'Banco de Fomento Agropecuario'
-    };
-
     try {
-        const externalDb = await getExternalDb();
-        const [spResults] = await withRetry(() => externalDb.query('CALL sp_saldo_en_bancos(?)', [todayStr]));
-        const rows = spResults[0] || [];
-
-        const parsed = rows
-            .filter(r => Number(r.new_saldo || 0) > 0)
-            .map(r => {
-                const raw = (r.nom_banco || '').replace(/^A\s*-\s*/, '').trim();
-                const parts = raw.split(/\s*-\s*/);
-                const bancoKey = parts[0]?.trim() || 'Banco';
-                const banco = bankNameMap[bancoKey] || bancoKey;
-                const cuentaDesc = parts.slice(1).join(' - ')?.trim() || r.num_cta || '';
-                return {
-                    banco,
-                    cuenta: r.num_cta ? (cuentaDesc ? `${cuentaDesc} (${r.num_cta})` : r.num_cta) : cuentaDesc,
-                    saldo: Math.round(Number(r.new_saldo || 0))
-                };
-            })
-            .sort((a, b) => b.saldo - a.saldo);
-
-        if (parsed.length > 0) {
-            bancosDetalle = parsed;
-            totalBancos = parsed.reduce((sum, b) => sum + b.saldo, 0);
-        }
+        const bancosData = await getSaldosBancosData();
+        const cuentas = Array.isArray(bancosData?.cuentas) ? bancosData.cuentas : [];
+        bancosDetalle = cuentas.map(c => ({
+            banco: c.banco || 'Banco',
+            cuenta: c.cuenta || c.numero || '',
+            saldo: Math.round(Number(c.saldo || 0))
+        }));
+        totalBancos = Math.round(Number(bancosData?.total ?? bancosDetalle.reduce((sum, b) => sum + b.saldo, 0)));
     } catch (err) {
-        console.warn('Error al obtener saldos bancarios desde sp_saldo_en_bancos:', err.message);
-    }
-
-    // Fallback a cuentas locales si SP falló o no devolvió cuentas
-    if (bancosDetalle.length === 0) {
-        try {
-            const [bRows] = await db.query(`
-                SELECT b.descripcion as banco, c.nombre as cuenta_desc, c.numero as cuenta,
-                       COALESCE(SUM(m.abono - m.cargo), 0) as saldo
-                FROM cuentas_bancarias c
-                LEFT JOIN bancos b ON c.banco_id = b.id
-                LEFT JOIN movimientos_bancarios m ON c.id = m.cuenta_bancaria_id
-                WHERE c.activa = 1
-                GROUP BY c.id, b.descripcion, c.nombre, c.numero
-                HAVING saldo > 0
-                ORDER BY saldo DESC
-            `);
-            if (bRows.length > 0) {
-                bancosDetalle = bRows.map(r => ({
-                    banco: r.banco || 'Banco',
-                    cuenta: r.cuenta ? `${r.cuenta_desc || ''} (${r.cuenta})` : r.cuenta_desc,
-                    saldo: Math.round(Number(r.saldo || 0))
-                }));
-                totalBancos = bancosDetalle.reduce((sum, b) => sum + b.saldo, 0);
-            }
-        } catch (errFallback) {
-            console.warn('Error fallback bancos:', errFallback.message);
-        }
+        console.warn('Error al obtener saldos bancarios vía getSaldosBancosData:', err.message);
     }
 
     // 3. Autonomía de Tanques y Alertas Críticas (distinguiendo emergencia real vs cisterna en tránsito)
