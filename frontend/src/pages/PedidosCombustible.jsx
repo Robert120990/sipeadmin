@@ -13,6 +13,7 @@ import api from '../services/api';
 import { socket } from '../services/socket';
 import { todayStr } from '../utils/date';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
+import { roundDurationDays } from '../utils/pedidoDurationUtils';
 
 export default function PedidosCombustible() {
     const { addToast } = useToast();
@@ -1003,6 +1004,7 @@ export default function PedidosCombustible() {
             let durDias = 0;
             if (prom > 0) durDias = Math.max(0, (invActual + prog - res) / prom);
 
+            const durDiasRedondeados = roundDurationDays(durDias);
             let fechaDur = "";
             let nomDia = "";
             if (durDias > 0 && fechaConsulta) {
@@ -1010,7 +1012,7 @@ export default function PedidosCombustible() {
                 const parts = cleanDate.split('-').map(Number);
                 if (parts.length === 3) {
                     const [y, m, d] = parts;
-                    const target = new Date(y, m - 1, d + Math.floor(durDias));
+                    const target = new Date(y, m - 1, d + durDiasRedondeados);
                     fechaDur = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
                     const days = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
                     nomDia = days[target.getDay()];
@@ -1022,7 +1024,7 @@ export default function PedidosCombustible() {
 
             return {
                 capacidad: cap, reserva: res, inventario: invActual, promedio: prom, programado: prog,
-                duracionDias: durDias, duracionFecha: fechaDur, duracionDiaNom: nomDia, nivelTanque: nivel
+                duracionDias: durDias, duracionDiasRedondeados: durDiasRedondeados, duracionFecha: fechaDur, duracionDiaNom: nomDia, nivelTanque: nivel
             };
         };
 
@@ -1121,6 +1123,7 @@ export default function PedidosCombustible() {
             let durDias = 0;
             if (prom > 0) durDias = Math.max(0, (invActual + prog - res) / prom);
 
+            const durDiasRedondeados = roundDurationDays(durDias);
             let fechaDur = "";
             let nomDia = "";
             if (durDias > 0 && refDate2) {
@@ -1128,7 +1131,7 @@ export default function PedidosCombustible() {
                 const parts = cleanDate.split('-').map(Number);
                 if (parts.length === 3) {
                     const [y, m, d] = parts;
-                    const target = new Date(y, m - 1, d + Math.floor(durDias));
+                    const target = new Date(y, m - 1, d + durDiasRedondeados);
                     fechaDur = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
                     const days = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
                     nomDia = days[target.getDay()];
@@ -1140,7 +1143,7 @@ export default function PedidosCombustible() {
 
             return {
                 capacidad: cap, reserva: res, inventario: invActual, promedio: prom, programado: prog,
-                duracionDias: durDias, duracionFecha: fechaDur, duracionDiaNom: nomDia, nivelTanque: nivel
+                duracionDias: durDias, duracionDiasRedondeados: durDiasRedondeados, duracionFecha: fechaDur, duracionDiaNom: nomDia, nivelTanque: nivel
             };
         };
 
@@ -1386,7 +1389,9 @@ export default function PedidosCombustible() {
                                     const badge = getDuracionBadge(m.duracionDias, m.capacidad);
                                     return (
                                         <td key={t} style={{ textAlign: 'center', padding: '0.45rem 0.65rem', borderBottom: '1px solid var(--border)', borderLeft }}>
-                                            <div style={{
+                                            <div
+                                                title={m.duracionDias > 0 ? `Duración exacta: ${m.duracionDias.toFixed(2)} días → Proyección aplicada: ${m.duracionDiasRedondeados ?? Math.round(m.duracionDias)} día(s) (>= 0.6 sube al día siguiente)` : undefined}
+                                                style={{
                                                 display: 'inline-flex',
                                                 justifyContent: 'center',
                                                 alignItems: 'center',
@@ -1401,6 +1406,11 @@ export default function PedidosCombustible() {
                                                 color: badge.color
                                             }}>
                                                 {m.duracionDias.toFixed(1)}
+                                                {m.duracionDias > 0 && (
+                                                    <span style={{ fontSize: '0.7rem', opacity: 0.78, fontWeight: 600 }}>
+                                                        ({m.duracionDiasRedondeados ?? roundDurationDays(m.duracionDias)}d)
+                                                    </span>
+                                                )}
                                             </div>
                                         </td>
                                     );
