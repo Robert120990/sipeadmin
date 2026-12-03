@@ -2026,7 +2026,8 @@ export default function VentasEstaciones() {
                                     let titleStr = undefined;
                                     if (precio && costo) {
                                         if (desglose && desglose.base) {
-                                            titleStr = `Venta: $${Number(precio).toFixed(2)} | Costo Total: $${Number(costo).toFixed(4)} (Base: $${Number(desglose.base).toFixed(4)} + Flete: $${Number(desglose.flete).toFixed(4)} + IVA: $${Number(desglose.iva).toFixed(4)} + FOV: $${Number(desglose.fovial).toFixed(2)}) -> Margen: $${Number(val).toFixed(2)}`;
+                                            const fuenteTxt = desglose.fuente ? ` [${desglose.fuente}]` : '';
+                                            titleStr = `Venta: $${Number(precio).toFixed(2)} | Costo Total: $${Number(costo).toFixed(4)} (Base: $${Number(desglose.base).toFixed(4)} + Flete: $${Number(desglose.flete).toFixed(4)} + IVA: $${Number(desglose.iva).toFixed(4)} + FOV: $${Number(desglose.fovial).toFixed(2)}) -> Margen: $${Number(val).toFixed(2)}${fuenteTxt}`;
                                         } else {
                                             titleStr = `Venta: $${Number(precio).toFixed(2)} - Costo Total: $${Number(costo).toFixed(2)} = Margen: $${Number(val).toFixed(2)}`;
                                         }
