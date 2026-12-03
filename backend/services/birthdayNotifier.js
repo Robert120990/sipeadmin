@@ -1,6 +1,8 @@
 const cron = require('node-cron');
 const nodemailer = require('nodemailer');
-const { getDb, getAccountingDb } = require('../db');
+const dbModule = require('../db');
+const getDb = (...args) => dbModule.getDb(...args);
+const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
 
 /**
  * Fetch employees whose birthday matches today (or a specific date)

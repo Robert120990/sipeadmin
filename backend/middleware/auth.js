@@ -99,7 +99,7 @@ const fetchLiveUserAuthState = async (db, userId) => {
     let userRows;
     try {
         [userRows] = await db.query(
-            'SELECT u.id, u.username, u.nombre, u.status, u.role_id, u.token_version, r.name as role_name FROM users u LEFT JOIN roles r ON u.role_id = r.id WHERE u.id = ? LIMIT 1',
+            'SELECT u.id, u.username, u.nombre, u.status, u.role_id, u.token_version, u.ver_cumpleanos_dashboard, r.name as role_name FROM users u LEFT JOIN roles r ON u.role_id = r.id WHERE u.id = ? LIMIT 1',
             [uid]
         );
     } catch (err) {
@@ -135,6 +135,7 @@ const fetchLiveUserAuthState = async (db, userId) => {
         role_id: row.role_id,
         role_name: row.role_name,
         token_version: Number(row.token_version || 1),
+        ver_cumpleanos_dashboard: Boolean(Number(row.ver_cumpleanos_dashboard)),
         permissions,
         expiresAt: now + USER_AUTH_CACHE_TTL_MS
     };

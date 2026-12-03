@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
     AlertCircle, ArrowRight, Clock, Fuel, Landmark, ShieldAlert,
-    TrendingUp, FileText, RefreshCw, CheckSquare, Ticket, Truck, Bot, Calendar
+    TrendingUp, FileText, RefreshCw, CheckSquare, Ticket, Truck, Bot, Calendar, Cake
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -167,6 +167,7 @@ const Dashboard = () => {
     const tesoreria = homeIntel?.tesoreria;
     const auditoria = homeIntel?.auditoria;
     const personal = homeIntel?.actividad_personal || { tickets_abiertos: 0, mis_tareas_pendientes: 0 };
+    const cumpleanosHoy = Array.isArray(homeIntel?.cumpleanos_hoy) ? homeIntel.cumpleanos_hoy : [];
     const alertasTanques = abastecimiento?.tanques?.alertas_tanques || [];
     const baterias = abastecimiento?.tanques?.baterias || abastecimiento?.baterias || [];
 
@@ -362,6 +363,86 @@ const Dashboard = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Tarjeta por Usuario: Cumpleañeros del Día (ADM-0020) */}
+            {permisos.cumpleanos_hoy && (
+                <div
+                    className="card glass"
+                    style={{
+                        padding: '0.85rem 1.1rem',
+                        borderLeft: '4px solid #ec4899',
+                        border: '1px solid rgba(236, 72, 153, 0.28)',
+                        background: 'linear-gradient(135deg, rgba(236, 72, 153, 0.08) 0%, rgba(168, 85, 247, 0.05) 100%)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.55rem'
+                    }}
+                >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <Cake size={16} color="#ec4899" />
+                            <span style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text)' }}>
+                                Cumpleañeros de Hoy ({cumpleanosHoy.length})
+                            </span>
+                            <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                                Colaboradores activos que cumplen años este día
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/dashboard/consultas/otras/cumpleanos')}
+                            className="btn"
+                            style={{
+                                height: '30px',
+                                padding: '0 0.75rem',
+                                fontSize: '0.75rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                border: '1px solid var(--border)',
+                                background: 'var(--card-bg)',
+                                color: 'var(--text)'
+                            }}
+                        >
+                            Ver mes <ArrowRight size={13} />
+                        </button>
+                    </div>
+                    {cumpleanosHoy.length > 0 ? (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.5rem' }}>
+                            {cumpleanosHoy.map((b, idx) => (
+                                <div
+                                    key={`${b.nombre}-${idx}`}
+                                    style={{
+                                        padding: '0.5rem 0.75rem',
+                                        borderRadius: '8px',
+                                        background: 'var(--card-bg)',
+                                        border: '1px solid var(--border)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '0.15rem'
+                                    }}
+                                >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text)' }}>{b.nombre}</span>
+                                        {b.edad_cumplida ? (
+                                            <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#ec4899', background: 'rgba(236, 72, 153, 0.12)', padding: '0.1rem 0.45rem', borderRadius: '999px' }}>
+                                                {b.edad_cumplida} años
+                                            </span>
+                                        ) : null}
+                                    </div>
+                                    <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                        {b.empresa} • {b.departamento}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                            No hay colaboradores cumpliendo años en la fecha de hoy.
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Tarjeta Informativa en Sistema: Tareas y Actividades Asignadas al Usuario */}
             {assignedTasks.length > 0 && (

@@ -11,7 +11,7 @@ export default function Users() {
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
     const [editingUser, setEditingUser] = useState(null);
-    const [formData, setFormData] = useState({ username: '', nombre: '', email: '', password: '', role_id: '', status: 'active' });
+    const [formData, setFormData] = useState({ username: '', nombre: '', email: '', password: '', role_id: '', status: 'active', ver_cumpleanos_dashboard: false });
     const [formError, setFormError] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -50,7 +50,8 @@ export default function Users() {
                 email: user.email || '', 
                 password: '', 
                 role_id: userRoleId, 
-                status: user.status || 'active' 
+                status: user.status || 'active',
+                ver_cumpleanos_dashboard: Boolean(Number(user.ver_cumpleanos_dashboard))
             });
         } else {
             setEditingUser(null);
@@ -60,7 +61,8 @@ export default function Users() {
                 email: '', 
                 password: '', 
                 role_id: roles.length > 0 ? String(roles[0].id) : '', 
-                status: 'active' 
+                status: 'active',
+                ver_cumpleanos_dashboard: false
             });
         }
         setShowModal(true);
@@ -199,7 +201,26 @@ export default function Users() {
                     <tbody>
                         {users.map(user => (
                             <tr key={user.id}>
-                                <td data-label="Usuario" style={{ fontWeight: '500' }}>{user.username}</td>
+                                <td data-label="Usuario" style={{ fontWeight: '500' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                        <span>{user.username}</span>
+                                        {Boolean(Number(user.ver_cumpleanos_dashboard)) && (
+                                            <span
+                                                title="Muestra cumpleañeros del día en Dashboard"
+                                                style={{
+                                                    fontSize: '0.68rem',
+                                                    padding: '0.12rem 0.42rem',
+                                                    borderRadius: '999px',
+                                                    background: 'rgba(236, 72, 153, 0.14)',
+                                                    color: '#ec4899',
+                                                    fontWeight: 600
+                                                }}
+                                            >
+                                                🎂 Cumpleaños
+                                            </span>
+                                        )}
+                                    </div>
+                                </td>
                                 <td data-label="Nombre">{user.nombre || '-'}</td>
                                 <td data-label="Email">{user.email || '-'}</td>
                                 <td data-label="Rol">{user.role_name}</td>
@@ -354,6 +375,17 @@ export default function Users() {
                             <option value="active">Activo</option>
                             <option value="inactive">Inactivo</option>
                         </select>
+                    </div>
+                    <div className="span-2" style={{ paddingTop: '0.25rem' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', userSelect: 'none', cursor: 'pointer', color: 'var(--text)' }}>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(formData.ver_cumpleanos_dashboard)}
+                                onChange={e => setFormData({ ...formData, ver_cumpleanos_dashboard: e.target.checked })}
+                                style={{ width: '16px', height: '16px', margin: 0, cursor: 'pointer' }}
+                            />
+                            <span>Mostrar Cumpleañeros del Día en Dashboard</span>
+                        </label>
                     </div>
                     <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem', justifyContent: 'center', alignItems: 'center', opacity: submitting ? 0.7 : 1 }}>
                         <Save size={18} />

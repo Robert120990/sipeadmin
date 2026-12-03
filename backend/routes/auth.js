@@ -116,8 +116,9 @@ router.post('/login', async (req, res) => {
         const permissions = perms.map(p => p.name);
         const tokenVersion = Number(user.token_version || 1);
 
+        const verCumpleanosDashboard = Boolean(Number(user.ver_cumpleanos_dashboard));
         const token = jwt.sign({ id: user.id, username: user.username, role: user.role_name, role_id: user.role_id, permissions, status: user.status, tv: tokenVersion }, JWT_SECRET, { expiresIn: '7d' });
-        res.json({ token, user: { id: user.id, username: user.username, nombre: user.nombre, email: user.email || null, role: user.role_name, role_id: user.role_id, permissions, status: user.status } });
+        res.json({ token, user: { id: user.id, username: user.username, nombre: user.nombre, email: user.email || null, role: user.role_name, role_id: user.role_id, permissions, status: user.status, ver_cumpleanos_dashboard: verCumpleanosDashboard } });
     } catch (error) {
         sendSafeError(res, error, 'Error al iniciar sesión');
     }
@@ -132,11 +133,26 @@ router.get('/verify', authenticateToken, (req, res) => {
 router.get('/users', authenticateToken, requirePermission(['/dashboard/users', 'manage_users', '/dashboard/operaciones/tareas', 'manage_tasks']), async (req, res) => {
     try {
         const db = getDb();
-        const [rows] = await db.query(`
-            SELECT u.id, u.username, u.nombre, u.email, u.status, u.role_id, u.created_at, r.name as role_name 
-            FROM users u 
-            LEFT JOIN roles r ON u.role_id = r.id
-        `);
+        let rows;
+        try {
+            [rows] = await db.query(`
+                SELECT u.id, u.username, u.nombre, u.email, u.status, u.role_id, u.created_at,
+                       COALESCE(u.ver_cumpleanos_dashboard, 0) as ver_cumpleanos_dashboard,
+                       r.name as role_name 
+                FROM users u 
+                LEFT JOIN roles r ON u.role_id = r.id
+            `);
+        } catch (err) {
+            if (err && err.code === 'ER_BAD_FIELD_ERROR') {
+                [rows] = await db.query(`
+                    SELECT u.id, u.username, u.nombre, u.email, u.status, u.role_id, u.created_at, r.name as role_name 
+                    FROM users u 
+                    LEFT JOIN roles r ON u.role_id = r.id
+                `);
+            } else {
+                throw err;
+            }
+        }
         res.json(rows);
     } catch (error) {
         sendSafeError(res, error, 'Error al obtener usuarios');
@@ -144,7 +160,7 @@ router.get('/users', authenticateToken, requirePermission(['/dashboard/users', '
 });
 
 router.post('/users', authenticateToken, requirePermission(['/dashboard/users', 'manage_users']), async (req, res) => {
-    const { username, nombre, email, password, role_id, status } = req.body || {};
+    const { username, nombre, email, password, role_id, status, ver_cumpleanos_dashboard } = req.body || {};
     if (!username || typeof username !== 'string' || !username.trim()) {
         return res.status(400).json({ message: 'El nombre de usuario es requerido.' });
     }
@@ -186,10 +202,22 @@ router.post('/users', authenticateToken, requirePermission(['/dashboard/users', 
         }
 
         const hashedPassword = await bcrypt.hash(passwordCheck.value, 10);
-        await db.query(
-            'INSERT INTO users (username, nombre, email, password, role_id, status) VALUES (?, ?, ?, ?, ?, ?)',
-            [cleanUsername, cleanNombre, cleanEmail, hashedPassword, cleanRoleId, cleanStatus]
-        );
+        const verCumpleanosFlag = ver_cumpleanos_dashboard ? 1 : 0;
+        try {
+            await db.query(
+                'INSERT INTO users (username, nombre, email, password, role_id, status, ver_cumpleanos_dashboard) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [cleanUsername, cleanNombre, cleanEmail, hashedPassword, cleanRoleId, cleanStatus, verCumpleanosFlag]
+            );
+        } catch (err) {
+            if (err && err.code === 'ER_BAD_FIELD_ERROR') {
+                await db.query(
+                    'INSERT INTO users (username, nombre, email, password, role_id, status) VALUES (?, ?, ?, ?, ?, ?)',
+                    [cleanUsername, cleanNombre, cleanEmail, hashedPassword, cleanRoleId, cleanStatus]
+                );
+            } else {
+                throw err;
+            }
+        }
         res.status(201).json({ message: 'Usuario creado exitosamente' });
     } catch (error) {
         if (error.code === 'ER_DUP_ENTRY') return res.status(400).json({ message: 'El nombre de usuario ya existe' });
@@ -203,7 +231,7 @@ router.put('/users/:id', authenticateToken, requirePermission(['/dashboard/users
     if (isNaN(targetId)) {
         return res.status(400).json({ message: 'ID de usuario inválido.' });
     }
-    const { username, nombre, email, password, status, role_id } = req.body || {};
+    const { username, nombre, email, password, status, role_id, ver_cumpleanos_dashboard } = req.body || {};
     const passwordCheck = validatePasswordInput(password, { required: false });
     if (passwordCheck.error) {
         return res.status(400).json({ message: passwordCheck.error });
@@ -284,6 +312,10 @@ router.put('/users/:id', authenticateToken, requirePermission(['/dashboard/users
             const hashedPassword = await bcrypt.hash(passwordCheck.value, 10);
             query += ', password = ?';
             params.push(hashedPassword);
+        }
+        if (ver_cumpleanos_dashboard !== undefined) {
+            query += ', ver_cumpleanos_dashboard = ?';
+            params.push(ver_cumpleanos_dashboard ? 1 : 0);
         }
         if (shouldBumpTokenVersion) {
             query += ', token_version = COALESCE(token_version, 1) + 1';
