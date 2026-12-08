@@ -274,6 +274,17 @@ const canManageConciliacionReglas = (user) => {
         perms.includes('/dashboard/bancos/conciliacion');
 };
 
+const canDeleteMovimientoConciliacion = (user) => {
+    if (!user) return false;
+    const roleLower = String(user.role || '').toLowerCase();
+    if (Number(user.role_id) === 1 || ['admin', 'administrator', 'administrador', 'super admin', 'superadmin', 'super administrador'].includes(roleLower)) {
+        return true;
+    }
+    const perms = Array.isArray(user.permissions) ? user.permissions : [];
+    return perms.includes('manage_movimientos') ||
+        perms.includes('/dashboard/bancos/movimientos');
+};
+
 const getIdempotencyKey = (req) => {
     const hdr = req.headers?.['x-idempotency-key'] || req.headers?.['idempotency-key'];
     return typeof hdr === 'string' && hdr.trim() ? hdr.trim().slice(0, 128) : null;
@@ -462,7 +473,8 @@ router.get('/catalogos', authenticateToken, requirePermission(conciliacionViewPe
                 can_close_periodo: canCloseConciliacion(req.user),
                 can_approve_reapertura: canApproveReapertura(req.user),
                 can_edit_monto: canEditMontoConciliacion(req.user),
-                can_manage_reglas: canManageConciliacionReglas(req.user)
+                can_manage_reglas: canManageConciliacionReglas(req.user),
+                can_delete_movimiento: canDeleteMovimientoConciliacion(req.user)
             }
         });
     } catch (error) {

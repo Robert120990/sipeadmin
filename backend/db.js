@@ -2113,6 +2113,31 @@ const initDB = async () => {
                     await pool.query('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [r.id, bp.id]);
                 }
             }
+
+            // ADM-0025: Asignar permiso edit_monto_conciliacion al rol Asistente si tiene acceso a Conciliación Bancaria
+            try {
+                const [[editMontoPerm]] = await pool.query(
+                    "SELECT id FROM permissions WHERE name = 'edit_monto_conciliacion' LIMIT 1"
+                );
+                if (editMontoPerm?.id) {
+                    const [asistenteRoles] = await pool.query(
+                        `SELECT DISTINCT r.id
+                         FROM roles r
+                         INNER JOIN role_permissions rp ON rp.role_id = r.id
+                         INNER JOIN permissions p ON p.id = rp.permission_id
+                         WHERE LOWER(r.name) = 'asistente'
+                           AND p.name IN ('/dashboard/bancos/conciliacion', 'manage_conciliacion_bancaria')`
+                    );
+                    for (const ar of asistenteRoles) {
+                        await pool.query(
+                            'INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)',
+                            [ar.id, editMontoPerm.id]
+                        );
+                    }
+                }
+            } catch (asistPermErr) {
+                console.warn('Migration Asistente edit_monto_conciliacion:', asistPermErr.message);
+            }
         } catch (bancosMigErr) {
             console.error('Migration bancos integrity schema:', bancosMigErr.message);
         }

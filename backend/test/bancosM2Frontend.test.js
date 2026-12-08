@@ -359,4 +359,19 @@ describe('M2 Frontend — Contratos ConciliacionBancaria.jsx (M2C) y Regresión 
         assert.match(printEngineSrc, /translate\([^)]+\)\s+scale\(/, 'PrintEngine.js debe aplicar translate() antes de scale()');
         assert.ok(fs.existsSync(path.join(FRONTEND_UTILS_DIR, 'bancosNavStorage.js')));
     });
+
+    it('ADM-0025: ConciliacionBancaria.jsx distingue Desconciliar (Undo2) de Eliminar en Pendientes (Trash2), omite monto sin permiso y db.js asigna edit_monto_conciliacion a Asistente', () => {
+        const concSrc = fs.readFileSync(path.join(FRONTEND_PAGES_DIR, 'ConciliacionBancaria.jsx'), 'utf8');
+        const dbSrc = fs.readFileSync(path.resolve(__dirname, '../db.js'), 'utf8');
+        const routeSrc = fs.readFileSync(path.resolve(__dirname, '../routes/conciliacion.js'), 'utf8');
+
+        assert.match(concSrc, /\bUndo2\b/);
+        assert.match(concSrc, /handleDeletePendingMovement/);
+        assert.match(concSrc, /can_delete_movimiento/);
+        assert.match(concSrc, /if\s*\(permFlags\.can_edit_monto\)\s*\{\s*payload\.monto\s*=\s*editFormData\.monto;/);
+        assert.match(concSrc, /title="Eliminar movimiento pendiente"/);
+        assert.match(routeSrc, /can_delete_movimiento:\s*canDeleteMovimientoConciliacion\(req\.user\)/);
+        assert.match(dbSrc, /LOWER\(r\.name\)\s*=\s*'asistente'/);
+        assert.match(dbSrc, /edit_monto_conciliacion/);
+    });
 });

@@ -6,7 +6,7 @@ import {
     AlertCircle, ArrowRightLeft, Sparkles, Filter, X, ShieldAlert,
     Calendar, Building2, Landmark, Check, Clock, Plus, Link2, Printer,
     Lock, Unlock, History, AlertTriangle, ShieldCheck,
-    Paperclip, Sliders, Trash2, FileText, Layers, Unlink, Play
+    Paperclip, Sliders, Trash2, FileText, Layers, Unlink, Play, Undo2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
@@ -180,7 +180,8 @@ export default function ConciliacionBancaria() {
         can_edit_monto: isAdmin || Boolean(user?.permissions?.includes('edit_monto_conciliacion')),
         can_close_periodo: isAdmin || Boolean(user?.permissions?.includes('close_conciliacion_periodo') || user?.permissions?.includes('manage_conciliacion_bancaria') || user?.permissions?.includes('/dashboard/bancos/conciliacion')),
         can_approve_reapertura: isAdmin || Boolean(user?.permissions?.includes('approve_reapertura_conciliacion')),
-        can_manage_reglas: isAdmin || Boolean(user?.permissions?.includes('manage_conciliacion_reglas') || user?.permissions?.includes('manage_conciliacion_bancaria') || user?.permissions?.includes('/dashboard/bancos/conciliacion'))
+        can_manage_reglas: isAdmin || Boolean(user?.permissions?.includes('manage_conciliacion_reglas') || user?.permissions?.includes('manage_conciliacion_bancaria') || user?.permissions?.includes('/dashboard/bancos/conciliacion')),
+        can_delete_movimiento: isAdmin || Boolean(user?.permissions?.includes('manage_movimientos') || user?.permissions?.includes('/dashboard/bancos/movimientos'))
     });
 
     // Catálogos y Filtros
@@ -1056,7 +1057,7 @@ export default function ConciliacionBancaria() {
             return;
         }
         const ok = await confirm(
-            `¿Estás seguro de desconciliar el documento "${item.documento || item.concepto}"? Volverá a estar pendiente.`,
+            `¿Desconciliar el documento "${item.documento || item.concepto}"? Volverá a la pestaña de Pendientes (desde allí podrás editarlo o eliminarlo si corresponde).`,
             { variant: 'danger' }
         );
         if (!ok) return;
@@ -1074,6 +1075,34 @@ export default function ConciliacionBancaria() {
             fetchData({ preserveSelection: true });
         } catch (err) {
             addToast(err.response?.data?.message || 'Error al desconciliar', 'error');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleDeletePendingMovement = async (item) => {
+        if (submitting || !item || item.origen_tipo !== 'MOV') return;
+        const ok = await confirm(
+            `¿Estás seguro de eliminar el movimiento pendiente "${item.documento || item.concepto}" por $${formatMoney(item.monto_display || item.monto)}? Esta acción lo dará de baja del libro bancario.`,
+            { variant: 'danger' }
+        );
+        if (!ok) return;
+
+        setSubmitting(true);
+        try {
+            const res = await api.delete(`/bancos/movimientos/${item.id}`, {
+                data: { motivo: 'Eliminado desde Conciliación Bancaria (Pendientes)' }
+            });
+            setSelectedPendingKeys(prev => {
+                if (!prev.has(item.key)) return prev;
+                const next = new Set(prev);
+                next.delete(item.key);
+                return next;
+            });
+            addToast(res.data?.message || 'Movimiento eliminado correctamente', 'success');
+            fetchData({ preserveSelection: true });
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al eliminar el movimiento', 'error');
         } finally {
             setSubmitting(false);
         }
@@ -2401,10 +2430,17 @@ export default function ConciliacionBancaria() {
         if (submitting || !selectedItem) return;
         setSubmitting(true);
         try {
-            await api.put(`/bancos/conciliacion/movimiento/${selectedItem.id}`, {
-                ...editFormData,
+            const payload = {
+                documento: editFormData.documento,
+                concepto: editFormData.concepto,
+                fecha: editFormData.fecha,
+                version: editFormData.version,
                 origen_tipo: selectedItem.origen_tipo
-            });
+            };
+            if (permFlags.can_edit_monto) {
+                payload.monto = editFormData.monto;
+            }
+            await api.put(`/bancos/conciliacion/movimiento/${selectedItem.id}`, payload);
             addToast('Registro actualizado exitosamente', 'success');
             setShowEditModal(false);
             fetchData({ preserveSelection: true });
@@ -4136,22 +4172,35 @@ export default function ConciliacionBancaria() {
                                                                 onClick={() => handleDesconciliar(row)}
                                                                 disabled={submitting}
                                                                 className="icon-btn"
-                                                                title={row.cruce_id ? `Desconciliar Cruce Agrupado #${row.cruce_id}` : 'Desconciliar documento'}
-                                                                style={{ padding: '4px', color: '#ef4444' }}
+                                                                title={row.cruce_id ? `Desconciliar Cruce Agrupado #${row.cruce_id} (devuelve a Pendientes)` : 'Desconciliar (devuelve a Pendientes; no elimina el movimiento)'}
+                                                                style={{ padding: '4px', color: '#f59e0b' }}
                                                             >
-                                                                {row.cruce_id ? <Unlink size={15} /> : <X size={15} />}
+                                                                {row.cruce_id ? <Unlink size={15} /> : <Undo2 size={15} />}
                                                             </button>
                                                         )
                                                     ) : (
-                                                        <button
-                                                            onClick={() => handleConciliarSingle(row)}
-                                                            disabled={submitting}
-                                                            className="icon-btn"
-                                                            title="Conciliar individualmente"
-                                                            style={{ padding: '4px', color: '#10b981' }}
-                                                        >
-                                                            <Check size={15} />
-                                                        </button>
+                                                        <>
+                                                            <button
+                                                                onClick={() => handleConciliarSingle(row)}
+                                                                disabled={submitting}
+                                                                className="icon-btn"
+                                                                title="Conciliar individualmente"
+                                                                style={{ padding: '4px', color: '#10b981' }}
+                                                            >
+                                                                <Check size={15} />
+                                                            </button>
+                                                            {permFlags.can_delete_movimiento && row.origen_tipo === 'MOV' && !row.es_contabilizado && !isRowClosed && !row.es_transferencia_interna && (
+                                                                <button
+                                                                    onClick={() => handleDeletePendingMovement(row)}
+                                                                    disabled={submitting}
+                                                                    className="icon-btn"
+                                                                    title="Eliminar movimiento pendiente"
+                                                                    style={{ padding: '4px', color: '#ef4444' }}
+                                                                >
+                                                                    <Trash2 size={15} />
+                                                                </button>
+                                                            )}
+                                                        </>
                                                     )}
                                                 </div>
                                             </td>
@@ -4988,6 +5037,11 @@ export default function ConciliacionBancaria() {
                                 opacity: permFlags.can_edit_monto ? 1 : 0.6
                             }}
                         />
+                        {!permFlags.can_edit_monto && (
+                            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                                Solo el monto requiere el permiso <code>edit_monto_conciliacion</code>; documento, concepto y fecha sí pueden editarse y guardarse.
+                            </div>
+                        )}
                     </div>
 
                     <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>

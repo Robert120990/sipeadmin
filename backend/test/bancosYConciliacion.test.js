@@ -581,6 +581,23 @@ function createStatefulBankMockDb() {
             if (m) m.deleted_at = new Date().toISOString();
             return [{ affectedRows: m ? 1 : 0 }];
         }
+        if (sqlLower.startsWith('update movimientos_bancarios set concepto = ?, documento = ?, fecha = ?, monto = ?, cargo = ?, abono = ?')) {
+            const [concepto, documento, fecha, monto, cargo, abono] = params;
+            const id = params[params.length - 1];
+            const m = state.movimientos_bancarios.find(x => Number(x.id) === Number(id));
+            if (m) {
+                Object.assign(m, {
+                    concepto,
+                    documento,
+                    fecha: ymd(fecha),
+                    monto: Number(monto),
+                    cargo: Number(cargo),
+                    abono: Number(abono),
+                    version: m.version + 1
+                });
+            }
+            return [{ affectedRows: m ? 1 : 0 }];
+        }
         if (sqlLower.startsWith('update movimientos_bancarios set')) {
             const id = params[params.length - 1];
             const m = state.movimientos_bancarios.find(x => Number(x.id) === Number(id));
@@ -1208,6 +1225,47 @@ describe('Módulo de Bancos, Cheques y Conciliación Bancaria — Suite Completa
             assert.equal(mockDb.getState().movimientos_bancarios.length, initialMovCount);
             assert.equal(mockDb.getState().cheques.find(c => c.id === 10).fecha_aplicado, chk10Before);
             assert.equal(mockDb.getState().conciliacion_importaciones.length, 0);
+        });
+
+        it('ADM-0025: expone can_delete_movimiento en catalogos, permite editar metadatos sin monto, editar monto con edit_monto_conciliacion y eliminar movimiento pendiente', async () => {
+            // 0) GET /catalogos expone can_edit_monto y can_delete_movimiento según permisos reales
+            const catUser2 = await requestJson('GET', '/api/bancos/conciliacion/catalogos', { userId: 2 });
+            assert.equal(catUser2.status, 200);
+            assert.equal(catUser2.data.permissions.can_edit_monto, false);
+            assert.equal(catUser2.data.permissions.can_delete_movimiento, true);
+
+            const catUser4 = await requestJson('GET', '/api/bancos/conciliacion/catalogos', { userId: 4 });
+            assert.equal(catUser4.status, 200);
+            assert.equal(catUser4.data.permissions.can_edit_monto, true);
+            assert.equal(catUser4.data.permissions.can_delete_movimiento, false);
+
+            // 1) Operador (user 2) sin edit_monto_conciliacion SÍ puede editar documento/concepto cuando omite monto
+            const editMetaOk = await requestJson('PUT', '/api/bancos/conciliacion/movimiento/2', {
+                userId: 2,
+                body: { documento: 'DOC-EDIT-2', concepto: 'CONCEPTO CORREGIDO', fecha: '2026-10-15' }
+            });
+            assert.equal(editMetaOk.status, 200);
+            const mov2AfterMeta = mockDb.getState().movimientos_bancarios.find(m => m.id === 2);
+            assert.equal(mov2AfterMeta.documento, 'DOC-EDIT-2');
+            assert.equal(mov2AfterMeta.concepto, 'CONCEPTO CORREGIDO');
+
+            // 2) Usuario con edit_monto_conciliacion (user 4) SÍ puede modificar el monto en conciliación
+            const editMontoOk = await requestJson('PUT', '/api/bancos/conciliacion/movimiento/2', {
+                userId: 4,
+                body: { documento: 'DOC-EDIT-2', concepto: 'MONTO CORREGIDO', fecha: '2026-10-15', monto: 275.5 }
+            });
+            assert.equal(editMontoOk.status, 200);
+            const mov2AfterMonto = mockDb.getState().movimientos_bancarios.find(m => m.id === 2);
+            assert.equal(Number(mov2AfterMonto.monto), 275.5);
+
+            // 3) Movimiento pendiente (id 2, sin fecha_aplicado) SÍ puede eliminarse desde Pendientes con manage_movimientos
+            const delPendingOk = await requestJson('DELETE', '/api/bancos/movimientos/2', {
+                userId: 2,
+                body: { motivo: 'Eliminado desde Conciliación Bancaria (Pendientes)' }
+            });
+            assert.equal(delPendingOk.status, 200);
+            const mov2AfterDel = mockDb.getState().movimientos_bancarios.find(m => m.id === 2);
+            assert.ok(mov2AfterDel.deleted_at, 'El movimiento pendiente debe quedar con soft-delete');
         });
     });
 });
