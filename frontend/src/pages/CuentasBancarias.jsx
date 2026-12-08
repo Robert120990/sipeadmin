@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { socket } from '../services/socket';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
@@ -133,6 +134,25 @@ export default function CuentasBancarias() {
         fetchData();
         fetchInitialCompanies();
         fetchChequeraAlertsSummary();
+    }, []);
+
+    const cuentasBusyRef = useRef(false);
+    cuentasBusyRef.current = showModal || showCatalogModal || showChequerasModal || submitting;
+    useEffect(() => {
+        let timerId = null;
+        const onSync = () => {
+            if (cuentasBusyRef.current) return;
+            clearTimeout(timerId);
+            timerId = setTimeout(() => {
+                fetchData();
+                fetchChequeraAlertsSummary();
+            }, 400);
+        };
+        socket.on('cuentas_updated', onSync);
+        return () => {
+            clearTimeout(timerId);
+            socket.off('cuentas_updated', onSync);
+        };
     }, []);
 
     const fetchData = async () => {

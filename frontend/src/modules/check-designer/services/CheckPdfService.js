@@ -124,6 +124,54 @@ const CheckPdfService = {
         });
 
         return doc;
+    },
+
+    /**
+     * Genera la hoja de calibración del formato de cheque en tamaño Carta (215.9 x 279.4 mm)
+     * para visualizar e imprimir mediante ReportPreviewModal.
+     *
+     * @param {Object} formato
+     * @returns {jsPDF}
+     */
+    generateCalibrationPdf(formato) {
+        const doc = new jsPDF({
+            orientation: 'portrait',
+            unit: 'mm',
+            format: 'letter'
+        });
+
+        const widthMm = Number(formato?.width) || 152.4;
+        const heightMm = Number(formato?.height) || 69.85;
+        const stepMm = 5;
+
+        doc.setDrawColor(210, 210, 210);
+        doc.setLineWidth(0.15);
+        for (let x = 0; x <= widthMm; x += stepMm) {
+            doc.line(x, 0, x, heightMm);
+        }
+        for (let y = 0; y <= heightMm; y += stepMm) {
+            doc.line(0, y, widthMm, y);
+        }
+
+        doc.setDrawColor(0, 0, 0);
+        doc.setLineWidth(0.4);
+        doc.rect(0, 0, widthMm, heightMm);
+        doc.line(widthMm / 2, 0, widthMm / 2, heightMm);
+        doc.line(0, heightMm / 2, widthMm, heightMm / 2);
+
+        doc.setFont('courier', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(0, 0, 0);
+        doc.text(`HOJA DE CALIBRACION - ${formato?.name || 'ESTANDAR'}`, 2, 4);
+        doc.setFontSize(6.5);
+        doc.setTextColor(100, 100, 100);
+        doc.text('CENTRO Y', 2, (heightMm / 2) + 3);
+        doc.text('CENTRO X', (widthMm / 2) + 2, 4);
+        doc.text(`0,${Math.round(heightMm)}mm`, 2, heightMm - 2);
+        doc.text(`(${Math.round(widthMm)} x ${Math.round(heightMm)} mm)`, widthMm / 2, heightMm - 2, { align: 'center' });
+        doc.text(`${Math.round(widthMm)},${Math.round(heightMm)}mm`, widthMm - 2, heightMm - 2, { align: 'right' });
+
+        return doc;
     }
 };
 

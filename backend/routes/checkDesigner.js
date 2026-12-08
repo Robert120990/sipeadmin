@@ -4,6 +4,23 @@ const { getDb } = require('../db');
 const { authenticateToken, requirePermission } = require('../middleware/auth');
 const { sendSafeError } = require('../utils/errorHandler');
 
+function safeParseDesignJson(raw) {
+    if (raw === null || raw === undefined) return { campos: [] };
+    if (typeof raw !== 'string') return raw;
+    try {
+        return JSON.parse(raw);
+    } catch {
+        return { campos: [] };
+    }
+}
+
+function parseBoundedNumber(val, min, max, fallback = undefined) {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < min || n > max) return null;
+    return n;
+}
+
 const checkDesignerPerms = [
     'manage_check_designer',
     '/dashboard/bancos/check-designer',
@@ -48,16 +65,10 @@ router.get('/formats', authenticateToken, requirePermission(checkDesignerPerms),
 
         query += ' ORDER BY cf.name ASC';
         const [formats] = await db.query(query, params);
-        const normalized = (formats || []).map(f => {
-            if (typeof f.design_json === 'string') {
-                try {
-                    return { ...f, design_json: JSON.parse(f.design_json) };
-                } catch (_) {
-                    return f;
-                }
-            }
-            return f;
-        });
+        const normalized = (formats || []).map(f => ({
+            ...f,
+            design_json: safeParseDesignJson(f.design_json)
+        }));
         res.json(normalized);
     } catch (error) {
         sendSafeError(res, error, 'Error al cargar formatos de cheque');
@@ -77,6 +88,17 @@ router.post('/formats', authenticateToken, requirePermission(['manage_check_desi
         if (!name) return res.status(400).json({ message: 'El nombre del formato es requerido' });
         if (!design_json) return res.status(400).json({ message: 'El diseño JSON es requerido' });
 
+        const widthNum = parseBoundedNumber(width, 20, 500, 152.4);
+        const heightNum = parseBoundedNumber(height, 20, 500, 69.85);
+        const mTop = parseBoundedNumber(margin_top, 0, 100, 0);
+        const mRight = parseBoundedNumber(margin_right, 0, 100, 0);
+        const mBottom = parseBoundedNumber(margin_bottom, 0, 100, 0);
+        const mLeft = parseBoundedNumber(margin_left, 0, 100, 0);
+        const resNum = parseBoundedNumber(resolution, 36, 1200, 96);
+        if ([widthNum, heightNum, mTop, mRight, mBottom, mLeft, resNum].some(v => v === null)) {
+            return res.status(400).json({ message: 'Las dimensiones, márgenes o resolución están fuera de los rangos permitidos.' });
+        }
+
         // Validar que el banco_id pertenezca a la empresa si se proporciona
         if (banco_id) {
             const [bancoRows] = await db.query('SELECT id FROM bancos WHERE id = ?', [banco_id]);
@@ -85,9 +107,10 @@ router.post('/formats', authenticateToken, requirePermission(['manage_check_desi
 
         const [result] = await db.query(
             'INSERT INTO check_format (name, banco_id, description, width, height, orientation, margin_top, margin_right, margin_bottom, margin_left, resolution, printer_name, design_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [name, banco_id || null, description, width || 152.4, height || 69.85, orientation || 'horizontal', margin_top || 0, margin_right || 0, margin_bottom || 0, margin_left || 0, resolution || 96, printer_name || null, JSON.stringify(design_json)]
+            [name, banco_id || null, description, widthNum, heightNum, orientation || 'horizontal', mTop, mRight, mBottom, mLeft, resNum, printer_name || null, JSON.stringify(design_json)]
         );
 
+        req.io?.emit('check_formats_updated', { id: result.insertId });
         res.status(201).json({ message: 'Formato de cheque creado exitosamente', id: result.insertId });
     } catch (error) {
         if (error.code === 'ER_DUP_ENTRY') {
@@ -123,7 +146,7 @@ router.get('/formats/:id', authenticateToken, requirePermission(checkDesignerPer
 
         const format = formats[0];
         // Asegúrate de que design_json se devuelva como un objeto, no como una cadena.
-        format.design_json = typeof format.design_json === 'string' ? JSON.parse(format.design_json) : format.design_json;
+        format.design_json = safeParseDesignJson(format.design_json);
 
         res.json(format);
     } catch (error) {
@@ -140,6 +163,11 @@ router.put('/formats/:id', authenticateToken, requirePermission(['manage_check_d
     const { name, banco_id, description, width, height, orientation, margin_top, margin_right, margin_bottom, margin_left, resolution, printer_name, is_active } = req.body;
     try {
         const db = getDb();
+
+        const [existsRows] = await db.query('SELECT id FROM check_format WHERE id = ?', [id]);
+        if (existsRows.length === 0) {
+            return res.status(404).json({ message: 'Formato de cheque no encontrado' });
+        }
 
         // Validaciones básicas
         if (name !== undefined) {
@@ -159,14 +187,42 @@ router.put('/formats/:id', authenticateToken, requirePermission(['manage_check_d
         if (name !== undefined) { fieldsToUpdate.push('name = ?'); values.push(name); }
         if (banco_id !== undefined) { fieldsToUpdate.push('banco_id = ?'); values.push(banco_id || null); }
         if (description !== undefined) { fieldsToUpdate.push('description = ?'); values.push(description); }
-        if (width !== undefined) { fieldsToUpdate.push('width = ?'); values.push(width); }
-        if (height !== undefined) { fieldsToUpdate.push('height = ?'); values.push(height); }
+        if (width !== undefined) {
+            const w = parseBoundedNumber(width, 20, 500);
+            if (w === null) return res.status(400).json({ message: 'El ancho debe estar entre 20 y 500 mm' });
+            fieldsToUpdate.push('width = ?'); values.push(w);
+        }
+        if (height !== undefined) {
+            const h = parseBoundedNumber(height, 20, 500);
+            if (h === null) return res.status(400).json({ message: 'El alto debe estar entre 20 y 500 mm' });
+            fieldsToUpdate.push('height = ?'); values.push(h);
+        }
         if (orientation !== undefined) { fieldsToUpdate.push('orientation = ?'); values.push(orientation); }
-        if (margin_top !== undefined) { fieldsToUpdate.push('margin_top = ?'); values.push(margin_top); }
-        if (margin_right !== undefined) { fieldsToUpdate.push('margin_right = ?'); values.push(margin_right); }
-        if (margin_bottom !== undefined) { fieldsToUpdate.push('margin_bottom = ?'); values.push(margin_bottom); }
-        if (margin_left !== undefined) { fieldsToUpdate.push('margin_left = ?'); values.push(margin_left); }
-        if (resolution !== undefined) { fieldsToUpdate.push('resolution = ?'); values.push(resolution); }
+        if (margin_top !== undefined) {
+            const mt = parseBoundedNumber(margin_top, 0, 100);
+            if (mt === null) return res.status(400).json({ message: 'El margen superior debe estar entre 0 y 100 mm' });
+            fieldsToUpdate.push('margin_top = ?'); values.push(mt);
+        }
+        if (margin_right !== undefined) {
+            const mr = parseBoundedNumber(margin_right, 0, 100);
+            if (mr === null) return res.status(400).json({ message: 'El margen derecho debe estar entre 0 y 100 mm' });
+            fieldsToUpdate.push('margin_right = ?'); values.push(mr);
+        }
+        if (margin_bottom !== undefined) {
+            const mb = parseBoundedNumber(margin_bottom, 0, 100);
+            if (mb === null) return res.status(400).json({ message: 'El margen inferior debe estar entre 0 y 100 mm' });
+            fieldsToUpdate.push('margin_bottom = ?'); values.push(mb);
+        }
+        if (margin_left !== undefined) {
+            const ml = parseBoundedNumber(margin_left, 0, 100);
+            if (ml === null) return res.status(400).json({ message: 'El margen izquierdo debe estar entre 0 y 100 mm' });
+            fieldsToUpdate.push('margin_left = ?'); values.push(ml);
+        }
+        if (resolution !== undefined) {
+            const rn = parseBoundedNumber(resolution, 36, 1200);
+            if (rn === null) return res.status(400).json({ message: 'La resolución debe estar entre 36 y 1200 DPI' });
+            fieldsToUpdate.push('resolution = ?'); values.push(rn);
+        }
         if (printer_name !== undefined) { fieldsToUpdate.push('printer_name = ?'); values.push(printer_name || null); }
         if (is_active !== undefined) { fieldsToUpdate.push('is_active = ?'); values.push(is_active); }
 
@@ -177,6 +233,7 @@ router.put('/formats/:id', authenticateToken, requirePermission(['manage_check_d
         values.push(id);
         await db.query(`UPDATE check_format SET ${fieldsToUpdate.join(', ')} WHERE id = ?`, values);
 
+        req.io?.emit('check_formats_updated', { id: Number(id) || id });
         res.json({ message: 'Formato de cheque actualizado exitosamente' });
     } catch (error) {
         if (error.code === 'ER_DUP_ENTRY') {
@@ -206,6 +263,7 @@ router.patch('/formats/:id/design', authenticateToken, requirePermission(['manag
 
         await db.query('UPDATE check_format SET design_json = ? WHERE id = ?', [JSON.stringify(design_json), id]);
 
+        req.io?.emit('check_formats_updated', { id: Number(id) || id });
         res.json({ message: 'Diseño del formato actualizado exitosamente' });
     } catch (error) {
         sendSafeError(res, error, 'Error al actualizar el diseño del formato');
@@ -226,6 +284,7 @@ router.delete('/formats/:id', authenticateToken, requirePermission(['manage_chec
         }
 
         await db.query('UPDATE check_format SET is_active = FALSE WHERE id = ?', [id]);
+        req.io?.emit('check_formats_updated', { id: Number(id) || id });
         res.json({ message: 'Formato de cheque desactivado exitosamente' });
     } catch (error) {
         sendSafeError(res, error, 'Error al desactivar formato de cheque');
@@ -258,11 +317,18 @@ router.post('/calibrations', authenticateToken, requirePermission(['manage_check
         const db = getDb();
         if (!printer_name) return res.status(400).json({ message: 'El nombre de la impresora es requerido' });
 
+        const ox = parseBoundedNumber(offset_x, -100, 100, 0);
+        const oy = parseBoundedNumber(offset_y, -100, 100, 0);
+        const sc = parseBoundedNumber(scale, 0.5, 2.0, 1.0);
+        if (ox === null || oy === null || sc === null) {
+            return res.status(400).json({ message: 'Los parámetros de calibración (offset_x/y [-100..100], scale [0.5..2.0]) están fuera de rango.' });
+        }
+
         // Usar UPSERT para crear o actualizar la calibración de una impresora específica
         await db.query(
             'INSERT INTO printer_calibration (printer_name, offset_x, offset_y, scale) VALUES (?, ?, ?, ?) ' +
             'ON DUPLICATE KEY UPDATE offset_x = VALUES(offset_x), offset_y = VALUES(offset_y), scale = VALUES(scale)',
-            [printer_name, offset_x || 0, offset_y || 0, scale || 1.00]
+            [printer_name, ox, oy, sc]
         );
 
         res.status(201).json({ message: 'Calibración guardada exitosamente' });

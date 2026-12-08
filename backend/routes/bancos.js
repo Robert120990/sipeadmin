@@ -1325,9 +1325,11 @@ router.delete('/cuentas/:id', authenticateToken, requirePermission(cuentasManage
         return res.status(400).json({ message: 'ID de cuenta inválido.' });
     }
     try {
-        await withTransaction(async (conn) => {
+        const txResult = await withTransaction(async (conn) => {
             const [[existing]] = await conn.query('SELECT id, activa, numero, nombre FROM cuentas_bancarias WHERE id = ? FOR UPDATE', [id]);
-            if (!existing) return;
+            if (!existing) {
+                return { errorStatus: 404, errorBody: { message: 'Cuenta bancaria no encontrada.' } };
+            }
             await conn.query('UPDATE cuentas_bancarias SET activa = FALSE WHERE id = ?', [id]);
             await recordBankAudit(conn, {
                 cuentaBancariaId: id,
@@ -1339,7 +1341,11 @@ router.delete('/cuentas/:id', authenticateToken, requirePermission(cuentasManage
                 before: { activa: existing.activa },
                 after: { activa: 0 }
             });
+            return { ok: true };
         });
+        if (txResult?.errorStatus) {
+            return res.status(txResult.errorStatus).json(txResult.errorBody);
+        }
         emitBankUpdate(req.io, 'cuentas_updated', { cuenta_bancaria_id: id });
         res.json({ message: 'Cuenta desactivada exitosamente' });
     } catch (error) {
@@ -1794,9 +1800,21 @@ router.get('/movimientos', authenticateToken, requirePermission(movimientosViewP
             whereSql += ' AND cb.numero = ?';
             params.push(numero_cuenta);
         }
+        if (desde && !parseStrictDBDate(desde)) {
+            return res.status(400).json({ message: 'La fecha inicial (desde) no es válida.' });
+        }
+        if (hasta && !parseStrictDBDate(hasta)) {
+            return res.status(400).json({ message: 'La fecha final (hasta) no es válida.' });
+        }
         if (desde && hasta) {
             whereSql += ' AND m.fecha BETWEEN ? AND ?';
-            params.push(desde, hasta);
+            params.push(parseStrictDBDate(desde), parseStrictDBDate(hasta));
+        } else if (desde) {
+            whereSql += ' AND m.fecha >= ?';
+            params.push(parseStrictDBDate(desde));
+        } else if (hasta) {
+            whereSql += ' AND m.fecha <= ?';
+            params.push(parseStrictDBDate(hasta));
         }
 
         const safeLimit = Math.min(2000, Math.max(1, parseInt(limit, 10) || 1000));
@@ -2915,6 +2933,16 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
             return res.status(400).json({ message: 'El rango de fechas indicado no es válido (use YYYY-MM-DD).' });
         }
 
+        const empFilter = empresa_id ?? id_empresa ?? null;
+        const empFilterStr = empFilter !== null && empFilter !== undefined && String(empFilter).trim() !== ''
+            ? String(empFilter).trim().toLowerCase()
+            : null;
+        const cuentaFilterId = parseInt(cuenta_id || cuenta_bancaria_id, 10);
+        const hasCuentaFilter = Number.isInteger(cuentaFilterId) && cuentaFilterId > 0;
+        const soloInter = solo_interempresa === 'true' || solo_interempresa === '1' || solo_interempresa === true;
+        const estadoFilter = String(estado_conciliacion || 'TODOS').trim().toUpperCase();
+        const searchNorm = String(search || '').trim().toLowerCase();
+
         const whereClauses = [
             'mb.transfer_group_id IS NOT NULL',
             'mb.deleted_at IS NULL'
@@ -2928,10 +2956,25 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
             whereClauses.push('mb.fecha <= ?');
             queryParams.push(dbHasta);
         }
+        if (hasCuentaFilter) {
+            whereClauses.push(
+                'EXISTS (SELECT 1 FROM movimientos_bancarios mb2 WHERE mb2.transfer_group_id = mb.transfer_group_id AND mb2.deleted_at IS NULL AND mb2.cuenta_bancaria_id = ?)'
+            );
+            queryParams.push(cuentaFilterId);
+        }
+        if (empFilterStr) {
+            whereClauses.push(
+                'EXISTS (SELECT 1 FROM movimientos_bancarios mb2 LEFT JOIN empresas e2 ON mb2.empresa_id = e2.id WHERE mb2.transfer_group_id = mb.transfer_group_id AND mb2.deleted_at IS NULL AND (LOWER(e2.codigo) = ? OR CAST(mb2.empresa_id AS CHAR) = ?))'
+            );
+            queryParams.push(empFilterStr, empFilterStr);
+        }
         const safePageNum = Math.max(1, parseInt(page, 10) || 1);
         const rawSqlLimit = Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 300));
-        const sqlTransferLimit = Math.min(1000, rawSqlLimit * safePageNum);
-        queryParams.push(sqlTransferLimit * 2);
+        const hasPostSqlFilters = Boolean(soloInter || estadoFilter !== 'TODOS' || searchNorm);
+        const sqlTransferLimit = hasPostSqlFilters
+            ? Math.min(2000, Math.max(rawSqlLimit * safePageNum * 2, 1000))
+            : Math.min(1000, rawSqlLimit * safePageNum) * 2;
+        queryParams.push(sqlTransferLimit);
 
         const [rows] = await db.query(
             `SELECT mb.id, mb.empresa_id, mb.cuenta_bancaria_id, mb.fecha, mb.fecha_aplicado,
@@ -2946,12 +2989,45 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
              LEFT JOIN cuentas_bancarias cb ON mb.cuenta_bancaria_id = cb.id
              LEFT JOIN bancos b ON cb.banco_id = b.id
              WHERE ${whereClauses.join(' AND ')}
-             ORDER BY mb.fecha DESC, mb.id DESC
+             ORDER BY mb.fecha DESC, mb.transfer_group_id DESC, mb.id DESC
              LIMIT ?`,
             queryParams
         );
 
-        const legIds = [...new Set((rows || []).map(r => Number(r.id)).filter(n => Number.isInteger(n) && n > 0))];
+        const initialGids = new Map();
+        for (const r of (rows || [])) {
+            const gid = String(r.transfer_group_id || '').trim();
+            if (!gid) continue;
+            initialGids.set(gid, (initialGids.get(gid) || 0) + 1);
+        }
+        const incompleteGids = [...initialGids.entries()]
+            .filter(([, cnt]) => cnt === 1)
+            .map(([gid]) => gid);
+
+        let extraLegs = [];
+        if (incompleteGids.length > 0) {
+            const existingRowIds = new Set((rows || []).map(r => Number(r.id)));
+            const [moreRows] = await db.query(
+                `SELECT mb.id, mb.empresa_id, mb.cuenta_bancaria_id, mb.fecha, mb.fecha_aplicado,
+                        mb.documento, mb.concepto, mb.monto, mb.cargo, mb.abono,
+                        mb.cod_cta, mb.num_partida, mb.es_contabilizado, mb.transfer_group_id,
+                        mb.comprobante_url, mb.created_at,
+                        e.codigo AS empresa_codigo, e.nombre AS empresa_nombre,
+                        cb.numero AS numero_cuenta, cb.nombre AS cuenta_nombre,
+                        b.descripcion AS banco_nombre
+                 FROM movimientos_bancarios mb
+                 LEFT JOIN empresas e ON mb.empresa_id = e.id
+                 LEFT JOIN cuentas_bancarias cb ON mb.cuenta_bancaria_id = cb.id
+                 LEFT JOIN bancos b ON cb.banco_id = b.id
+                 WHERE mb.transfer_group_id IN (${incompleteGids.map(() => '?').join(',')})
+                   AND mb.deleted_at IS NULL`,
+                incompleteGids
+            );
+            extraLegs = (moreRows || []).filter(r => !existingRowIds.has(Number(r.id)));
+        }
+
+        const combinedRows = [...(rows || []), ...extraLegs];
+        const legIds = [...new Set(combinedRows.map(r => Number(r.id)).filter(n => Number.isInteger(n) && n > 0))];
         const compMap = new Map();
         if (legIds.length > 0) {
             try {
@@ -2979,7 +3055,7 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
         }
 
         const groupedMap = new Map();
-        for (const r of (rows || [])) {
+        for (const r of combinedRows) {
             const gid = String(r.transfer_group_id || '').trim();
             if (!gid) continue;
             if (!groupedMap.has(gid)) {
@@ -2987,16 +3063,6 @@ router.get('/transferencias', authenticateToken, requirePermission(movimientosVi
             }
             groupedMap.get(gid).push(r);
         }
-
-        const empFilter = empresa_id ?? id_empresa ?? null;
-        const empFilterStr = empFilter !== null && empFilter !== undefined && String(empFilter).trim() !== ''
-            ? String(empFilter).trim().toLowerCase()
-            : null;
-        const cuentaFilterId = parseInt(cuenta_id || cuenta_bancaria_id, 10);
-        const hasCuentaFilter = Number.isInteger(cuentaFilterId) && cuentaFilterId > 0;
-        const soloInter = solo_interempresa === 'true' || solo_interempresa === '1' || solo_interempresa === true;
-        const estadoFilter = String(estado_conciliacion || 'TODOS').trim().toUpperCase();
-        const searchNorm = String(search || '').trim().toLowerCase();
 
         const mapLeg = (leg) => {
             if (!leg) return null;
@@ -3404,6 +3470,20 @@ router.post('/movimientos/:id/comprobantes', authenticateToken, requirePermissio
                 await conn.query('UPDATE movimientos_bancarios SET comprobante_url = ? WHERE id = ?', [primaryRawUrl, id]);
             }
 
+            let fullComprobantes = savedItems;
+            try {
+                const [allCompRows] = await conn.query(
+                    `SELECT id, movimiento_id, nombre_original, archivo_url, mime_type, tamano_bytes, ancho, alto, nota, ocr_json, uploaded_by, uploaded_by_name, created_at
+                     FROM movimientos_bancarios_comprobantes
+                     WHERE movimiento_id = ?
+                     ORDER BY created_at DESC, id DESC`,
+                    [id]
+                );
+                if (Array.isArray(allCompRows) && allCompRows.length > 0) {
+                    fullComprobantes = allCompRows.map(formatSignedComprobanteRow);
+                }
+            } catch (_) { /* fallback to savedItems */ }
+
             await recordBankAudit(conn, {
                 cuentaBancariaId: mov.cuenta_bancaria_id,
                 entidad: 'movimientos_bancarios_comprobantes',
@@ -3420,7 +3500,8 @@ router.post('/movimientos/:id/comprobantes', authenticateToken, requirePermissio
 
             return {
                 cuentaBancariaId: Number(mov.cuenta_bancaria_id),
-                comprobantes: savedItems,
+                addedCount: savedItems.length,
+                comprobantes: fullComprobantes,
                 comprobante_url: primaryRawUrl ? signUploadUrl(primaryRawUrl) : null
             };
         });
@@ -3433,8 +3514,10 @@ router.post('/movimientos/:id/comprobantes', authenticateToken, requirePermissio
         emitBankUpdate(req.io, 'conciliacion_updated', { cuenta_bancaria_id: txResult.cuentaBancariaId, id });
 
         res.status(201).json({
-            message: `${txResult.comprobantes.length} comprobante(s) adjuntado(s) exitosamente`,
+            message: `${txResult.addedCount} comprobante(s) adjuntado(s) exitosamente`,
             movimiento_id: id,
+            added_count: txResult.addedCount,
+            total_count: txResult.comprobantes.length,
             comprobante_url: txResult.comprobante_url,
             comprobantes: txResult.comprobantes
         });
@@ -3544,18 +3627,45 @@ router.put('/movimientos/:id', authenticateToken, requirePermission(movimientosM
             }
 
             let tipoRemesaId = existing.tipo_remesa_id;
+            let effectiveRemesaCodigo = null;
             if (cod_remesa !== undefined) {
                 if (cod_remesa) {
-                    const [remRows] = await conn.query('SELECT id FROM tipos_remesas WHERE empresa_id = ? AND codigo = ?', [empresaId, cod_remesa]);
-                    tipoRemesaId = remRows.length > 0 ? remRows[0].id : null;
+                    const [remRows] = await conn.query('SELECT id, codigo FROM tipos_remesas WHERE empresa_id = ? AND codigo = ? LIMIT 1', [empresaId, cod_remesa]);
+                    if (remRows && remRows.length > 0) {
+                        tipoRemesaId = remRows[0].id;
+                        effectiveRemesaCodigo = String(remRows[0].codigo || cod_remesa).trim().toUpperCase();
+                    } else {
+                        tipoRemesaId = null;
+                    }
                 } else {
                     tipoRemesaId = null;
                 }
+            } else if (tipoRemesaId) {
+                const [curTrRows] = await conn.query('SELECT id, codigo FROM tipos_remesas WHERE id = ? LIMIT 1', [tipoRemesaId]);
+                const curCod = curTrRows?.[0]?.codigo ? String(curTrRows[0].codigo).trim().toUpperCase() : null;
+                effectiveRemesaCodigo = curCod;
+                if (Number(empresaId) !== Number(existing.empresa_id) && curCod) {
+                    const [newEmpTr] = await conn.query('SELECT id, codigo FROM tipos_remesas WHERE empresa_id = ? AND codigo = ? LIMIT 1', [empresaId, curCod]);
+                    tipoRemesaId = newEmpTr && newEmpTr.length > 0 ? newEmpTr[0].id : null;
+                }
+            }
+
+            const requestedTipo = tipo !== undefined && tipo !== null && String(tipo).trim() !== ''
+                ? String(tipo).trim().toUpperCase()
+                : null;
+            if (requestedTipo && requestedTipo !== 'CARGO' && requestedTipo !== 'ABONO') {
+                return { errorStatus: 400, errorBody: { message: 'El tipo de movimiento debe ser CARGO o ABONO.' } };
+            }
+            if (effectiveRemesaCodigo && ['01', 'RM', '03', 'NA'].includes(effectiveRemesaCodigo) && requestedTipo === 'CARGO') {
+                return { errorStatus: 400, errorBody: { message: 'Una Remesa o Nota de Abono debe registrarse como ABONO, no como CARGO.' } };
+            }
+            if (effectiveRemesaCodigo && ['02', 'NC', 'CH'].includes(effectiveRemesaCodigo) && requestedTipo === 'ABONO') {
+                return { errorStatus: 400, errorBody: { message: 'Una Nota de Cargo o Cheque debe registrarse como CARGO, no como ABONO.' } };
             }
 
             const direction = normalizeMovementDirection({
-                tipo: tipo || (Number(existing.cargo) > 0 ? 'CARGO' : 'ABONO'),
-                codRemesa: cod_remesa,
+                tipo: requestedTipo || (Number(existing.cargo) > 0 ? 'CARGO' : 'ABONO'),
+                codRemesa: effectiveRemesaCodigo || cod_remesa,
                 descripcion: concepto
             });
             const cargo = direction === 'CARGO' ? numericMonto : 0;
@@ -3563,17 +3673,19 @@ router.put('/movimientos/:id', authenticateToken, requirePermission(movimientosM
             const cleanDoc = String(documento || '').trim().slice(0, 100);
             const cleanConcepto = String(concepto || '').trim().toUpperCase().slice(0, 255);
             const fp = computeMovementFingerprint({ cuentaBancariaId, fecha: dbFecha, documento: cleanDoc, cargo, abono, concepto: cleanConcepto });
+            const nextConciliadoBy = dbFechaAplicado ? (existing.conciliado_by || req.user?.id || null) : null;
+            const nextConciliadoAt = dbFechaAplicado ? (existing.conciliado_at || new Date()) : null;
 
             await conn.query(
                 'UPDATE movimientos_bancarios ' +
                 'SET empresa_id = ?, cuenta_bancaria_id = ?, fecha = ?, fecha_aplicado = ?, documento = ?, ' +
                 '    concepto = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?, ' +
-                '    cod_cta = ?, num_partida = ?, fingerprint = ?, updated_by = ?, version = version + 1 ' +
+                '    cod_cta = ?, num_partida = ?, conciliado_by = ?, conciliado_at = ?, fingerprint = ?, updated_by = ?, version = version + 1 ' +
                 'WHERE id = ?',
                 [
                     empresaId, cuentaBancariaId, dbFecha, dbFechaAplicado, cleanDoc,
                     cleanConcepto, numericMonto, cargo, abono, tipoRemesaId,
-                    cod_cta || null, num_partida || null, fp, req.user?.id || null, id
+                    cod_cta || null, num_partida || null, nextConciliadoBy, nextConciliadoAt, fp, req.user?.id || null, id
                 ]
             );
 

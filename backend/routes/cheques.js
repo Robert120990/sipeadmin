@@ -156,8 +156,14 @@ router.get('/catalogos', authenticateToken, requirePermission(chequeViewPerms), 
 router.get('/rango', authenticateToken, requirePermission(chequeViewPerms), async (req, res) => {
     const { cuenta_bancaria_id, desde_cheque, hasta_cheque } = req.query;
     try {
-        if (!cuenta_bancaria_id || desde_cheque === undefined || hasta_cheque === undefined) {
-            return res.status(400).json({ message: 'Se requiere cuenta_bancaria_id, desde_cheque y hasta_cheque' });
+        const cuentaId = parseInt(cuenta_bancaria_id, 10);
+        const desdeNum = parseInt(desde_cheque, 10);
+        const hastaNum = parseInt(hasta_cheque, 10);
+        if (!Number.isInteger(cuentaId) || cuentaId <= 0 || !Number.isInteger(desdeNum) || !Number.isInteger(hastaNum) || desdeNum < 0 || hastaNum < 0) {
+            return res.status(400).json({ message: 'Se requiere cuenta_bancaria_id, desde_cheque y hasta_cheque numéricos válidos' });
+        }
+        if (desdeNum > hastaNum) {
+            return res.status(400).json({ message: 'El número inicial (desde_cheque) no puede ser mayor que hasta_cheque' });
         }
 
         const db = getDb();
@@ -180,7 +186,7 @@ router.get('/rango', authenticateToken, requirePermission(chequeViewPerms), asyn
             ORDER BY CAST(ch.cheque AS UNSIGNED) ASC, ch.id ASC
         `;
 
-        const [rows] = await db.query(query, [cuenta_bancaria_id, Number(desde_cheque), Number(hasta_cheque)]);
+        const [rows] = await db.query(query, [cuentaId, desdeNum, hastaNum]);
 
         const formatted = rows.map(r => ({
             ...r,
@@ -197,8 +203,11 @@ router.get('/rango', authenticateToken, requirePermission(chequeViewPerms), asyn
 router.get('/reporte-fecha', authenticateToken, requirePermission(chequeViewPerms), async (req, res) => {
     const { cuenta_bancaria_id, desde, hasta, excluir_anulados, excluir_reservados } = req.query;
     try {
-        if (!cuenta_bancaria_id || !desde || !hasta) {
-            return res.status(400).json({ message: 'Se requiere cuenta_bancaria_id, desde y hasta' });
+        const cuentaId = parseInt(cuenta_bancaria_id, 10);
+        const dbDesde = parseStrictDBDate(desde);
+        const dbHasta = parseStrictDBDate(hasta);
+        if (!Number.isInteger(cuentaId) || cuentaId <= 0 || !dbDesde || !dbHasta) {
+            return res.status(400).json({ message: 'Se requiere cuenta_bancaria_id, desde y hasta válidos (YYYY-MM-DD)' });
         }
 
         const db = getDb();
@@ -219,7 +228,7 @@ router.get('/reporte-fecha', authenticateToken, requirePermission(chequeViewPerm
               AND ch.deleted_at IS NULL
               AND ch.fecha BETWEEN ? AND ?
         `;
-        const params = [cuenta_bancaria_id, desde, hasta];
+        const params = [cuentaId, dbDesde, dbHasta];
 
         if (excluir_anulados === 'true' || excluir_anulados === true) {
             query += ' AND ch.cheque_anulado = FALSE';
@@ -264,9 +273,21 @@ router.get('/', authenticateToken, requirePermission(chequeViewPerms), async (re
             whereSql += ' AND cb.numero = ?';
             params.push(numero_cuenta);
         }
+        if (desde && !parseStrictDBDate(desde)) {
+            return res.status(400).json({ message: 'La fecha inicial (desde) no es válida.' });
+        }
+        if (hasta && !parseStrictDBDate(hasta)) {
+            return res.status(400).json({ message: 'La fecha final (hasta) no es válida.' });
+        }
         if (desde && hasta) {
             whereSql += ' AND ch.fecha BETWEEN ? AND ?';
-            params.push(desde, hasta);
+            params.push(parseStrictDBDate(desde), parseStrictDBDate(hasta));
+        } else if (desde) {
+            whereSql += ' AND ch.fecha >= ?';
+            params.push(parseStrictDBDate(desde));
+        } else if (hasta) {
+            whereSql += ' AND ch.fecha <= ?';
+            params.push(parseStrictDBDate(hasta));
         }
 
         const safeLimit = Math.min(2000, Math.max(1, parseInt(limit, 10) || 1000));
@@ -480,6 +501,9 @@ router.post('/', authenticateToken, requirePermission(chequeManagePerms), async 
     const dbFechaAplicado = fecha_aplicado ? parseStrictDBDate(fecha_aplicado) : null;
     if (fecha_aplicado && !dbFechaAplicado) {
         return res.status(400).json({ message: 'La fecha de aplicación del cheque no es válida.' });
+    }
+    if (!esActivo && dbFechaAplicado) {
+        return res.status(400).json({ message: 'Un cheque anulado, reservado o no emitido no puede tener fecha de aplicación/conciliación.' });
     }
 
     const cleanCheque = String(cheque || '').trim().slice(0, 20);
@@ -798,6 +822,9 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
     if (fecha_aplicado && !dbFechaAplicado) {
         return res.status(400).json({ message: 'La fecha de aplicación del cheque no es válida.' });
     }
+    if (!esActivo && dbFechaAplicado) {
+        return res.status(400).json({ message: 'Un cheque anulado, reservado o no emitido no puede tener fecha de aplicación/conciliación.' });
+    }
 
     const cleanCheque = String(cheque || '').trim().slice(0, 20);
     if (!cleanCheque) {
@@ -888,6 +915,8 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
             const cleanConcepto = String(concepto || '').trim().toUpperCase().slice(0, 255);
             const cleanNombre = String(a_nombre || '').trim().slice(0, 150);
             const cleanPartida = sanitizeNumPartida(num_partida);
+            const nextConciliadoBy = dbFechaAplicado ? (existing.conciliado_by || req.user?.id || null) : null;
+            const nextConciliadoAt = dbFechaAplicado ? (existing.conciliado_at || new Date()) : null;
 
             await conn.query(
                 `UPDATE cheques
@@ -895,13 +924,14 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
                      valor = ?, a_nombre = ?, fecha_aplicado = ?, concepto = ?,
                      es_reservado = ?, es_pago_contado = ?, fue_noemitido = ?, num_partida = ?,
                      valor_original = ?, beneficiario_original = ?, concepto_original = ?,
+                     conciliado_by = ?, conciliado_at = ?,
                      anulado_by = ?, anulado_at = ?, updated_by = ?, version = version + 1
                  WHERE id = ?`,
                 [
                     empresaId, cuentaBancariaId, dbFecha, esAnulado ? 1 : 0, cleanCheque,
                     valorNum, cleanNombre, dbFechaAplicado, cleanConcepto,
                     esReservado ? 1 : 0, es_pago_contado ? 1 : 0, fueNoEmitido ? 1 : 0, cleanPartida,
-                    valorOrig, benefOrig, concOrig, anuladoBy, anuladoAt, req.user?.id || null, id
+                    valorOrig, benefOrig, concOrig, nextConciliadoBy, nextConciliadoAt, anuladoBy, anuladoAt, req.user?.id || null, id
                 ]
             );
 
@@ -1435,13 +1465,18 @@ router.post('/contado/marcar-emitido', authenticateToken, requirePermission(cont
                 const codProveedor = s.cod_proveedor ? String(s.cod_proveedor).trim() : '';
                 const nombreBeneficiario = (nombreProveedor || nombreManual || codProveedor || '').slice(0, 150);
 
+                const montoVal = parseStrictPositiveAmount(s.monto);
+                if (montoVal === null) {
+                    return { errorStatus: 400, errorBody: { message: 'El monto de la solicitud debe ser mayor a $0.00.' } };
+                }
+
                 const tempLlave = generateTempChequeLlave();
                 const [insRes] = await conn.query(
                     `INSERT INTO cheques
                         (empresa_id, cuenta_bancaria_id, llave, fecha, cheque, valor, a_nombre, concepto,
                          es_pago_contado, es_contabilizado, created_by, version)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, 1)`,
-                    [empresaId, cuentaId, tempLlave, dbFecha, cleanCheque, Number(s.monto) || 0, nombreBeneficiario, 'PAGO A PROVEEDOR (CONTADO)', req.user?.id || null]
+                    [empresaId, cuentaId, tempLlave, dbFecha, cleanCheque, montoVal, nombreBeneficiario, 'PAGO A PROVEEDOR (CONTADO)', req.user?.id || null]
                 );
                 llaveCheque = 'CHQ' + String(insRes.insertId).padStart(17, '0');
                 talonarioRes = await consumeTalonarioNumber(conn, {
@@ -1551,6 +1586,19 @@ router.post('/contado/desvincular', authenticateToken, requirePermission(contado
             "UPDATE solicitud_chq_contado SET num_cheque = NULL, llave_cheque = NULL WHERE (llave = ? OR TRIM(llave) = TRIM(?)) AND id_empresa = ?",
             [llave, llave, id_empresa]
         );
+
+        try {
+            const db = getDb();
+            await recordBankAudit(db, {
+                cuentaBancariaId: null,
+                entidad: 'cheques_contado',
+                entidadId: null,
+                accion: 'DESVINCULAR_CONTADO',
+                user: req.user,
+                ipAddress: req.ip,
+                after: { llave: String(llave).trim(), id_empresa: String(id_empresa).trim() }
+            });
+        } catch (_) { /* best-effort audit */ }
 
         res.json({ success: true, message: 'Solicitud devuelta a estado pendiente' });
     } catch (error) {

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import api from '../services/api';
+import { socket } from '../services/socket';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
@@ -265,6 +266,34 @@ export default function Cheques() {
         return () => {
             active = false;
             unsubscribe();
+        };
+    }, []);
+
+    const chqBusyRef = useRef(false);
+    chqBusyRef.current = showModal || showPreviewModal || submitting || Boolean(printingId);
+    useEffect(() => {
+        let timerId = null;
+        const onSync = (payload) => {
+            if (chqBusyRef.current) return;
+            const cur = filtersRef.current;
+            if (payload?.cuenta_bancaria_id && cur.numero_cuenta) {
+                const matched = findMatchingCuenta(cuentasRef.current, {
+                    empresaId: cur.id_empresa,
+                    numeroCuenta: cur.numero_cuenta
+                });
+                if (matched?.corr && Number(matched.corr) !== Number(payload.cuenta_bancaria_id)) return;
+            }
+            clearTimeout(timerId);
+            timerId = setTimeout(() => {
+                fetchCheques(filtersRef.current);
+            }, 400);
+        };
+        socket.on('cheques_updated', onSync);
+        socket.on('conciliacion_updated', onSync);
+        return () => {
+            clearTimeout(timerId);
+            socket.off('cheques_updated', onSync);
+            socket.off('conciliacion_updated', onSync);
         };
     }, []);
 
@@ -1152,7 +1181,14 @@ export default function Cheques() {
                             <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Fecha Aplicado</label>
                             <div style={{ position: 'relative' }}>
                                 <Calendar size={16} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                                <input type="date" style={{ paddingLeft: '2.35rem', height: '36px', fontSize: '0.825rem', width: '100%' }} value={formData.fecha_aplicado} onChange={e => setFormData({ ...formData, fecha_aplicado: e.target.value })} />
+                                <input
+                                    type="date"
+                                    disabled={Boolean(formData.cheque_anulado || formData.es_reservado || formData.fue_noemitido)}
+                                    title={(formData.cheque_anulado || formData.es_reservado || formData.fue_noemitido) ? 'Un cheque anulado, reservado o no emitido no puede tener fecha de aplicación' : ''}
+                                    style={{ paddingLeft: '2.35rem', height: '36px', fontSize: '0.825rem', width: '100%', opacity: (formData.cheque_anulado || formData.es_reservado || formData.fue_noemitido) ? 0.55 : 1 }}
+                                    value={(formData.cheque_anulado || formData.es_reservado || formData.fue_noemitido) ? '' : formData.fecha_aplicado}
+                                    onChange={e => setFormData({ ...formData, fecha_aplicado: e.target.value })}
+                                />
                             </div>
                         </div>
                         <div>
@@ -1198,7 +1234,7 @@ export default function Cheques() {
                                         setFormData(prev => {
                                             if (v) {
                                                 originalValues.current = { valor: prev.valor, a_nombre: prev.a_nombre, concepto: prev.concepto };
-                                                return { ...prev, cheque_anulado: true, valor: '0', a_nombre: '***** CHEQUE ANULADO *****', concepto: '***** CHEQUE ANULADO *****' };
+                                                return { ...prev, cheque_anulado: true, fecha_aplicado: '', valor: '0', a_nombre: '***** CHEQUE ANULADO *****', concepto: '***** CHEQUE ANULADO *****' };
                                             }
                                             return { ...prev, cheque_anulado: false, valor: originalValues.current.valor, a_nombre: originalValues.current.a_nombre, concepto: originalValues.current.concepto };
                                         });
@@ -1207,11 +1243,11 @@ export default function Cheques() {
                                 <span style={{ fontSize: '0.8rem', color: formData.cheque_anulado ? '#ef4444' : 'var(--text-muted)' }}>Anulado</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                <ToggleSwitch checked={formData.fue_noemitido} onChange={v => setFormData({ ...formData, fue_noemitido: v })} />
+                                <ToggleSwitch checked={formData.fue_noemitido} onChange={v => setFormData({ ...formData, fue_noemitido: v, ...(v ? { fecha_aplicado: '' } : {}) })} />
                                 <span style={{ fontSize: '0.8rem', color: formData.fue_noemitido ? '#9ca3af' : 'var(--text-muted)' }}>No Emitido</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                <ToggleSwitch checked={formData.es_reservado} onChange={v => setFormData({ ...formData, es_reservado: v })} />
+                                <ToggleSwitch checked={formData.es_reservado} onChange={v => setFormData({ ...formData, es_reservado: v, ...(v ? { fecha_aplicado: '' } : {}) })} />
                                 <span style={{ fontSize: '0.8rem', color: formData.es_reservado ? '#f59e0b' : 'var(--text-muted)' }}>Reservado</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>

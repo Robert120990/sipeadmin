@@ -28,9 +28,36 @@ import {
     findMatchingCuenta
 } from '../utils/bancosNavStorage';
 import { getStoredUser } from '../utils/auth';
-import { formatLocalYMD, todayStr as getTodayStr } from '../utils/date';
+import { formatLocalYMD } from '../utils/date';
+import {
+    getTipoRemesaBadgeMeta,
+    getTipoRemesaDirection,
+    buildCanonicalTipoRemesaOptions
+} from '../utils/tipoRemesaUtils';
 import { sanitizeSpreadsheetRows } from '../utils/exportSanitizer';
 import { useViewport } from '../hooks/useViewport';
+
+const SV_TZ = 'America/El_Salvador';
+
+const getTodayStr = () => {
+    try {
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: SV_TZ,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).format(new Date());
+    } catch {
+        const d = new Date();
+        return formatLocalYMD(d);
+    }
+};
+
+const shiftSvYmd = (ymd, deltaDays) => {
+    const [y, m, d] = String(ymd || getTodayStr()).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + Number(deltaDays || 0)));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+};
 
 const makeIdempotencyKey = () => (
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -193,46 +220,45 @@ export default function ConciliacionBancaria() {
 
     // Fechas y Selector de Periodo
     const [periodoPreset, setPeriodoPreset] = useState('este_mes');
-    const today = new Date();
-    const firstDay = formatLocalYMD(new Date(today.getFullYear(), today.getMonth(), 1));
     const todayStr = getTodayStr();
+    const [ty, tm] = todayStr.split('-');
+    const firstDay = `${ty}-${tm}-01`;
     const [desde, setDesde] = useState(firstDay);
     const [hasta, setHasta] = useState(todayStr);
 
     const handlePeriodoPresetChange = (preset) => {
         setPeriodoPreset(preset);
-        const now = new Date();
-        const y = now.getFullYear();
-        const m = now.getMonth();
-        const d = now.getDate();
-
+        const svToday = getTodayStr();
+        const [y, m] = svToday.split('-').map(Number);
         const pad = (n) => String(n).padStart(2, '0');
-        const toYMD = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
         if (preset === 'hoy') {
-            const t = toYMD(now);
-            setDesde(t);
-            setHasta(t);
+            setDesde(svToday);
+            setHasta(svToday);
         } else if (preset === 'ayer') {
-            const yesterday = new Date(y, m, d - 1);
-            const yStr = toYMD(yesterday);
+            const yStr = shiftSvYmd(svToday, -1);
             setDesde(yStr);
             setHasta(yStr);
         } else if (preset === 'este_mes') {
-            setDesde(toYMD(new Date(y, m, 1)));
-            setHasta(toYMD(now));
+            setDesde(`${y}-${pad(m)}-01`);
+            setHasta(svToday);
         } else if (preset === 'mes_anterior') {
-            setDesde(toYMD(new Date(y, m - 1, 1)));
-            setHasta(toYMD(new Date(y, m, 0)));
+            const prevLast = new Date(Date.UTC(y, m - 1, 0));
+            const py = prevLast.getUTCFullYear();
+            const pm = pad(prevLast.getUTCMonth() + 1);
+            const pd = pad(prevLast.getUTCDate());
+            setDesde(`${py}-${pm}-01`);
+            setHasta(`${py}-${pm}-${pd}`);
         } else if (preset === 'ultimos_30_dias') {
-            setDesde(toYMD(new Date(y, m, d - 30)));
-            setHasta(toYMD(now));
+            setDesde(shiftSvYmd(svToday, -30));
+            setHasta(svToday);
         } else if (preset === 'ultimos_3_meses') {
-            setDesde(toYMD(new Date(y, m - 3, d)));
-            setHasta(toYMD(now));
+            const d3 = new Date(Date.UTC(y, m - 4, Number(svToday.split('-')[2])));
+            setDesde(`${d3.getUTCFullYear()}-${pad(d3.getUTCMonth() + 1)}-${pad(d3.getUTCDate())}`);
+            setHasta(svToday);
         } else if (preset === 'anio_actual') {
-            setDesde(toYMD(new Date(y, 0, 1)));
-            setHasta(toYMD(now));
+            setDesde(`${y}-01-01`);
+            setHasta(svToday);
         }
     };
 
@@ -379,6 +405,12 @@ export default function ConciliacionBancaria() {
         concepto: '',
         fecha: '',
         monto: 0,
+        tipo_remesa_id: '',
+        tipo_remesa_codigo: '',
+        tipo: 'ABONO',
+        originalTipo: 'ABONO',
+        num_partida: '',
+        cod_cta: '',
         version: undefined
     });
 
@@ -551,11 +583,11 @@ export default function ConciliacionBancaria() {
         if (result.length === 0) result = tiposRemesasCuenta;
         if (result.length === 0) {
             return isCargo
-                ? [{ codigo: 'NC', descripcion: 'NOTA DE CARGO' }, { codigo: 'CH', descripcion: 'CHEQUE COBRADO' }]
-                : [{ codigo: 'RM', descripcion: 'REMESA DIARIA' }, { codigo: 'NA', descripcion: 'NOTA DE ABONO' }];
+                ? [{ codigo: 'NC', descripcion: 'NOTA DE CARGO', option_label: '[NC] NOTA DE CARGO' }, { codigo: 'CH', descripcion: 'CHEQUE COBRADO', option_label: '[CH] CHEQUE COBRADO' }]
+                : [{ codigo: 'RM', descripcion: 'REMESA DIARIA', option_label: '[RM] REMESA DIARIA' }, { codigo: 'NA', descripcion: 'NOTA DE ABONO', option_label: '[NA] NOTA DE ABONO' }];
         }
-        return result;
-    }, [tiposRemesasCuenta, assignFormData.tipo]);
+        return buildCanonicalTipoRemesaOptions(result, null, assignFormData.tipo_remesa_codigo);
+    }, [tiposRemesasCuenta, assignFormData.tipo, assignFormData.tipo_remesa_codigo]);
 
     useEffect(() => {
         if (showAssignModal && opcionesTipoRemesa.length > 0) {
@@ -2413,13 +2445,42 @@ export default function ConciliacionBancaria() {
         );
     }, [pendientes, linkSearchTerm]);
 
+    const editTipoRemesaOptions = useMemo(() => {
+        if (!selectedItem || selectedItem.origen_tipo === 'CK') return [];
+        const baseList = tiposRemesasCuenta.length > 0
+            ? tiposRemesasCuenta
+            : [
+                { id: '', codigo: 'RM', descripcion: 'REMESA DIARIA' },
+                { id: '', codigo: 'NA', descripcion: 'NOTA DE ABONO' },
+                { id: '', codigo: 'NC', descripcion: 'NOTA DE CARGO' },
+                { id: '', codigo: 'TR', descripcion: 'TRANSFERENCIA' }
+            ];
+        return buildCanonicalTipoRemesaOptions(
+            baseList,
+            editFormData.tipo_remesa_id || selectedItem.tipo_remesa_id,
+            editFormData.tipo_remesa_codigo || selectedItem.tipo
+        );
+    }, [tiposRemesasCuenta, selectedItem, editFormData.tipo_remesa_id, editFormData.tipo_remesa_codigo]);
+
     const handleOpenEdit = (item) => {
         setSelectedItem(item);
+        const itemDirection = getRowDirection(item);
+        const itemCod = String(item.tipo || '').trim().toUpperCase();
+        const matchedTr = tiposRemesasCuenta.find(tr =>
+            (item.tipo_remesa_id && String(tr.id) === String(item.tipo_remesa_id)) ||
+            (itemCod && String(tr.codigo || '').trim().toUpperCase() === itemCod)
+        );
         setEditFormData({
             documento: item.documento || '',
             concepto: item.concepto || '',
             fecha: item.fecha_ymd || (item.fecha ? String(item.fecha).split('T')[0] : ''),
             monto: item.monto_display || item.monto || 0,
+            tipo_remesa_id: item.tipo_remesa_id ? String(item.tipo_remesa_id) : (matchedTr?.id ? String(matchedTr.id) : ''),
+            tipo_remesa_codigo: matchedTr?.codigo || itemCod || (itemDirection === 'CARGO' ? 'NC' : 'RM'),
+            tipo: itemDirection,
+            originalTipo: itemDirection,
+            num_partida: item.num_partida || '',
+            cod_cta: item.cod_cta || '',
             version: item.version
         });
         setShowEditModal(true);
@@ -2428,15 +2489,28 @@ export default function ConciliacionBancaria() {
     const handleSaveEdit = async (e) => {
         e.preventDefault();
         if (submitting || !selectedItem) return;
+        const isMov = selectedItem.origen_tipo !== 'CK';
+        const directionChanged = isMov && editFormData.tipo !== editFormData.originalTipo;
+        if (directionChanged && !permFlags.can_edit_monto) {
+            addToast('No tienes autorización para cambiar la dirección (Cargo/Abono) de un movimiento.', 'error');
+            return;
+        }
         setSubmitting(true);
         try {
             const payload = {
                 documento: editFormData.documento,
                 concepto: editFormData.concepto,
                 fecha: editFormData.fecha,
+                num_partida: editFormData.num_partida,
                 version: editFormData.version,
                 origen_tipo: selectedItem.origen_tipo
             };
+            if (isMov) {
+                payload.tipo_remesa_id = editFormData.tipo_remesa_id ? Number(editFormData.tipo_remesa_id) : null;
+                payload.tipo_remesa_codigo = editFormData.tipo_remesa_codigo || null;
+                payload.tipo = editFormData.tipo;
+                payload.cod_cta = editFormData.cod_cta;
+            }
             if (permFlags.can_edit_monto) {
                 payload.monto = editFormData.monto;
             }
@@ -2767,25 +2841,23 @@ export default function ConciliacionBancaria() {
         setShowPdfPreview(true);
     };
 
-    const renderTipoBadge = (tipo) => {
-        let color = '#3b82f6';
-        let bg = 'rgba(59, 130, 246, 0.15)';
-        if (tipo === 'CH') { color = '#ef4444'; bg = 'rgba(239, 68, 68, 0.15)'; }
-        else if (tipo === 'RM') { color = '#10b981'; bg = 'rgba(16, 185, 129, 0.15)'; }
-        else if (tipo === 'NC') { color = '#f59e0b'; bg = 'rgba(245, 158, 11, 0.15)'; }
-        else if (tipo === 'NA') { color = '#8b5cf6'; bg = 'rgba(139, 92, 246, 0.15)'; }
+    const renderTipoBadge = (tipo, descripcion = '') => {
+        const meta = getTipoRemesaBadgeMeta(tipo, descripcion);
 
         return (
-            <span style={{
-                color,
-                background: bg,
-                padding: '2px 8px',
-                borderRadius: '4px',
-                fontWeight: '600',
-                fontSize: '0.72rem',
-                display: 'inline-block'
-            }}>
-                {tipo || 'MOV'}
+            <span
+                title={meta.label}
+                style={{
+                    color: meta.color,
+                    background: meta.bg,
+                    padding: '2px 8px',
+                    borderRadius: '4px',
+                    fontWeight: '600',
+                    fontSize: '0.72rem',
+                    display: 'inline-block'
+                }}
+            >
+                {meta.code}
             </span>
         );
     };
@@ -4052,7 +4124,7 @@ export default function ConciliacionBancaria() {
                                                 {row.fecha_display || '-'}
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                                {renderTipoBadge(row.tipo)}
+                                                {renderTipoBadge(row.tipo, row.tipo_remesa_descripcion)}
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: '600' }}>
                                                 <div>{row.documento || '-'}</div>
@@ -4839,7 +4911,14 @@ export default function ConciliacionBancaria() {
                         <div className="form-grid form-grid-2">
                             <div>
                                 <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Tipo de Documento:</span>
-                                <div style={{ fontWeight: 'bold' }}>{renderTipoBadge(selectedItem.tipo)} {selectedItem.origen_tipo === 'CK' ? 'Cheque' : 'Movimiento'}</div>
+                                <div style={{ fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.15rem' }}>
+                                    {renderTipoBadge(selectedItem.tipo, selectedItem.tipo_remesa_descripcion)}
+                                    <span>
+                                        {selectedItem.origen_tipo === 'CK'
+                                            ? 'Cheque'
+                                            : (selectedItem.tipo_remesa_descripcion || getTipoRemesaBadgeMeta(selectedItem.tipo).label)}
+                                    </span>
+                                </div>
                             </div>
                             <div>
                                 <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Número Documento / Cheque:</span>
@@ -4981,10 +5060,139 @@ export default function ConciliacionBancaria() {
             <Modal
                 open={showEditModal}
                 onClose={() => setShowEditModal(false)}
-                title="Editar Documento en Conciliación"
+                title={selectedItem?.origen_tipo === 'CK' ? 'Editar Cheque en Conciliación' : 'Editar Movimiento en Conciliación'}
                 size="md"
             >
-                <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    {selectedItem?.origen_tipo !== 'CK' && (() => {
+                        const isInternalTransfer = Boolean(selectedItem?.es_transferencia_interna || selectedItem?.transfer_group_id);
+                        const selectedOption = editTipoRemesaOptions.find(o =>
+                            (editFormData.tipo_remesa_id && String(o.id) === String(editFormData.tipo_remesa_id)) ||
+                            String(o.codigo || '').trim().toUpperCase() === String(editFormData.tipo_remesa_codigo || '').trim().toUpperCase()
+                        );
+                        const resolvedOptDir = selectedOption
+                            ? getTipoRemesaDirection(selectedOption.codigo, selectedOption.descripcion)
+                            : getTipoRemesaDirection(editFormData.tipo_remesa_codigo);
+                        const isNeutralType = resolvedOptDir === 'NEUTRAL';
+                        const directionChanged = editFormData.tipo !== editFormData.originalTipo;
+                        const montoPreview = parseMoneyInput(editFormData.monto);
+
+                        return (
+                            <>
+                                <div>
+                                    <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>
+                                        Tipo de Movimiento (Remesa / Nota Cargo / Nota Abono):
+                                    </label>
+                                    <select
+                                        disabled={isInternalTransfer}
+                                        value={
+                                            editFormData.tipo_remesa_id
+                                                ? String(editFormData.tipo_remesa_id)
+                                                : `COD:${String(editFormData.tipo_remesa_codigo || '').toUpperCase()}`
+                                        }
+                                        onChange={e => {
+                                            const rawVal = e.target.value;
+                                            const matched = editTipoRemesaOptions.find(o =>
+                                                (o.id && String(o.id) === rawVal) ||
+                                                `COD:${String(o.codigo || '').toUpperCase()}` === rawVal
+                                            );
+                                            const nextCod = matched?.codigo ? String(matched.codigo).trim().toUpperCase() : '';
+                                            const optDir = getTipoRemesaDirection(nextCod, matched?.descripcion || '');
+                                            const nextTipo = optDir === 'ABONO'
+                                                ? 'ABONO'
+                                                : (optDir === 'CARGO' ? 'CARGO' : editFormData.tipo);
+                                            setEditFormData(prev => ({
+                                                ...prev,
+                                                tipo_remesa_id: matched?.id ? String(matched.id) : '',
+                                                tipo_remesa_codigo: nextCod,
+                                                tipo: nextTipo
+                                            }));
+                                        }}
+                                        style={{ width: '100%', height: '38px', fontSize: '0.825rem', opacity: isInternalTransfer ? 0.65 : 1 }}
+                                    >
+                                        {editTipoRemesaOptions.map(tr => (
+                                            <option
+                                                key={tr.id ? String(tr.id) : `COD:${tr.codigo_upper}`}
+                                                value={tr.id ? String(tr.id) : `COD:${tr.codigo_upper}`}
+                                            >
+                                                {tr.option_label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {isInternalTransfer && (
+                                        <div style={{ fontSize: '0.73rem', color: '#c4b5fd', marginTop: '0.25rem' }}>
+                                            Este registro pertenece a una transferencia interna vinculada; el tipo no puede cambiarse aquí para mantener la simetría contable.
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div style={{
+                                    padding: '0.55rem 0.75rem',
+                                    borderRadius: '6px',
+                                    background: editFormData.tipo === 'CARGO' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                                    border: `1px solid ${editFormData.tipo === 'CARGO' ? 'rgba(239, 68, 68, 0.32)' : 'rgba(16, 185, 129, 0.32)'}`,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '0.35rem',
+                                    fontSize: '0.78rem'
+                                }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                        <span style={{ fontWeight: 700, color: editFormData.tipo === 'CARGO' ? '#fca5a5' : '#6ee7b7' }}>
+                                            {editFormData.tipo === 'CARGO'
+                                                ? '↓ CARGO (−) — Resta del saldo disponible'
+                                                : '↑ ABONO (+) — Suma al saldo disponible'}
+                                        </span>
+                                        {isNeutralType && !isInternalTransfer && (
+                                            <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
+                                                <button
+                                                    type="button"
+                                                    disabled={!permFlags.can_edit_monto && editFormData.originalTipo !== 'CARGO'}
+                                                    onClick={() => setEditFormData(prev => ({ ...prev, tipo: 'CARGO' }))}
+                                                    style={{
+                                                        height: '26px',
+                                                        padding: '0 0.55rem',
+                                                        fontSize: '0.72rem',
+                                                        borderRadius: '4px',
+                                                        cursor: 'pointer',
+                                                        border: editFormData.tipo === 'CARGO' ? '1px solid #ef4444' : '1px solid var(--border)',
+                                                        background: editFormData.tipo === 'CARGO' ? 'rgba(239,68,68,0.22)' : 'transparent',
+                                                        color: editFormData.tipo === 'CARGO' ? '#fca5a5' : 'var(--text-muted)'
+                                                    }}
+                                                >
+                                                    Cargo (−)
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={!permFlags.can_edit_monto && editFormData.originalTipo !== 'ABONO'}
+                                                    onClick={() => setEditFormData(prev => ({ ...prev, tipo: 'ABONO' }))}
+                                                    style={{
+                                                        height: '26px',
+                                                        padding: '0 0.55rem',
+                                                        fontSize: '0.72rem',
+                                                        borderRadius: '4px',
+                                                        cursor: 'pointer',
+                                                        border: editFormData.tipo === 'ABONO' ? '1px solid #10b981' : '1px solid var(--border)',
+                                                        background: editFormData.tipo === 'ABONO' ? 'rgba(16,185,129,0.22)' : 'transparent',
+                                                        color: editFormData.tipo === 'ABONO' ? '#6ee7b7' : 'var(--text-muted)'
+                                                    }}
+                                                >
+                                                    Abono (+)
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                    {directionChanged && (
+                                        <div style={{ fontSize: '0.74rem', color: permFlags.can_edit_monto ? '#fbbf24' : '#f87171', fontWeight: 600 }}>
+                                            {permFlags.can_edit_monto
+                                                ? `⚠ Cambio de signo (${editFormData.originalTipo} → ${editFormData.tipo}): impacto neto de ${editFormData.tipo === 'ABONO' ? '+' : '-'}$${formatMoney(montoPreview * 2)} en el saldo.`
+                                                : '⛔ No tienes el permiso edit_monto_conciliacion para cambiar la dirección (Cargo/Abono) de este movimiento.'}
+                                        </div>
+                                    )}
+                                </div>
+                            </>
+                        );
+                    })()}
+
                     <div>
                         <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Documento / Cheque:</label>
                         <input
@@ -5006,49 +5214,82 @@ export default function ConciliacionBancaria() {
                         />
                     </div>
 
-                    <div>
-                        <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Fecha:</label>
-                        <input
-                            type="date"
-                            value={editFormData.fecha}
-                            onChange={e => setEditFormData({ ...editFormData, fecha: e.target.value })}
-                            style={{ width: '100%', height: '38px' }}
-                        />
+                    <div className="form-grid form-grid-2">
+                        <div>
+                            <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Fecha:</label>
+                            <input
+                                type="date"
+                                value={editFormData.fecha}
+                                onChange={e => setEditFormData({ ...editFormData, fecha: e.target.value })}
+                                style={{ width: '100%', height: '38px' }}
+                            />
+                        </div>
+
+                        <div>
+                            <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'flex', justifyContent: 'space-between' }}>
+                                <span>Monto ($):</span>
+                                {!permFlags.can_edit_monto && (
+                                    <span style={{ color: '#ef4444', fontSize: '0.74rem', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
+                                        <ShieldAlert size={12} /> Requiere autorización
+                                    </span>
+                                )}
+                            </label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                disabled={!permFlags.can_edit_monto}
+                                value={editFormData.monto}
+                                onChange={e => setEditFormData({ ...editFormData, monto: e.target.value })}
+                                style={{
+                                    width: '100%',
+                                    height: '38px',
+                                    opacity: permFlags.can_edit_monto ? 1 : 0.6
+                                }}
+                            />
+                        </div>
                     </div>
 
-                    <div>
-                        <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Monto ($):</span>
-                            {!permFlags.can_edit_monto && (
-                                <span style={{ color: '#ef4444', fontSize: '0.74rem', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                                    <ShieldAlert size={12} /> Requiere autorización
-                                </span>
-                            )}
-                        </label>
-                        <input
-                            type="number"
-                            step="0.01"
-                            disabled={!permFlags.can_edit_monto}
-                            value={editFormData.monto}
-                            onChange={e => setEditFormData({ ...editFormData, monto: e.target.value })}
-                            style={{
-                                width: '100%',
-                                height: '38px',
-                                opacity: permFlags.can_edit_monto ? 1 : 0.6
-                            }}
-                        />
-                        {!permFlags.can_edit_monto && (
-                            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                                Solo el monto requiere el permiso <code>edit_monto_conciliacion</code>; documento, concepto y fecha sí pueden editarse y guardarse.
+                    <div className="form-grid form-grid-2">
+                        <div>
+                            <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>No. Partida (opcional):</label>
+                            <input
+                                type="text"
+                                value={editFormData.num_partida}
+                                onChange={e => setEditFormData({ ...editFormData, num_partida: e.target.value })}
+                                placeholder="Ej: PD-120"
+                                style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
+                            />
+                        </div>
+                        {selectedItem?.origen_tipo !== 'CK' && (
+                            <div>
+                                <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Cód. Cuenta Contable (opcional):</label>
+                                <input
+                                    type="text"
+                                    value={editFormData.cod_cta}
+                                    onChange={e => setEditFormData({ ...editFormData, cod_cta: e.target.value })}
+                                    placeholder="Ej: 1101-01"
+                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
+                                />
                             </div>
                         )}
                     </div>
 
-                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
+                    {!permFlags.can_edit_monto && (
+                        <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                            Solo el monto o el cambio de signo requiere el permiso <code>edit_monto_conciliacion</code>; tipo dentro del mismo signo, documento, concepto, fecha y partida sí pueden guardarse.
+                        </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
                         <button type="button" onClick={() => setShowEditModal(false)} className="btn-secondary" style={{ flex: '1 1 120px' }} disabled={submitting}>
                             Cancelar
                         </button>
-                        <button type="submit" className="btn-primary" style={{ flex: '2 1 160px' }} disabled={submitting}>
+                        <button
+                            type="submit"
+                            className="btn-primary"
+                            style={{ flex: '2 1 160px' }}
+                            disabled={submitting || (selectedItem?.origen_tipo !== 'CK' && editFormData.tipo !== editFormData.originalTipo && !permFlags.can_edit_monto)}
+                        >
                             {submitting ? 'Guardando...' : 'Guardar Cambios'}
                         </button>
                     </div>
@@ -5267,7 +5508,7 @@ export default function ConciliacionBancaria() {
                                     >
                                         {opcionesTipoRemesa.map(tr => (
                                             <option key={tr.codigo || tr.id} value={tr.codigo || tr.id}>
-                                                {tr.codigo || tr.id} - {tr.descripcion}
+                                                {tr.option_label || `${tr.codigo || tr.id} - ${tr.descripcion}`}
                                             </option>
                                         ))}
                                     </select>

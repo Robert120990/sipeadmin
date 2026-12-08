@@ -2138,6 +2138,89 @@ const initDB = async () => {
             } catch (asistPermErr) {
                 console.warn('Migration Asistente edit_monto_conciliacion:', asistPermErr.message);
             }
+            // ADM-0026/0027/0028: Saneamiento puntual y blindaje SQL contra signos invertidos en movimientos_bancarios
+            try {
+                await pool.query(
+                    `UPDATE movimientos_bancarios m
+                     INNER JOIN tipos_remesas tr_old ON tr_old.id = m.tipo_remesa_id
+                     INNER JOIN tipos_remesas tr_new ON tr_new.empresa_id = m.empresa_id AND tr_new.codigo = '02'
+                     SET m.tipo_remesa_id = tr_new.id
+                     WHERE m.id = 1357368 AND tr_old.codigo = '01' AND m.cargo > 0 AND m.abono = 0`
+                );
+                await pool.query(
+                    `UPDATE movimientos_bancarios
+                     SET monto = GREATEST(COALESCE(cargo, 0), COALESCE(abono, 0))
+                     WHERE deleted_at IS NULL
+                       AND ABS(COALESCE(monto, 0) - GREATEST(COALESCE(cargo, 0), COALESCE(abono, 0))) > 0.005`
+                );
+
+                await pool.query('DROP TRIGGER IF EXISTS trg_mov_bancarios_sign_guard_ins');
+                await pool.query(
+                    `CREATE TRIGGER trg_mov_bancarios_sign_guard_ins
+                     BEFORE INSERT ON movimientos_bancarios
+                     FOR EACH ROW
+                     BEGIN
+                         DECLARE v_cod VARCHAR(20) DEFAULT NULL;
+                         SET NEW.cargo = COALESCE(NEW.cargo, 0);
+                         SET NEW.abono = COALESCE(NEW.abono, 0);
+                         SET NEW.monto = COALESCE(NEW.monto, 0);
+                         IF NEW.cargo < 0 OR NEW.abono < 0 OR NEW.monto < 0 THEN
+                             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Los montos de movimiento bancario no pueden ser negativos';
+                         END IF;
+                         IF NEW.cargo > 0 AND NEW.abono > 0 THEN
+                             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Un movimiento bancario no puede tener cargo y abono simultaneamente';
+                         END IF;
+                         IF NEW.tipo_remesa_id IS NOT NULL THEN
+                             SELECT codigo INTO v_cod FROM tipos_remesas WHERE id = NEW.tipo_remesa_id LIMIT 1;
+                             IF UPPER(TRIM(COALESCE(v_cod, ''))) IN ('01', 'RM', '03', 'NA') AND NEW.cargo > 0 THEN
+                                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Remesa o Nota de Abono debe registrarse en abono y no en cargo';
+                             END IF;
+                             IF UPPER(TRIM(COALESCE(v_cod, ''))) IN ('02', 'NC', 'CH') AND NEW.abono > 0 THEN
+                                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Nota de Cargo o Cheque debe registrarse en cargo y no en abono';
+                             END IF;
+                         END IF;
+                         SET NEW.monto = GREATEST(NEW.cargo, NEW.abono);
+                     END`
+                );
+
+                await pool.query('DROP TRIGGER IF EXISTS trg_mov_bancarios_sign_guard_upd');
+                await pool.query(
+                    `CREATE TRIGGER trg_mov_bancarios_sign_guard_upd
+                     BEFORE UPDATE ON movimientos_bancarios
+                     FOR EACH ROW
+                     BEGIN
+                         DECLARE v_cod VARCHAR(20) DEFAULT NULL;
+                         SET NEW.cargo = COALESCE(NEW.cargo, 0);
+                         SET NEW.abono = COALESCE(NEW.abono, 0);
+                         SET NEW.monto = COALESCE(NEW.monto, 0);
+                         IF NEW.deleted_at IS NULL AND (
+                             NEW.cargo <> COALESCE(OLD.cargo, 0) OR
+                             NEW.abono <> COALESCE(OLD.abono, 0) OR
+                             NEW.monto <> COALESCE(OLD.monto, 0) OR
+                             NOT (NEW.tipo_remesa_id <=> OLD.tipo_remesa_id)
+                         ) THEN
+                             IF NEW.cargo < 0 OR NEW.abono < 0 OR NEW.monto < 0 THEN
+                                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Los montos de movimiento bancario no pueden ser negativos';
+                             END IF;
+                             IF NEW.cargo > 0 AND NEW.abono > 0 THEN
+                                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Un movimiento bancario no puede tener cargo y abono simultaneamente';
+                             END IF;
+                             IF NEW.tipo_remesa_id IS NOT NULL THEN
+                                 SELECT codigo INTO v_cod FROM tipos_remesas WHERE id = NEW.tipo_remesa_id LIMIT 1;
+                                 IF UPPER(TRIM(COALESCE(v_cod, ''))) IN ('01', 'RM', '03', 'NA') AND NEW.cargo > 0 THEN
+                                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Remesa o Nota de Abono debe registrarse en abono y no en cargo';
+                                 END IF;
+                                 IF UPPER(TRIM(COALESCE(v_cod, ''))) IN ('02', 'NC', 'CH') AND NEW.abono > 0 THEN
+                                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Nota de Cargo o Cheque debe registrarse en cargo y no en abono';
+                                 END IF;
+                             END IF;
+                             SET NEW.monto = GREATEST(NEW.cargo, NEW.abono);
+                         END IF;
+                     END`
+                );
+            } catch (trigErr) {
+                console.warn('Migration movimientos_bancarios sign guard triggers:', trigErr.message);
+            }
         } catch (bancosMigErr) {
             console.error('Migration bancos integrity schema:', bancosMigErr.message);
         }

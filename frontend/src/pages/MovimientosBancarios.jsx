@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import api from '../services/api';
+import { socket } from '../services/socket';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
@@ -12,6 +13,7 @@ import {
     Paperclip, Upload, Sparkles, Eye, X, Loader2, Camera
 } from 'lucide-react';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
+import { buildCanonicalTipoRemesaOptions } from '../utils/tipoRemesaUtils';
 import { sanitizeSpreadsheetRows } from '../utils/exportSanitizer';
 import { compressReceiptFile, formatBytes } from '../utils/receiptCompressor';
 import { moneyFmt } from '../utils/format';
@@ -310,7 +312,17 @@ export default function MovimientosBancarios() {
         const activeFilters = overrideFilters || filtersRef.current;
         setLoading(true);
         try {
-            const res = await api.get('/bancos/movimientos', { params: { ...activeFilters, limit: 1500 } });
+            const matchedAcc = activeFilters.numero_cuenta
+                ? findMatchingCuenta(cuentasRef.current, {
+                    empresaId: activeFilters.id_empresa,
+                    numeroCuenta: activeFilters.numero_cuenta
+                })
+                : null;
+            const params = { ...activeFilters, limit: 1500 };
+            if (matchedAcc?.corr) {
+                params.cuenta_bancaria_id = matchedAcc.corr;
+            }
+            const res = await api.get('/bancos/movimientos', { params });
             setMovements(res.data || []);
             const isTrunc = String(res.headers?.['x-truncated'] || '').toLowerCase() === 'true';
             const totalCnt = Number(res.headers?.['x-total-count'] || (res.data || []).length);
@@ -397,6 +409,36 @@ export default function MovimientosBancarios() {
             unsubscribe();
         };
     }, [addToast, fetchMovements, refreshFilterResumen]);
+
+    // Sincronizacion en tiempo real Socket.io (multi-usuario, respetando modales abiertos)
+    const socketStateRef = useRef({ showModal: false, showTransferModal: false, hasGallery: false, submitting: false });
+    socketStateRef.current = { showModal, showTransferModal, hasGallery: Boolean(galleryMovement), submitting };
+    useEffect(() => {
+        let timerId = null;
+        const onBankSync = (payload) => {
+            const st = socketStateRef.current;
+            if (st.showModal || st.showTransferModal || st.hasGallery || st.submitting) return;
+            const curFilters = filtersRef.current;
+            if (payload?.cuenta_bancaria_id && curFilters.numero_cuenta) {
+                const matched = findMatchingCuenta(cuentasRef.current, {
+                    empresaId: curFilters.id_empresa,
+                    numeroCuenta: curFilters.numero_cuenta
+                });
+                if (matched?.corr && Number(matched.corr) !== Number(payload.cuenta_bancaria_id)) return;
+            }
+            clearTimeout(timerId);
+            timerId = setTimeout(() => {
+                fetchMovements(filtersRef.current);
+            }, 400);
+        };
+        socket.on('movimientos_updated', onBankSync);
+        socket.on('conciliacion_updated', onBankSync);
+        return () => {
+            clearTimeout(timerId);
+            socket.off('movimientos_updated', onBankSync);
+            socket.off('conciliacion_updated', onBankSync);
+        };
+    }, [fetchMovements]);
 
     const fetchCatalogsForCompany = useCallback(async (id_empresa, preserveRemesa = false) => {
         if (!id_empresa) {
@@ -939,7 +981,9 @@ export default function MovimientosBancarios() {
                             nota: r.nota || ''
                         }))
                     });
-                    const updatedList = res.data?.comprobantes || [];
+                    const updatedList = Array.isArray(res.data?.comprobantes) && res.data.comprobantes.length >= galleryItems.length
+                        ? res.data.comprobantes
+                        : [...(res.data?.comprobantes || []), ...galleryItems];
                     setGalleryItems(updatedList);
                     setMovements(prev => prev.map(m => (
                         Number(m.id) === Number(galleryMovement.id)
@@ -947,7 +991,7 @@ export default function MovimientosBancarios() {
                                 ...m,
                                 comprobante_url: res.data?.comprobante_url || m.comprobante_url,
                                 signed_url: res.data?.comprobante_url || m.signed_url,
-                                comprobantes_count: updatedList.length
+                                comprobantes_count: Number(res.data?.total_count || updatedList.length)
                             }
                             : m
                     )));
@@ -1049,7 +1093,7 @@ export default function MovimientosBancarios() {
                 fecha_aplicado: formatDateForInput(movement.fecha_aplicado),
                 documento: movement.documento || '',
                 concepto: movement.concepto || '',
-                monto: movement.monto ?? '',
+                monto: (Math.max(Number(movement.cargo || 0), Number(movement.abono || 0)) || movement.monto) ?? '',
                 tipo: Number(movement.cargo || 0) > 0 ? 'CARGO' : 'ABONO',
                 cod_remesa: movement.cod_remesa || '',
                 cod_cta: movement.cod_cta || '',
@@ -2113,9 +2157,17 @@ export default function MovimientosBancarios() {
                                                     <button
                                                         type="button"
                                                         onClick={() => handleDelete(m.id)}
-                                                        disabled={submitting}
-                                                        style={{ background: 'none', color: '#ef4444', padding: '0.25rem', cursor: 'pointer' }}
-                                                        title="Eliminar"
+                                                        disabled={submitting || Boolean(m.transfer_group_id)}
+                                                        style={{
+                                                            background: 'none',
+                                                            color: '#ef4444',
+                                                            padding: '0.25rem',
+                                                            cursor: m.transfer_group_id ? 'not-allowed' : 'pointer',
+                                                            opacity: m.transfer_group_id ? 0.35 : 1
+                                                        }}
+                                                        title={m.transfer_group_id
+                                                            ? `Transferencia interna (${m.transfer_group_id}): elimínela desde Transferencias Internas`
+                                                            : 'Eliminar'}
                                                     >
                                                         <Trash2 size={15} />
                                                     </button>
@@ -2329,8 +2381,8 @@ export default function MovimientosBancarios() {
                                 required
                             >
                                 <option value="">Seleccione Tipo...</option>
-                                {remesas.map(r => (
-                                    <option key={r.id} value={r.id}>{r.descripcion}</option>
+                                {buildCanonicalTipoRemesaOptions(remesas, null, formData.cod_remesa).map(r => (
+                                    <option key={r.id} value={r.id}>{r.option_label}</option>
                                 ))}
                             </select>
                             {formData.cod_remesa && (() => {

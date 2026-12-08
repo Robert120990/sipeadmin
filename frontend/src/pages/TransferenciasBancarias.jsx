@@ -10,6 +10,7 @@ import {
     Scale, Building2, Printer
 } from 'lucide-react';
 import api from '../services/api';
+import { socket } from '../services/socket';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import ReceiptViewerModal from '../components/ReceiptViewerModal';
@@ -297,6 +298,26 @@ export default function TransferenciasBancarias() {
             unsubscribe();
         };
     }, [addToast, fetchNextCorrelativo, fetchTransferencias]);
+
+    const tfSocketBusyRef = useRef(false);
+    tfSocketBusyRef.current = submitting || viewerOpen || previewOpen;
+    useEffect(() => {
+        let timerId = null;
+        const onSync = () => {
+            if (tfSocketBusyRef.current) return;
+            clearTimeout(timerId);
+            timerId = setTimeout(() => {
+                fetchTransferencias(filtersRef.current);
+            }, 400);
+        };
+        socket.on('movimientos_updated', onSync);
+        socket.on('conciliacion_updated', onSync);
+        return () => {
+            clearTimeout(timerId);
+            socket.off('movimientos_updated', onSync);
+            socket.off('conciliacion_updated', onSync);
+        };
+    }, [fetchTransferencias]);
 
     useEffect(() => {
         fetchTransferencias(filters);

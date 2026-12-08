@@ -149,32 +149,43 @@ export default function FormatManager({ children, onEditMode, initialFormatId })
     if (loading) return <div className="p-8 text-center text-muted">Cargando formatos...</div>;
 
     return (
-        <div style={{ padding: '2rem' }}>
-            <div className="page-header">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div className="page-header" style={{ marginBottom: '0.5rem' }}>
                 <div>
-                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><FileText size={32} color="var(--primary)" />Diseñador de Impresión de Cheques</h1>
-                    <p style={{ color: 'var(--text-muted)' }}>Administre los formatos de impresión de cheques asociados a bancos.</p>
+                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.25rem', margin: 0 }}>
+                        <FileText size={22} color="var(--primary)" />
+                        Diseñador de Impresión de Cheques
+                    </h1>
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: '0.15rem 0 0 0' }}>
+                        Administre los formatos de impresión de cheques asociados a bancos.
+                    </p>
                 </div>
-                <div style={{ display: 'flex', gap: '1rem' }}>
-                    <div style={{ position: 'relative' }}>
-                        <Search size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                        <input type="text" placeholder="Buscar formato..." style={{ paddingLeft: '3rem', width: '100%', minWidth: '200px' }} value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div style={{ position: 'relative', flex: '1 1 190px', minWidth: '170px', maxWidth: '260px' }}>
+                        <Search size={15} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                        <input
+                            type="text"
+                            placeholder="Buscar formato..."
+                            style={{ paddingLeft: '2.25rem', width: '100%', height: '36px', fontSize: '0.825rem' }}
+                            value={searchTerm}
+                            onChange={e => setSearchTerm(e.target.value)}
+                        />
                     </div>
-                    <button className="btn-primary" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }} onClick={() => handleOpenModal()}>
-                        <Plus size={18} />Nuevo Formato
+                    <button className="btn-primary" style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center', height: '36px', padding: '0 0.95rem', fontSize: '0.825rem' }} onClick={() => handleOpenModal()}>
+                        <Plus size={16} />Nuevo Formato
                     </button>
                 </div>
             </div>
 
-            <div className="card glass table-responsive">
-                <table style={{ fontSize: '0.75rem', width: '100%', borderCollapse: 'collapse' }}>
+            <div className="card glass table-responsive" style={{ padding: 0 }}>
+                <table style={{ fontSize: '0.8rem', width: '100%', minWidth: '720px', borderCollapse: 'collapse', marginTop: 0 }}>
                     <thead>
-                        <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                            <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Nombre</th>
-                            <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Banco</th>
-                            <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Descripción</th>
-                            <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Estado</th>
-                            <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Acciones</th>
+                        <tr style={{ borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)' }}>
+                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--text-muted)' }}>Nombre</th>
+                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--text-muted)' }}>Banco</th>
+                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--text-muted)' }}>Descripción</th>
+                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--text-muted)' }}>Estado</th>
+                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--text-muted)' }}>Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -183,14 +194,14 @@ export default function FormatManager({ children, onEditMode, initialFormatId })
                         )}
                         {paginatedFormats.map(f => (
                             <tr key={f.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                                <td style={{ padding: '0.5rem 1rem', fontWeight: '500' }}>{f.name}</td>
-                                <td style={{ padding: '0.5rem 1rem' }}>{f.banco_nombre || '-'}</td>
-                                <td style={{ padding: '0.5rem 1rem' }}>{f.description || '-'}</td>
-                                <td style={{ padding: '0.5rem 1rem', textAlign: 'center' }}>
-                                    <span className={`badge ${f.is_active ? 'badge-active' : 'badge-inactive'}`}>{f.is_active ? 'Activo' : 'Inactivo'}</span>
+                                <td style={{ padding: '0.45rem 0.5rem', fontWeight: '500' }}>{f.name}</td>
+                                <td style={{ padding: '0.45rem 0.5rem' }}>{f.banco_nombre || '-'}</td>
+                                <td style={{ padding: '0.45rem 0.5rem' }}>{f.description || '-'}</td>
+                                <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
+                                    <span className={`badge ${f.is_active ? 'badge-active' : 'badge-inactive'}`} style={{ fontSize: '0.72rem', padding: '0.15rem 0.45rem' }}>{f.is_active ? 'Activo' : 'Inactivo'}</span>
                                 </td>
-                                <td style={{ padding: '0.5rem 1rem', textAlign: 'right' }}>
-                                    <div style={{ display: 'flex', gap: '0.25rem', justifyContent: 'flex-end' }}>
+                                <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>
+                                    <div style={{ display: 'inline-flex', gap: '0.25rem', justifyContent: 'flex-end' }}>
                                         <button onClick={() => handleEditDesign(f)} style={{ background: 'none', color: 'var(--text-muted)', padding: '0.25rem' }} title="Editar Diseño"><Edit2 size={16} /></button>
                                         <button onClick={() => handleDuplicate(f)} style={{ background: 'none', color: 'var(--text-muted)', padding: '0.25rem' }} title="Duplicar"><Copy size={16} /></button>
                                         <button onClick={() => handleOpenModal(f)} style={{ background: 'none', color: 'var(--text-muted)', padding: '0.25rem' }} title="Editar"><Save size={16} /></button>
@@ -202,12 +213,12 @@ export default function FormatManager({ children, onEditMode, initialFormatId })
                     </tbody>
                 </table>
                 {totalPages > 1 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem 1.5rem', borderTop: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)' }}>
-                        <div style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>Mostrando {paginatedFormats.length} de {filteredFormats.length} resultados</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', borderTop: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)' }}>
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Mostrando {paginatedFormats.length} de {filteredFormats.length} resultados</div>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                            <button className="btn-secondary" style={{ padding: '0.4rem', minWidth: 'auto' }} onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}><ChevronLeft size={18} /></button>
-                            <span style={{ fontSize: '0.875rem', padding: '0 1rem' }}>Página <strong>{currentPage}</strong> de {totalPages}</span>
-                            <button className="btn-secondary" style={{ padding: '0.4rem', minWidth: 'auto' }} onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages}><ChevronRight size={18} /></button>
+                            <button className="btn-secondary" style={{ padding: '0.35rem', minWidth: 'auto' }} onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}><ChevronLeft size={18} /></button>
+                            <span style={{ fontSize: '0.8rem', padding: '0 0.5rem' }}>Página <strong>{currentPage}</strong> de {totalPages}</span>
+                            <button className="btn-secondary" style={{ padding: '0.35rem', minWidth: 'auto' }} onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages}><ChevronRight size={18} /></button>
                         </div>
                     </div>
                 )}

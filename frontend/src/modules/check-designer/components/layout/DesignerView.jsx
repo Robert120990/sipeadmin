@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Save, Eye, Printer, Undo2, Redo2, Trash2, Copy, ZoomIn, ZoomOut, ChevronLeft, Grid3X3, Magnet, Ruler } from 'lucide-react';
 import Toolbox from '../toolbox/Toolbox';
 import DesignCanvas from '../canvas/DesignCanvas';
@@ -6,7 +7,8 @@ import PropertyPanel from '../inspector/PropertyPanel';
 import CalibrationDialog from '../ui/CalibrationDialog';
 import Preview from '../ui/Preview';
 import useKeyboard from '../../hooks/useKeyboard';
-import PrintEngine from '../../services/PrintEngine';
+import CheckPdfService from '../../services/CheckPdfService';
+import ReportPreviewModal from '../../../../components/ReportPreviewModal';
 import { useConfirm } from '../../../../components/ConfirmDialog';
 
 const ZOOM_LEVELS = [25, 50, 75, 100, 125, 150, 200];
@@ -34,9 +36,12 @@ export default function DesignerView(designerState) {
         setZoomLevel,
     } = designerState;
 
+    const navigate = useNavigate();
     const { confirm } = useConfirm();
     const [showPreview, setShowPreview] = useState(false);
     const [showCalibration, setShowCalibration] = useState(false);
+    const [showCalibrationPdf, setShowCalibrationPdf] = useState(false);
+    const [calibrationPdfBlob, setCalibrationPdfBlob] = useState(null);
     const [clipboard, setClipboard] = useState(null);
 
     const handleSave = async () => {
@@ -84,12 +89,10 @@ export default function DesignerView(designerState) {
         setZoomLevel(next);
     };
 
-    const handlePrintCalibration = async () => {
-        const confirmed = await confirm('Imprimir hoja de calibración con líneas, cuadrícula y coordenadas para ajustar el cheque físico en la impresora.', {
-            title: 'Imprimir hoja de calibración',
-            confirmText: 'Imprimir',
-        });
-        if (confirmed) PrintEngine.printCalibrationSheet(formato);
+    const handlePrintCalibration = () => {
+        const doc = CheckPdfService.generateCalibrationPdf(formato);
+        setCalibrationPdfBlob(doc.output('blob'));
+        setShowCalibrationPdf(true);
     };
 
     useKeyboard({
@@ -105,7 +108,7 @@ export default function DesignerView(designerState) {
         <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 6rem)', padding: '1rem', gap: '0.5rem' }}>
             <div className="page-header" style={{ flexShrink: '0', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                    <button className="btn-secondary" onClick={() => window.history.back()} title="Volver a formatos" style={{ display: 'flex', alignItems: 'center', padding: '0.4rem' }}>
+                    <button className="btn-secondary" onClick={() => navigate('/dashboard/bancos/check-designer')} title="Volver a formatos" style={{ display: 'flex', alignItems: 'center', padding: '0.4rem' }}>
                         <ChevronLeft size={18} />
                     </button>
                     <h2 style={{ margin: 0 }}>{formato?.name || 'Nuevo Formato'}</h2>
@@ -195,6 +198,19 @@ export default function DesignerView(designerState) {
                 printerName={formato?.printer_name || ''}
                 isOpen={showCalibration}
                 onClose={() => setShowCalibration(false)}
+            />
+
+            <ReportPreviewModal
+                isOpen={showCalibrationPdf}
+                onClose={() => setShowCalibrationPdf(false)}
+                title="Hoja de Calibración de Cheque"
+                subtitle={`${formato?.name || 'Formato'} · ${formato?.width || 152.4} x ${formato?.height || 69.85} mm`}
+                badge="CARTA"
+                icon={Printer}
+                pdfSource={calibrationPdfBlob}
+                fileName={`Calibracion_${(formato?.name || 'Cheque').replace(/[^a-zA-Z0-9]/g, '_')}.pdf`}
+                totalPages={1}
+                footerInfo="Hoja de calibración milimetrada en tamaño Carta completo"
             />
         </div>
     );

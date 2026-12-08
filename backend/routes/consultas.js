@@ -2245,8 +2245,9 @@ router.get('/consultas/:type', authenticateToken, requirePermission(saldosConsul
                             saldo_chequera, saldo_conciliado_libros, diferencia, notas
                      FROM validaciones_saldo_banco
                      WHERE cuenta_bancaria_id IN (?)
-                     ORDER BY fecha_validacion DESC, id DESC`,
-                    [cuentaIds]
+                       AND COALESCE(fecha_corte, DATE(fecha_validacion)) <= ?
+                     ORDER BY COALESCE(fecha_corte, DATE(fecha_validacion)) DESC, fecha_validacion DESC, id DESC`,
+                    [cuentaIds, fechaCorte]
                 );
                 for (const vr of (valRows || [])) {
                     const cid = Number(vr.cuenta_bancaria_id);

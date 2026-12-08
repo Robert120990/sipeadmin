@@ -3403,6 +3403,7 @@ router.patch('/operaciones/portal/metodo-pago/:numero_orden', authenticateToken,
             const nextTipoPago = tipo_pago !== undefined ? (String(tipo_pago || '').trim() || 'Transferencia') : (orden.tipo_pago || 'Transferencia');
             const nextCuentaId = cuenta_bancaria_id !== undefined ? (cuenta_bancaria_id || null) : orden.cuenta_bancaria_id;
 
+            let previousCuentaId = null;
             if (orden.movimiento_bancario_id && nextCuentaId) {
                 const [movRows] = await conn.query('SELECT * FROM movimientos_bancarios WHERE id = ? FOR UPDATE', [orden.movimiento_bancario_id]);
                 const mov = movRows?.[0];
@@ -3415,6 +3416,7 @@ router.patch('/operaciones/portal/metodo-pago/:numero_orden', authenticateToken,
                         return { errorStatus: 404, errorBody: { message: 'Cuenta bancaria destino no encontrada o inactiva.' } };
                     }
                     const cta = ctaRows[0];
+                    previousCuentaId = Number(mov.cuenta_bancaria_id) || null;
                     const lockOld = await isDateInClosedPeriod(conn, mov.cuenta_bancaria_id, [mov.fecha]);
                     const lockNew = await isDateInClosedPeriod(conn, cta.id, [mov.fecha]);
                     if (lockOld.closed || lockNew.closed) {
@@ -3424,11 +3426,39 @@ router.patch('/operaciones/portal/metodo-pago/:numero_orden', authenticateToken,
                     const tipoRemesaCode = nextTipoPago.toUpperCase().includes('CHEQ') ? 'CH' : 'TR';
                     const [remesas] = await conn.query('SELECT id FROM tipos_remesas WHERE empresa_id = ? AND codigo = ? LIMIT 1', [cta.empresa_id, tipoRemesaCode]);
                     const tipoRemesaId = remesas[0]?.id || null;
+                    const newFingerprint = computeMovementFingerprint({
+                        cuentaBancariaId: cta.id,
+                        fecha: parseStrictDBDate(mov.fecha),
+                        documento: mov.documento || '',
+                        cargo: Number(mov.cargo || 0),
+                        abono: Number(mov.abono || 0),
+                        concepto: mov.concepto || ''
+                    });
 
                     await conn.query(
-                        'UPDATE movimientos_bancarios SET empresa_id = ?, cuenta_bancaria_id = ?, tipo_remesa_id = ?, updated_by = ?, version = version + 1 WHERE id = ?',
-                        [cta.empresa_id, cta.id, tipoRemesaId, req.user?.id || null, orden.movimiento_bancario_id]
+                        'UPDATE movimientos_bancarios SET empresa_id = ?, cuenta_bancaria_id = ?, tipo_remesa_id = ?, fingerprint = ?, updated_by = ?, version = version + 1 WHERE id = ?',
+                        [cta.empresa_id, cta.id, tipoRemesaId, newFingerprint, req.user?.id || null, orden.movimiento_bancario_id]
                     );
+
+                    await recordBankAudit(conn, {
+                        cuentaBancariaId: cta.id,
+                        entidad: 'movimientos_bancarios',
+                        entidadId: mov.id,
+                        accion: 'REASIGNAR_CUENTA_PEDIDO',
+                        user: req.user,
+                        ipAddress: req.ip,
+                        before: {
+                            empresa_id: mov.empresa_id,
+                            cuenta_bancaria_id: mov.cuenta_bancaria_id,
+                            tipo_remesa_id: mov.tipo_remesa_id
+                        },
+                        after: {
+                            empresa_id: cta.empresa_id,
+                            cuenta_bancaria_id: cta.id,
+                            tipo_remesa_id: tipoRemesaId,
+                            numero_orden
+                        }
+                    });
                 }
             }
 
@@ -3437,7 +3467,7 @@ router.patch('/operaciones/portal/metodo-pago/:numero_orden', authenticateToken,
                 [nextTipoPago, nextCuentaId, numero_orden]
             );
 
-            return { nextTipoPago, nextCuentaId };
+            return { nextTipoPago, nextCuentaId, previousCuentaId };
         });
 
         if (txResult.errorStatus) {
@@ -3449,6 +3479,11 @@ router.patch('/operaciones/portal/metodo-pago/:numero_orden', authenticateToken,
             io.emit('portal_pedidos_updated', { numero_orden, tipo_pago: txResult.nextTipoPago, cuenta_bancaria_id: txResult.nextCuentaId });
             if (txResult.nextCuentaId) {
                 emitBankUpdate(io, 'movimientos_updated', { cuenta_bancaria_id: txResult.nextCuentaId });
+                emitBankUpdate(io, 'conciliacion_updated', { cuenta_bancaria_id: txResult.nextCuentaId });
+            }
+            if (txResult.previousCuentaId && txResult.previousCuentaId !== Number(txResult.nextCuentaId)) {
+                emitBankUpdate(io, 'movimientos_updated', { cuenta_bancaria_id: txResult.previousCuentaId });
+                emitBankUpdate(io, 'conciliacion_updated', { cuenta_bancaria_id: txResult.previousCuentaId });
             }
         }
 
