@@ -1,24 +1,45 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, ChevronDown, ChevronRight, ChevronLeft, Shield, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen } from 'lucide-react';
+import { LogOut, ChevronDown, ChevronRight, ChevronLeft, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen } from 'lucide-react';
 import { useTheme } from '../components/ThemeProvider';
 import { useViewport } from '../hooks/useViewport';
 import NotificationBell from '../components/NotificationBell';
 import CommandPalette from '../components/CommandPalette';
+import Modal from '../components/Modal';
+import { useToast } from '../components/Toast';
 import { useTickets } from '../context/TicketContext';
 import ColorIcon from '../components/ColorIcon';
+import WorkspaceTabsBar from '../components/workspace/WorkspaceTabsBar';
+import WorkspaceTabViewport from '../components/workspace/WorkspaceTabViewport';
+import { useWorkspaceTabShortcuts } from '../hooks/useWorkspaceTabShortcuts';
 import { tutorialesNavItem, catalogItems, bancosMenu, bancosReportes, finanzasMenu, rrhhMenu, operacionesMenu, consultasItemsRoot, consultasEstaciones, consultasOtras, securityItems, configuracionMenu, estrategiaMenu } from '../config/navigation';
 
-import LoadingFallback from '../components/LoadingFallback';
 import {
     LEGACY_ROUTE_REDIRECTS,
-    hasRoutePermission,
-    getRouteElement
+    hasRoutePermission
 } from '../config/routeRegistry';
 import pkg from '../../package.json';
 import { getStoredUser } from '../utils/auth';
 import { clearErrorLogs } from '../utils/errorDiagnostics';
-import ErrorBoundary from '../components/ErrorBoundary';
+
+const MAX_OPEN_TABS = 12;
+const MAX_ALIVE_TABS = 8;
+const DEFAULT_DASHBOARD_TAB = {
+    path: '/dashboard',
+    name: 'Dashboard',
+    icon: LayoutDashboard,
+    pinned: false,
+    reloadNonce: 0,
+    activationCount: 1
+};
+
+const sortTabsPinnedFirst = (list) => {
+    const pinned = list.filter((t) => t.pinned);
+    const regular = list.filter((t) => !t.pinned);
+    return [...pinned, ...regular];
+};
+
+const clampRatio = (val) => Math.max(28, Math.min(72, Math.round(Number(val) * 10) / 10));
 
 export default function DashboardLayout() {
     const navigate = useNavigate();
@@ -26,10 +47,13 @@ export default function DashboardLayout() {
     const { theme, toggleTheme, openThemeModal } = useTheme();
     const { isMobile } = useViewport();
     const { openQuickTicket } = useTickets();
+    const { addToast } = useToast();
     
     // UI State
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+    const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
+    const [showAltHints, setShowAltHints] = useState(false);
     const [openMenus, setOpenMenus] = useState({
         estrategia: false,
         catalogs: false,
@@ -54,88 +78,289 @@ export default function DashboardLayout() {
         return () => window.removeEventListener('toggle-command-palette', handleTogglePalette);
     }, []);
 
-    // Tabs State
-    const [tabs, setTabs] = useState([
-        { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard }
-    ]);
-    const [activeTabPath, setActiveTabPath] = useState('/dashboard');
-    const [mountedTabPaths, setMountedTabPaths] = useState(() => new Set(['/dashboard']));
+    const user = getStoredUser();
+    const storageKey = useMemo(
+        () => `sipe_admin_workspace_tabs_v1:${user?.id || user?.username || 'anon'}`,
+        [user?.id, user?.username]
+    );
+    const hasPermission = useCallback((path) => hasRoutePermission(user, path), [user]);
 
-    // Defer tab DOM rendering: keep active tab mounted and limit memory to max 8 concurrent tabs
-    useEffect(() => {
-        setMountedTabPaths(prev => {
-            if (prev.has(activeTabPath)) return prev;
-            const next = new Set(prev);
-            if (next.size >= 8) {
-                for (const p of next) {
-                    if (p !== activeTabPath && p !== '/dashboard') {
-                        next.delete(p);
-                        break;
+    const allNavItems = useMemo(() => ([
+        { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+        tutorialesNavItem,
+        ...estrategiaMenu,
+        ...catalogItems,
+        ...operacionesMenu,
+        ...bancosMenu,
+        ...bancosReportes,
+        ...finanzasMenu,
+        ...rrhhMenu,
+        ...consultasItemsRoot,
+        ...consultasEstaciones,
+        ...consultasOtras,
+        ...securityItems,
+        ...configuracionMenu
+    ]), []);
+
+    const navMetaByPath = useMemo(() => {
+        const map = new Map();
+        for (const item of allNavItems) {
+            if (item?.path && !map.has(item.path)) {
+                map.set(item.path, item);
+            }
+        }
+        return map;
+    }, [allNavItems]);
+
+    // Tabs & Split Screen State (hydrated from localStorage per user)
+    const [tabs, setTabs] = useState(() => {
+        try {
+            const raw = localStorage.getItem(storageKey);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed?.tabs) && parsed.tabs.length > 0) {
+                    const restored = [];
+                    const seen = new Set();
+                    for (const saved of parsed.tabs) {
+                        const path = saved?.path;
+                        if (!path || seen.has(path)) continue;
+                        if (path !== '/dashboard' && !hasRoutePermission(user, path)) continue;
+                        const meta = allNavItems.find((i) => i.path === path);
+                        if (!meta) continue;
+                        seen.add(path);
+                        restored.push({
+                            path,
+                            name: meta.name,
+                            icon: meta.icon || FileText,
+                            pinned: Boolean(saved.pinned),
+                            reloadNonce: 0,
+                            activationCount: 1
+                        });
+                    }
+                    if (restored.length > 0) {
+                        return sortTabsPinnedFirst(restored).slice(0, MAX_OPEN_TABS);
                     }
                 }
             }
-            next.add(activeTabPath);
-            return next;
+        } catch {
+            /* ignorar cache corrupta */
+        }
+        return [{ ...DEFAULT_DASHBOARD_TAB }];
+    });
+
+    const [activeTabPath, setActiveTabPath] = useState('/dashboard');
+    const [split, setSplit] = useState(() => {
+        let savedRatio = 50;
+        try {
+            const raw = localStorage.getItem(storageKey);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (parsed?.splitRatio) savedRatio = clampRatio(parsed.splitRatio);
+        } catch {
+            /* ignore */
+        }
+        return {
+            enabled: false,
+            leftTabPath: null,
+            rightTabPath: null,
+            focusedPane: 'left',
+            ratio: savedRatio
+        };
+    });
+    const [mountedTabPaths, setMountedTabPaths] = useState(() => new Set(['/dashboard']));
+
+    const tabsRef = useRef(tabs);
+    tabsRef.current = tabs;
+    const activeTabPathRef = useRef(activeTabPath);
+    activeTabPathRef.current = activeTabPath;
+    const splitRef = useRef(split);
+    splitRef.current = split;
+    const mruOrderRef = useRef(['/dashboard']);
+    const skipNextUrlSyncRef = useRef(null);
+
+    const pushMru = useCallback((path) => {
+        if (!path) return;
+        const next = mruOrderRef.current.filter((p) => p !== path);
+        next.push(path);
+        mruOrderRef.current = next;
+    }, []);
+
+    // Persist tabs (only serializable fields) & split ratio per user
+    useEffect(() => {
+        try {
+            localStorage.setItem(storageKey, JSON.stringify({
+                tabs: tabs.map((t) => ({ path: t.path, pinned: Boolean(t.pinned) })),
+                splitRatio: split.ratio
+            }));
+        } catch {
+            /* ignore storage quota errors */
+        }
+    }, [tabs, split.ratio, storageKey]);
+
+    // Disable split screen automatically on mobile viewport
+    useEffect(() => {
+        if (isMobile && splitRef.current.enabled) {
+            setSplit((prev) => ({
+                ...prev,
+                enabled: false,
+                leftTabPath: null,
+                rightTabPath: null
+            }));
+        }
+    }, [isMobile]);
+
+    // Defer tab DOM rendering: keep active & split tabs mounted and limit memory to MAX_ALIVE_TABS
+    useEffect(() => {
+        setMountedTabPaths((prev) => {
+            const protectedPaths = new Set([activeTabPath]);
+            if (split.enabled && !isMobile) {
+                if (split.leftTabPath) protectedPaths.add(split.leftTabPath);
+                if (split.rightTabPath) protectedPaths.add(split.rightTabPath);
+            }
+
+            let changed = false;
+            const next = new Set(prev);
+            for (const p of protectedPaths) {
+                if (p && !next.has(p)) {
+                    next.add(p);
+                    changed = true;
+                }
+            }
+            if (!changed && next.size <= MAX_ALIVE_TABS) return prev;
+
+            const pinnedSet = new Set(tabsRef.current.filter((t) => t.pinned).map((t) => t.path));
+            if (next.size > MAX_ALIVE_TABS) {
+                for (const p of [...next]) {
+                    if (next.size <= MAX_ALIVE_TABS) break;
+                    if (protectedPaths.has(p) || pinnedSet.has(p)) continue;
+                    next.delete(p);
+                    changed = true;
+                }
+            }
+            return changed ? next : prev;
         });
-    }, [activeTabPath]);
+    }, [activeTabPath, split.enabled, split.leftTabPath, split.rightTabPath, isMobile]);
 
     // Mobile UI State
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
 
-    // Refs for tabs auto-scroll
-    const desktopTabsRef = useRef(null);
-    const mobileTabsRef = useRef(null);
+    const focusedTabPath = (split.enabled && !isMobile)
+        ? (split.focusedPane === 'left' ? split.leftTabPath : split.rightTabPath)
+        : activeTabPath;
 
-    const user = getStoredUser();
-    const hasPermission = (path) => hasRoutePermission(user, path);
+    const resolveTabMeta = useCallback((path, fallbackMeta = null) => {
+        const known = navMetaByPath.get(path);
+        if (known) {
+            return {
+                path: known.path,
+                name: known.name,
+                icon: known.icon || FileText
+            };
+        }
+        if (fallbackMeta) {
+            return {
+                path: fallbackMeta.path || path,
+                name: fallbackMeta.name || path,
+                icon: fallbackMeta.icon || FileText
+            };
+        }
+        return { path, name: path, icon: FileText };
+    }, [navMetaByPath]);
+
+    const ensureTabEntry = useCallback((path, fallbackMeta = null) => {
+        const meta = resolveTabMeta(path, fallbackMeta);
+        setTabs((prev) => {
+            const existing = prev.find((t) => t.path === meta.path);
+            if (existing) {
+                return prev.map((t) => (t.path === meta.path
+                    ? { ...t, activationCount: (t.activationCount || 1) + 1 }
+                    : t));
+            }
+            let base = [...prev];
+            if (base.length >= MAX_OPEN_TABS) {
+                const currentSplit = splitRef.current;
+                const victim = base.find(
+                    (t) => !t.pinned
+                        && t.path !== activeTabPathRef.current
+                        && t.path !== currentSplit.leftTabPath
+                        && t.path !== currentSplit.rightTabPath
+                ) || base.find((t) => !t.pinned && t.path !== activeTabPathRef.current);
+                if (victim) {
+                    base = base.filter((t) => t.path !== victim.path);
+                } else {
+                    addToast(`Máximo ${MAX_OPEN_TABS} pestañas abiertas (desfija o cierra una).`, 'warning', 2500);
+                    return prev;
+                }
+            }
+            return sortTabsPinnedFirst([
+                ...base,
+                {
+                    path: meta.path,
+                    name: meta.name,
+                    icon: meta.icon,
+                    pinned: false,
+                    reloadNonce: 0,
+                    activationCount: 1
+                }
+            ]);
+        });
+        return meta.path;
+    }, [resolveTabMeta, addToast]);
 
     // Sync with URL location
     useEffect(() => {
-        // Find the module in any of our navigation lists
-        const allNavItems = [
-            tutorialesNavItem,
-            ...estrategiaMenu,
-            ...catalogItems, 
-            ...operacionesMenu, 
-            ...bancosMenu, 
-            ...bancosReportes,
-            ...finanzasMenu,
-            ...rrhhMenu,
-            ...consultasItemsRoot, 
-            ...consultasEstaciones, 
-            ...consultasOtras, 
-            ...securityItems, 
-            ...configuracionMenu
-        ];
-        
         const resolvedPathname = LEGACY_ROUTE_REDIRECTS[location.pathname] || location.pathname;
         if (resolvedPathname !== location.pathname) {
             navigate(resolvedPathname, { replace: true });
             return;
         }
 
-        let item = allNavItems.find(i => i.path === resolvedPathname);
+        let item = allNavItems.find((i) => i.path === resolvedPathname);
         // Rutas hijas (ej. check-designer/edit/1): abrir el tab del módulo padre
         if (!item) {
             item = allNavItems
-                .filter(i => resolvedPathname.startsWith(i.path + '/'))
+                .filter((i) => i.path !== '/dashboard' && resolvedPathname.startsWith(i.path + '/'))
                 .sort((a, b) => b.path.length - a.path.length)[0];
         }
-        if (item) {
-            if (!hasPermission(item.path) && item.path !== '/dashboard') {
-                setActiveTabPath('/dashboard');
-                navigate('/dashboard', { replace: true });
-                return;
-            }
-            // Abrir el tab SIN navegar (preserva la URL actual, p. ej. /edit/:formatId)
-            setTabs(prev => prev.find(t => t.path === item.path) ? prev : [...prev, { name: item.name, path: item.path, icon: item.icon || FileText }]);
-            setActiveTabPath(item.path);
-            setDrawerOpen(false);
-        } else if (location.pathname === '/dashboard') {
+
+        const targetPath = item ? item.path : (resolvedPathname === '/dashboard' ? '/dashboard' : null);
+        if (!targetPath) return;
+
+        if (!hasPermission(targetPath) && targetPath !== '/dashboard') {
             setActiveTabPath('/dashboard');
+            navigate('/dashboard', { replace: true });
+            return;
         }
-    }, [location.pathname]);
+
+        if (skipNextUrlSyncRef.current === targetPath) {
+            skipNextUrlSyncRef.current = null;
+            return;
+        }
+
+        ensureTabEntry(targetPath, item);
+        setActiveTabPath(targetPath);
+        pushMru(targetPath);
+        setDrawerOpen(false);
+
+        const curSplit = splitRef.current;
+        if (curSplit.enabled && !isMobile) {
+            if (targetPath === curSplit.leftTabPath) {
+                setSplit((prev) => ({ ...prev, focusedPane: 'left' }));
+            } else if (targetPath === curSplit.rightTabPath) {
+                setSplit((prev) => ({ ...prev, focusedPane: 'right' }));
+            } else {
+                const targetSide = !curSplit.leftTabPath
+                    ? 'left'
+                    : (!curSplit.rightTabPath ? 'right' : curSplit.focusedPane);
+                setSplit((prev) => ({
+                    ...prev,
+                    focusedPane: targetSide,
+                    leftTabPath: targetSide === 'left' ? targetPath : prev.leftTabPath,
+                    rightTabPath: targetSide === 'right' ? targetPath : prev.rightTabPath
+                }));
+            }
+        }
+    }, [location.pathname, allNavItems, hasPermission, ensureTabEntry, pushMru, navigate, isMobile]);
 
     // Android back: close mobile overlays before leaving the app
     useEffect(() => {
@@ -155,99 +380,368 @@ export default function DashboardLayout() {
         navigate('/login');
     };
 
-    const openTab = (item) => {
+    const openTab = useCallback((item) => {
+        if (!item?.path) return;
         if (!hasPermission(item.path) && item.path !== '/dashboard') return;
-        setTabs(prev => {
-            if (prev.find(t => t.path === item.path)) return prev;
-            return [...prev, { name: item.name, path: item.path, icon: item.icon || FileText }];
-        });
-        setActiveTabPath(item.path);
+        const targetPath = ensureTabEntry(item.path, item);
         setDrawerOpen(false);
-        if (location.pathname !== item.path) {
-            navigate(item.path);
+        setActiveTabPath(targetPath);
+        pushMru(targetPath);
+
+        const curSplit = splitRef.current;
+        if (curSplit.enabled && !isMobile) {
+            if (targetPath === curSplit.leftTabPath) {
+                setSplit((prev) => ({ ...prev, focusedPane: 'left' }));
+            } else if (targetPath === curSplit.rightTabPath) {
+                setSplit((prev) => ({ ...prev, focusedPane: 'right' }));
+            } else {
+                const targetSide = !curSplit.leftTabPath
+                    ? 'left'
+                    : (!curSplit.rightTabPath ? 'right' : curSplit.focusedPane);
+                setSplit((prev) => ({
+                    ...prev,
+                    focusedPane: targetSide,
+                    leftTabPath: targetSide === 'left' ? targetPath : prev.leftTabPath,
+                    rightTabPath: targetSide === 'right' ? targetPath : prev.rightTabPath
+                }));
+            }
         }
-    };
 
-    const closeTab = (e, path) => {
-        e.stopPropagation();
-        if (path === '/dashboard') return;
+        if (location.pathname !== targetPath) {
+            skipNextUrlSyncRef.current = targetPath;
+            navigate(targetPath);
+        }
+    }, [hasPermission, ensureTabEntry, pushMru, isMobile, location.pathname, navigate]);
 
-        const newTabs = tabs.filter(t => t.path !== path);
-        setTabs(newTabs);
+    const activateTab = useCallback((path) => {
+        if (!path) return;
+        const curSplit = splitRef.current;
+        if (curSplit.enabled && !isMobile) {
+            if (path === curSplit.leftTabPath) {
+                setSplit((prev) => ({ ...prev, focusedPane: 'left' }));
+                setActiveTabPath(path);
+                pushMru(path);
+                if (location.pathname !== path) {
+                    skipNextUrlSyncRef.current = path;
+                    navigate(path);
+                }
+                return;
+            }
+            if (path === curSplit.rightTabPath) {
+                setSplit((prev) => ({ ...prev, focusedPane: 'right' }));
+                setActiveTabPath(path);
+                pushMru(path);
+                if (location.pathname !== path) {
+                    skipNextUrlSyncRef.current = path;
+                    navigate(path);
+                }
+                return;
+            }
+            const targetSide = curSplit.focusedPane || 'right';
+            setSplit((prev) => ({
+                ...prev,
+                focusedPane: targetSide,
+                leftTabPath: targetSide === 'left' ? path : prev.leftTabPath,
+                rightTabPath: targetSide === 'right' ? path : prev.rightTabPath
+            }));
+        }
 
-        setMountedTabPaths(prev => {
+        setTabs((prev) => prev.map((t) => (t.path === path ? { ...t, activationCount: (t.activationCount || 1) + 1 } : t)));
+        setActiveTabPath(path);
+        pushMru(path);
+        if (location.pathname !== path) {
+            skipNextUrlSyncRef.current = path;
+            navigate(path);
+        }
+    }, [isMobile, pushMru, location.pathname, navigate]);
+
+    const closeTab = useCallback((path) => {
+        const current = tabsRef.current;
+        const target = current.find((t) => t.path === path);
+        if (!target) return;
+        if (target.pinned) {
+            addToast('Desfija la pestaña antes de cerrarla', 'warning', 2200);
+            return;
+        }
+        if (current.length <= 1 && path === '/dashboard') return;
+
+        let nextTabs = current.filter((t) => t.path !== path);
+        if (nextTabs.length === 0) {
+            nextTabs = [{ ...DEFAULT_DASHBOARD_TAB }];
+        }
+        setTabs(nextTabs);
+        mruOrderRef.current = mruOrderRef.current.filter((p) => p !== path);
+
+        setMountedTabPaths((prev) => {
             if (!prev.has(path)) return prev;
             const next = new Set(prev);
             next.delete(path);
             return next;
         });
 
-        if (activeTabPath === path) {
-            const nextTab = newTabs[newTabs.length - 1] || { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard };
-            setActiveTabPath(nextTab.path);
-            navigate(nextTab.path);
-        }
-    };
+        const curSplit = splitRef.current;
+        let nextActive = activeTabPathRef.current;
 
-    // Auto-scroll active tab into view
-    useEffect(() => {
-        const scrollActiveTab = (container) => {
-            if (!container) return;
-            const activeEl = container.querySelector('.tab-item.active');
-            if (activeEl) {
-                activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        if (curSplit.enabled && (curSplit.leftTabPath === path || curSplit.rightTabPath === path)) {
+            const survivor = curSplit.leftTabPath === path ? curSplit.rightTabPath : curSplit.leftTabPath;
+            nextActive = (survivor && nextTabs.some((t) => t.path === survivor))
+                ? survivor
+                : nextTabs[nextTabs.length - 1].path;
+            setSplit((prev) => ({ ...prev, enabled: false, leftTabPath: null, rightTabPath: null }));
+        } else if (nextActive === path) {
+            const mruLast = [...mruOrderRef.current].reverse().find((p) => nextTabs.some((t) => t.path === p));
+            nextActive = mruLast || nextTabs[nextTabs.length - 1].path;
+        }
+
+        if (nextActive && nextActive !== activeTabPathRef.current) {
+            setActiveTabPath(nextActive);
+            pushMru(nextActive);
+            if (location.pathname !== nextActive) {
+                skipNextUrlSyncRef.current = nextActive;
+                navigate(nextActive);
             }
-        };
-        scrollActiveTab(desktopTabsRef.current);
-        scrollActiveTab(mobileTabsRef.current);
-    }, [activeTabPath, tabs]);
-
-    const handleTabsWheel = (e) => {
-        if (e.deltaY !== 0) {
-            e.currentTarget.scrollLeft += e.deltaY;
         }
-    };
+    }, [addToast, pushMru, location.pathname, navigate]);
 
-    const renderTabsBar = (containerRef) => (
-        <div 
-            className="tabs-bar" 
-            ref={containerRef}
-            onWheel={handleTabsWheel}
-            style={{ borderBottom: 'none' }}
-        >
-            {tabs.map(tab => {
-                const Icon = tab.icon || FileText;
-                const isActive = activeTabPath === tab.path;
-                return (
-                    <div 
-                        key={tab.path} 
-                        className={`tab-item ${isActive ? 'active' : ''}`}
-                        onClick={() => {
-                            setActiveTabPath(tab.path);
-                            if (location.pathname !== tab.path) {
-                                navigate(tab.path);
-                            }
-                        }}
-                        title={tab.name}
-                    >
-                        <Icon size={14} className="tab-icon" />
-                        <span className="tab-title">{tab.name}</span>
-                        {tab.path !== '/dashboard' && (
-                            <button
-                                type="button"
-                                className="tab-close" 
-                                onClick={(e) => closeTab(e, tab.path)}
-                                aria-label={`Cerrar pestaña ${tab.name}`}
-                                title={`Cerrar pestaña ${tab.name}`}
-                            >
-                                <X size={12} />
-                            </button>
-                        )}
-                    </div>
-                );
-            })}
-        </div>
-    );
+    const closeOtherTabs = useCallback((keepPath) => {
+        const current = tabsRef.current;
+        const nextTabs = current.filter((t) => t.path === keepPath || t.pinned);
+        if (nextTabs.length === 0) return;
+
+        const keptSet = new Set(nextTabs.map((t) => t.path));
+        setTabs(nextTabs);
+        mruOrderRef.current = mruOrderRef.current.filter((p) => keptSet.has(p));
+        setMountedTabPaths((prev) => new Set([...prev].filter((p) => keptSet.has(p))));
+
+        const curSplit = splitRef.current;
+        if (curSplit.enabled && (!keptSet.has(curSplit.leftTabPath) || !keptSet.has(curSplit.rightTabPath))) {
+            setSplit((prev) => ({ ...prev, enabled: false, leftTabPath: null, rightTabPath: null }));
+        }
+
+        const nextActive = keptSet.has(keepPath) ? keepPath : nextTabs[0].path;
+        setActiveTabPath(nextActive);
+        pushMru(nextActive);
+        if (location.pathname !== nextActive) {
+            skipNextUrlSyncRef.current = nextActive;
+            navigate(nextActive);
+        }
+    }, [pushMru, location.pathname, navigate]);
+
+    const closeAllTabs = useCallback(() => {
+        const pinnedTabs = tabsRef.current.filter((t) => t.pinned);
+        const nextTabs = pinnedTabs.length > 0 ? pinnedTabs : [{ ...DEFAULT_DASHBOARD_TAB }];
+        const keptSet = new Set(nextTabs.map((t) => t.path));
+
+        setTabs(nextTabs);
+        mruOrderRef.current = [nextTabs[0].path];
+        setMountedTabPaths(new Set([nextTabs[0].path]));
+        setSplit((prev) => ({ ...prev, enabled: false, leftTabPath: null, rightTabPath: null }));
+
+        const nextActive = keptSet.has(activeTabPathRef.current) ? activeTabPathRef.current : nextTabs[0].path;
+        setActiveTabPath(nextActive);
+        if (location.pathname !== nextActive) {
+            skipNextUrlSyncRef.current = nextActive;
+            navigate(nextActive);
+        }
+    }, [location.pathname, navigate]);
+
+    const togglePinTab = useCallback((path) => {
+        setTabs((prev) => {
+            const next = prev.map((t) => (t.path === path ? { ...t, pinned: !t.pinned } : t));
+            return sortTabsPinnedFirst(next);
+        });
+    }, []);
+
+    const reloadTab = useCallback((path) => {
+        const target = path || activeTabPathRef.current;
+        if (!target) return;
+        setTabs((prev) =>
+            prev.map((t) => (t.path === target ? { ...t, reloadNonce: (t.reloadNonce || 0) + 1 } : t))
+        );
+        addToast('Pestaña recargada', 'info', 1400);
+    }, [addToast]);
+
+    const toggleSplitScreen = useCallback(() => {
+        if (isMobile) return;
+        const cur = splitRef.current;
+        if (cur.enabled) {
+            const focusedPath = (cur.focusedPane === 'left' ? cur.leftTabPath : cur.rightTabPath)
+                || cur.leftTabPath
+                || cur.rightTabPath
+                || activeTabPathRef.current
+                || '/dashboard';
+            setSplit((prev) => ({ ...prev, enabled: false, leftTabPath: null, rightTabPath: null }));
+            setActiveTabPath(focusedPath);
+            pushMru(focusedPath);
+            if (location.pathname !== focusedPath) {
+                skipNextUrlSyncRef.current = focusedPath;
+                navigate(focusedPath);
+            }
+            return;
+        }
+        const leftPath = activeTabPathRef.current || tabsRef.current[0]?.path || '/dashboard';
+        setSplit((prev) => ({
+            ...prev,
+            enabled: true,
+            leftTabPath: leftPath,
+            rightTabPath: null,
+            focusedPane: 'right'
+        }));
+    }, [isMobile, pushMru, location.pathname, navigate]);
+
+    const openTabInSplit = useCallback((tabPath, side = 'right') => {
+        if (isMobile || !tabPath) return;
+        if (!hasPermission(tabPath) && tabPath !== '/dashboard') return;
+
+        ensureTabEntry(tabPath);
+        const cur = splitRef.current;
+        const curActive = activeTabPathRef.current || tabsRef.current[0]?.path || '/dashboard';
+
+        if (!cur.enabled) {
+            // Al abrir la pestaña actualmente activa en pantalla dividida, se fija a la izquierda
+            // y se abre el selector a la derecha; si es otra pestaña, se coloca frente a frente.
+            if (tabPath === curActive) {
+                setSplit((prev) => ({
+                    ...prev,
+                    enabled: true,
+                    leftTabPath: tabPath,
+                    rightTabPath: null,
+                    focusedPane: 'right'
+                }));
+                return;
+            }
+            setSplit((prev) => ({
+                ...prev,
+                enabled: true,
+                leftTabPath: curActive,
+                rightTabPath: tabPath,
+                focusedPane: 'right'
+            }));
+            setActiveTabPath(tabPath);
+            pushMru(tabPath);
+            if (location.pathname !== tabPath) {
+                skipNextUrlSyncRef.current = tabPath;
+                navigate(tabPath);
+            }
+            return;
+        }
+
+        const otherSide = side === 'left' ? 'right' : 'left';
+        const currentOther = otherSide === 'left' ? cur.leftTabPath : cur.rightTabPath;
+
+        setSplit((prev) => ({
+            ...prev,
+            enabled: true,
+            leftTabPath: side === 'left' ? tabPath : (currentOther === tabPath ? null : prev.leftTabPath),
+            rightTabPath: side === 'right' ? tabPath : (currentOther === tabPath ? null : prev.rightTabPath),
+            focusedPane: side
+        }));
+        setActiveTabPath(tabPath);
+        pushMru(tabPath);
+        if (location.pathname !== tabPath) {
+            skipNextUrlSyncRef.current = tabPath;
+            navigate(tabPath);
+        }
+    }, [isMobile, hasPermission, ensureTabEntry, pushMru, location.pathname, navigate]);
+
+    const focusSplitPane = useCallback((side) => {
+        const cur = splitRef.current;
+        if (!cur.enabled || isMobile) return;
+        const panePath = side === 'left' ? cur.leftTabPath : cur.rightTabPath;
+        setSplit((prev) => (prev.focusedPane === side ? prev : { ...prev, focusedPane: side }));
+        if (panePath) {
+            setActiveTabPath(panePath);
+            pushMru(panePath);
+            if (location.pathname !== panePath) {
+                skipNextUrlSyncRef.current = panePath;
+                navigate(panePath);
+            }
+        }
+    }, [isMobile, pushMru, location.pathname, navigate]);
+
+    const toggleFocusedPane = useCallback(() => {
+        const cur = splitRef.current;
+        if (!cur.enabled || isMobile) return;
+        focusSplitPane(cur.focusedPane === 'left' ? 'right' : 'left');
+    }, [isMobile, focusSplitPane]);
+
+    const swapSplitPanes = useCallback(() => {
+        const cur = splitRef.current;
+        if (!cur.enabled || isMobile) return;
+        setSplit((prev) => ({
+            ...prev,
+            leftTabPath: prev.rightTabPath,
+            rightTabPath: prev.leftTabPath,
+            focusedPane: prev.focusedPane === 'left' ? 'right' : 'left'
+        }));
+    }, [isMobile]);
+
+    const clearSplitPane = useCallback((side) => {
+        setSplit((prev) => ({
+            ...prev,
+            focusedPane: side,
+            leftTabPath: side === 'left' ? null : prev.leftTabPath,
+            rightTabPath: side === 'right' ? null : prev.rightTabPath
+        }));
+    }, []);
+
+    const closeSplitPane = useCallback((closingSide) => {
+        const cur = splitRef.current;
+        if (!cur.enabled) return;
+        const survivor = closingSide === 'left' ? cur.rightTabPath : cur.leftTabPath;
+        const nextPath = survivor || activeTabPathRef.current || tabsRef.current[0]?.path || '/dashboard';
+        setSplit((prev) => ({ ...prev, enabled: false, leftTabPath: null, rightTabPath: null }));
+        setActiveTabPath(nextPath);
+        pushMru(nextPath);
+        if (location.pathname !== nextPath) {
+            skipNextUrlSyncRef.current = nextPath;
+            navigate(nextPath);
+        }
+    }, [pushMru, location.pathname, navigate]);
+
+    const setSplitRatio = useCallback((pct) => {
+        setSplit((prev) => ({ ...prev, ratio: clampRatio(pct) }));
+    }, []);
+
+    // Global Workspace Tab Keyboard Shortcuts (desktop only)
+    useWorkspaceTabShortcuts({
+        enabled: !isMobile && !isCommandPaletteOpen && !isShortcutsModalOpen,
+        activateTabByIndex: (idx) => {
+            const target = tabsRef.current[idx];
+            if (target) activateTab(target.path);
+        },
+        activateLastTab: () => {
+            const list = tabsRef.current;
+            if (list.length > 0) activateTab(list[list.length - 1].path);
+        },
+        toggleLastUsedTab: () => {
+            const openSet = new Set(tabsRef.current.map((t) => t.path));
+            const candidate = [...mruOrderRef.current]
+                .reverse()
+                .find((p) => p !== activeTabPathRef.current && openSet.has(p));
+            if (candidate) activateTab(candidate);
+        },
+        activateAdjacentTab: (delta) => {
+            const list = tabsRef.current;
+            if (list.length < 2) return;
+            const curPath = focusedTabPath || activeTabPathRef.current;
+            const idx = list.findIndex((t) => t.path === curPath);
+            if (idx === -1) return;
+            const nextIdx = (idx + delta + list.length) % list.length;
+            activateTab(list[nextIdx].path);
+        },
+        closeActiveTab: () => {
+            const curPath = focusedTabPath || activeTabPathRef.current;
+            if (curPath) closeTab(curPath);
+        },
+        reloadActiveTab: () => {
+            const curPath = focusedTabPath || activeTabPathRef.current;
+            if (curPath) reloadTab(curPath);
+        },
+        toggleSplitScreen,
+        toggleFocusedPane,
+        setShowAltHints
+    });
 
     // Mobile overlays: push a history state so Android back closes them first
     const openDrawer = () => {
@@ -546,36 +1040,47 @@ export default function DashboardLayout() {
         );
     };
 
-    const renderContent = () => (
-        <div className="tab-content-container">
-            {tabs.map(tab => {
-                const isCurrent = activeTabPath === tab.path;
-                const isMounted = mountedTabPaths.has(tab.path) || isCurrent;
+    const renderTabsBar = (mobileMode = false) => (
+        <WorkspaceTabsBar
+            tabs={tabs}
+            activeTabPath={activeTabPath}
+            focusedTabPath={focusedTabPath}
+            split={split}
+            showAltHints={showAltHints}
+            maxOpenTabs={MAX_OPEN_TABS}
+            isMobile={mobileMode}
+            onActivateTab={activateTab}
+            onCloseTab={closeTab}
+            onCloseOtherTabs={closeOtherTabs}
+            onCloseAllTabs={closeAllTabs}
+            onTogglePin={togglePinTab}
+            onReloadTab={reloadTab}
+            onToggleSplitScreen={toggleSplitScreen}
+            onOpenInSplit={openTabInSplit}
+            onToggleFocusedPane={toggleFocusedPane}
+            onSwapPanes={swapSplitPanes}
+            onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+        />
+    );
 
-                return (
-                    <div 
-                        key={tab.path} 
-                        className={`tab-panel ${isCurrent ? 'active' : ''}`}
-                    >
-                        {isMounted ? (
-                            <React.Suspense fallback={<LoadingFallback message={`Cargando ${tab.name}...`} />}>
-                                <ErrorBoundary tabName={tab.name} tabPath={tab.path} isTabLevel>
-                                    {hasPermission(tab.path) || tab.path === '/dashboard' ? (
-                                        getRouteElement(tab.path) || <div className="card glass">Módulo no registrado: {tab.path}</div>
-                                    ) : (
-                                        <div className="card glass" style={{ textAlign: 'center', padding: '3rem' }}>
-                                            <Shield size={48} color="var(--danger)" style={{ marginBottom: '1rem' }} />
-                                            <h2>Acceso Restringido</h2>
-                                            <p>No tiene permisos suficientes para ver el módulo {tab.path}.</p>
-                                        </div>
-                                    )}
-                                </ErrorBoundary>
-                            </React.Suspense>
-                        ) : null}
-                    </div>
-                );
-            })}
-        </div>
+    const renderContent = () => (
+        <WorkspaceTabViewport
+            tabs={tabs}
+            mountedTabPaths={mountedTabPaths}
+            activeTabPath={activeTabPath}
+            focusedTabPath={focusedTabPath}
+            split={split}
+            navItems={commandPaletteItems}
+            isMobile={isMobile}
+            hasPermission={hasPermission}
+            onFocusPane={focusSplitPane}
+            onOpenInSplit={openTabInSplit}
+            onClearSplitPane={clearSplitPane}
+            onCloseSplitPane={closeSplitPane}
+            onSwapPanes={swapSplitPanes}
+            onReloadTab={reloadTab}
+            onSetSplitRatio={setSplitRatio}
+        />
     );
 
     // ─────────────── Desktop Shell (sidebar + tabs) ───────────────
@@ -689,11 +1194,11 @@ export default function DashboardLayout() {
             </aside>
 
             <main className="main-content">
-                <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg)', borderBottom: '1px solid var(--border)', paddingRight: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-end', background: 'var(--bg)', borderBottom: '1px solid var(--border)', paddingRight: '0.75rem' }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                        {renderTabsBar(desktopTabsRef)}
+                        {renderTabsBar(false)}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', paddingLeft: '0.5rem', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', paddingLeft: '0.5rem', paddingBottom: '0.35rem', flexShrink: 0 }}>
                         <button
                             type="button"
                             onClick={() => setIsCommandPaletteOpen(true)}
@@ -811,7 +1316,7 @@ export default function DashboardLayout() {
                 </div>
             </header>
 
-            {renderTabsBar(mobileTabsRef)}
+            {renderTabsBar(true)}
 
             <main className="main-content">
                 {renderContent()}
@@ -932,6 +1437,47 @@ export default function DashboardLayout() {
                 navItems={commandPaletteItems}
                 onSelectItem={openTab}
             />
+            <Modal
+                isOpen={isShortcutsModalOpen}
+                onClose={() => setIsShortcutsModalOpen(false)}
+                title="Atajos de Teclado · Pestañas y Pantalla Dividida"
+                size="sm"
+            >
+                <div className="ws-shortcuts-list">
+                    <div className="ws-shortcut-row">
+                        <span>Ir a pestaña N (1 a 8) / Última pestaña</span>
+                        <kbd>Alt + 1..9</kbd>
+                    </div>
+                    <div className="ws-shortcut-row">
+                        <span>Alternar última pestaña usada (MRU)</span>
+                        <kbd>Alt + Q</kbd>
+                    </div>
+                    <div className="ws-shortcut-row">
+                        <span>Pestaña anterior / siguiente</span>
+                        <kbd>Alt + RePág / AvPág</kbd>
+                    </div>
+                    <div className="ws-shortcut-row">
+                        <span>Activar o salir de Pantalla Dividida</span>
+                        <kbd>Alt + S</kbd>
+                    </div>
+                    <div className="ws-shortcut-row">
+                        <span>Cambiar foco entre panel izquierdo y derecho</span>
+                        <kbd>Alt + X</kbd>
+                    </div>
+                    <div className="ws-shortcut-row">
+                        <span>Recargar pestaña activa</span>
+                        <kbd>Alt + R</kbd>
+                    </div>
+                    <div className="ws-shortcut-row">
+                        <span>Cerrar pestaña activa</span>
+                        <kbd>Alt + W</kbd>
+                    </div>
+                    <div className="ws-shortcut-row">
+                        <span>Ver números rápidos en pestañas</span>
+                        <kbd>Mantener Alt</kbd>
+                    </div>
+                </div>
+            </Modal>
         </>
     );
 }
