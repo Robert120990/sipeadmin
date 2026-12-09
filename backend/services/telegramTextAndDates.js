@@ -1063,7 +1063,11 @@ const parseNaturalLanguageQuery = (rawText, userContext = null) => {
         /\b(?:evalua|evaluar|audita|auditar|concilia|conciliar|valida|validar)\b.*\b(?:diferencias?|faltantes?|cortes?|remesas?)\b.*\b(?:estaciones?|enviad[oa]s?|coinciden|dinero|bancos?)\b/i.test(normalized) ||
         /\b(?:remesas?\s+enviadas?\s+(?:si\s+)?coinciden|diferencias?\s+(?:en\s+)?cortes?\s+y\s+(?:dinero\s+enviado|remesas?)|auditoria\s+(?:de\s+)?cortes?\s+y\s+remesas?)\b/i.test(normalized)
     );
-    const hasNewFinanceOrMediaIntent = isCentinela || isAudioResumen || isGrafica || isFlujoCaja || isPrestamos || isCreditosFlota || isAprobaciones || isAuditoriaCortesRemesas;
+    const isFlashEjecutivo = !isProductivityCommand && !isPagosProgramados && (
+        /^\/?(?:flash|briefing|resumen_?ejecutivo)\b/i.test(rawLower) ||
+        /\b(flash\s+ejecutivo|resumen\s+ejecutivo|briefing\s+(?:del\s+dia|ejecutivo|matutino)|como\s+amanecimos|panorama\s+general\s+de\s+hoy)\b/i.test(normalized)
+    );
+    const hasNewFinanceOrMediaIntent = isCentinela || isAudioResumen || isGrafica || isFlujoCaja || isPrestamos || isCreditosFlota || isAprobaciones || isAuditoriaCortesRemesas || isFlashEjecutivo;
 
     // 10. Detección de auditoría / descuadres (excluyendo consultas de diferencia de precios de competencia)
     const isAlertas = !isProductivityCommand && !isPagosProgramados && !isCompetencia && !isTransitoVales && !hasNewFinanceOrMediaIntent && /\b(descuadre|descuadres|diferencia|diferencias|alerta|alertas|anomalia|anomalias|merma|mermas|faltante|sobrante|cuadrado)\b/.test(normalized);
@@ -1276,7 +1280,8 @@ const parseNaturalLanguageQuery = (rawText, userContext = null) => {
         isPrestamos,
         isCreditosFlota,
         isAprobaciones,
-        isAuditoriaCortesRemesas
+        isAuditoriaCortesRemesas,
+        isFlashEjecutivo
     };
 };
 

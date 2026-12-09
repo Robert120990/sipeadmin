@@ -23,8 +23,29 @@ const ALLOWED_LOCAL_INTENTS = new Set([
     'consultar_agenda',
     'consultar_alertas',
     'consultar_andelsa',
+    'consultar_flujo',
+    'consultar_prestamos',
+    'consultar_creditos',
+    'consultar_centinela',
+    'consultar_reaperturas',
+    'consultar_cheques_vencidos',
+    'consultar_aprobaciones',
+    'consultar_flash',
+    'generar_pdf',
+    'generar_grafica',
+    'generar_audio',
     'conversacional'
 ]);
+
+const LOCAL_STATION_LABEL_BY_ID = {
+    '002': 'Puma Miraflores',
+    '006': 'Shell Chalchuapa',
+    '008': 'Puma Costa del Sol',
+    '014': 'La Loma',
+    '015': 'Shell 14 Avenida',
+    '016': 'Shell Poliedro',
+    ANDELSA: 'Andelsa'
+};
 
 const ALLOWED_STATION_IDS = new Set(['002', '006', '008', '014', '015', '016', 'ANDELSA']);
 
@@ -248,7 +269,7 @@ async function classifyNaturalIntentWithLocalLlm(rawText = '', referenceNowSv = 
     const prompt = [
         `Fecha/hora actual en El Salvador (UTC-6): ${nowRef}`,
         `Clasifica el mensaje del usuario en UN JSON estricto con estas llaves:`,
-        `{"intent":"agendar_evento|cambiar_hora_evento|consultar_ventas|consultar_bancos|consultar_chequera|consultar_competencia|consultar_tanques|consultar_solar|consultar_pagos|consultar_tareas|consultar_agenda|consultar_alertas|consultar_andelsa|conversacional","confidence":0.0,"stationId":"002|006|008|014|015|016|ANDELSA|null","date":"YYYY-MM-DD|null","time":"HH:mm|null","title":"string|null","frecuencia":"UNA_VEZ|DIARIO|SEMANAL|null"}`,
+        `{"intent":"agendar_evento|cambiar_hora_evento|consultar_ventas|consultar_bancos|consultar_chequera|consultar_competencia|consultar_tanques|consultar_solar|consultar_pagos|consultar_tareas|consultar_agenda|consultar_alertas|consultar_andelsa|consultar_flujo|consultar_prestamos|consultar_creditos|consultar_centinela|consultar_reaperturas|consultar_cheques_vencidos|consultar_aprobaciones|consultar_flash|generar_pdf|generar_grafica|generar_audio|conversacional","confidence":0.0,"stationId":"002|006|008|014|015|016|ANDELSA|null","date":"YYYY-MM-DD|null","time":"HH:mm|null","title":"string|null","frecuencia":"UNA_VEZ|DIARIO|SEMANAL|null"}`,
         ``,
         `Guía de intents (NO confundir):`,
         `- "agendar_evento": crear un NUEVO recordatorio, aviso, reunión o llamada (ej: "avisame pasado mañana tipo almuerzo hablar con Bancovi", "fijate que el jueves tengo junta con el proveedor").`,
@@ -377,6 +398,73 @@ async function checkLocalLlmHealth({ fetchImpl = null, timeoutMs = 4000 } = {}) 
     }
 }
 
+/**
+ * Mapea una clasificación estructurada de `sipe-nlu` al comando/consulta canónica
+ * del bot cuando supera el umbral de confianza (excluyendo intents conversacionales o agenda).
+ */
+function mapLocalLlmIntentToCommandText(nlu, minConfidence = 0.78) {
+    if (!nlu || typeof nlu !== 'object') return null;
+    if (Number(nlu.confidence || 0) < minConfidence) return null;
+
+    const intent = String(nlu.intent || '').trim();
+    if (!intent || intent === 'conversacional' || intent === 'agendar_evento' || intent === 'cambiar_hora_evento') {
+        return null;
+    }
+
+    const stationLabel = nlu.stationId ? LOCAL_STATION_LABEL_BY_ID[String(nlu.stationId).toUpperCase()] : null;
+    const dateSuffix = nlu.date ? ` ${nlu.date}` : '';
+
+    switch (intent) {
+        case 'consultar_ventas':
+            if (stationLabel) return `Ventas de ${stationLabel}${dateSuffix}`;
+            return nlu.date ? `Ventas ${nlu.date}` : '/ventas';
+        case 'consultar_bancos':
+            return '/bancos';
+        case 'consultar_chequera':
+            return '/chequera';
+        case 'consultar_competencia':
+            return '/competencia';
+        case 'consultar_tanques':
+            return stationLabel ? `Niveles de tanques ${stationLabel}` : 'Niveles de tanques';
+        case 'consultar_solar':
+            return stationLabel ? `Ahorro solar ${stationLabel}` : 'Ahorro solar';
+        case 'consultar_pagos':
+            return '/pagos';
+        case 'consultar_tareas':
+            return '/tareas';
+        case 'consultar_agenda':
+            return '/agenda';
+        case 'consultar_alertas':
+            return nlu.date ? `Alertas ${nlu.date}` : '/alertas';
+        case 'consultar_andelsa':
+            return 'Resumen financiero de Andelsa';
+        case 'consultar_flujo':
+            return '/flujo';
+        case 'consultar_prestamos':
+            return '/prestamos';
+        case 'consultar_creditos':
+            return '/creditos';
+        case 'consultar_centinela':
+            return '/centinela';
+        case 'consultar_reaperturas':
+            return '/reaperturas';
+        case 'consultar_cheques_vencidos':
+            return '/cheques_vencidos';
+        case 'consultar_aprobaciones':
+            return '/aprobaciones';
+        case 'consultar_flash':
+            return '/flash';
+        case 'generar_pdf':
+            return nlu.date ? `/pdf ${nlu.date}` : '/pdf';
+        case 'generar_grafica':
+            return '/grafica';
+        case 'generar_audio':
+            return '/audio';
+        default:
+            return null;
+    }
+}
+
 module.exports = {
     ALLOWED_LOCAL_INTENTS,
     ALLOWED_STATION_IDS,
@@ -387,5 +475,6 @@ module.exports = {
     sanitizeTelegramHtmlOutput,
     generateWithLocalLlm,
     classifyNaturalIntentWithLocalLlm,
+    mapLocalLlmIntentToCommandText,
     checkLocalLlmHealth
 };

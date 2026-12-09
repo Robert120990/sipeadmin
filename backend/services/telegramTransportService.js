@@ -114,6 +114,10 @@ const getHideReplyKeyboard = () => ({
 const getMainInlineMenuMarkup = () => ({
     inline_keyboard: [
         [
+            { text: '⚡ Flash Ejecutivo', callback_data: 'menu_act:flash' },
+            { text: '🛡️ Centinela 24/7', callback_data: 'tg_sent:refresh' }
+        ],
+        [
             { text: '⛽ Ventas de Hoy', callback_data: 'menu_act:ventas_hoy' },
             { text: '⛽ Ventas de Ayer', callback_data: 'menu_act:ventas_ayer' }
         ],

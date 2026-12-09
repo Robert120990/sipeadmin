@@ -216,9 +216,9 @@
     "semantic_hash": "95bc5f979ecea73b9feb01f8bf87ee87"
   },
   "backend/server.js": {
-    "mtime": 1796788932.447556,
-    "seen": 1796789782.186477,
-    "ast_hash": "c72555444a5181cef71efce0f70d54e9",
+    "mtime": 1796841560.1376226,
+    "seen": 1796846469.5397673,
+    "ast_hash": "18dee9a9592b3ddaf576e19dd2f191fa",
     "semantic_hash": ""
   },
   "backend/services/birthdayNotifier.js": {
@@ -282,9 +282,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramBotService.js": {
-    "mtime": 1796838908.902772,
-    "seen": 1796840146.480363,
-    "ast_hash": "1072bfd0dd55df121fb2b0184303e443",
+    "mtime": 1796841684.7934413,
+    "seen": 1796846469.5397673,
+    "ast_hash": "e6d9a688e67d57dd1f93d8cb1e3f91a5",
     "semantic_hash": ""
   },
   "backend/sync-dgehm-direct.js": {
@@ -1158,9 +1158,9 @@
     "semantic_hash": ""
   },
   "backend/services/conversationalAiService.js": {
-    "mtime": 1795578748.5153115,
-    "seen": 1795698614.2091265,
-    "ast_hash": "622b30c316c4165954991a4298e1fe14",
+    "mtime": 1796841604.9609833,
+    "seen": 1796846469.5397673,
+    "ast_hash": "ba5954ee8f2abfb84bf52415988bcc24",
     "semantic_hash": ""
   },
   "backend/test/conversationalAi.test.js": {
@@ -1488,9 +1488,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramFormatters.js": {
-    "mtime": 1795231864.0474353,
-    "seen": 1795232200.1635835,
-    "ast_hash": "0b6c396b61c59cc6d079f2d79a5c9bea",
+    "mtime": 1796841634.6842492,
+    "seen": 1796846469.5397673,
+    "ast_hash": "2d1fb0cbf698d854300500d406f487a8",
     "semantic_hash": ""
   },
   "backend/services/telegramGeminiService.js": {
@@ -1506,15 +1506,15 @@
     "semantic_hash": ""
   },
   "backend/services/telegramTextAndDates.js": {
-    "mtime": 1796840061.1301384,
-    "seen": 1796840146.480363,
-    "ast_hash": "1bb4d5c7cffd8ef3e163770c518d0cd9",
+    "mtime": 1796841644.4524896,
+    "seen": 1796846469.5397673,
+    "ast_hash": "f99f44ed77722c8ef4facbbce76d0c74",
     "semantic_hash": ""
   },
   "backend/services/telegramTransportService.js": {
-    "mtime": 1796838661.670334,
-    "seen": 1796840146.480363,
-    "ast_hash": "16f8496364b70d9e7d4ce3d55a1d5074",
+    "mtime": 1796841634.8499222,
+    "seen": 1796846469.5397673,
+    "ast_hash": "ebb4e4565d0ba9be64f38486d753e9ba",
     "semantic_hash": ""
   },
   "backend/test/architectureAndContracts.test.js": {
@@ -1656,9 +1656,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramMediaInsightsService.js": {
-    "mtime": 1795231679.6367805,
-    "seen": 1795232200.1635835,
-    "ast_hash": "a33141622b6d2f8e22005ef11478af26",
+    "mtime": 1796841554.9183152,
+    "seen": 1796846469.5397673,
+    "ast_hash": "f6d04f0d5fd63423a8facb6200c663c4",
     "semantic_hash": ""
   },
   "backend/services/telegramReceiptPaymentService.js": {
@@ -1668,9 +1668,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramSentinelService.js": {
-    "mtime": 1796840043.6414313,
-    "seen": 1796840146.480363,
-    "ast_hash": "26b72e37eefe797b674ca7c12c190278",
+    "mtime": 1796841634.5150194,
+    "seen": 1796846469.5397673,
+    "ast_hash": "6f7643559f2dee1c9ca0efa6b3a52db5",
     "semantic_hash": ""
   },
   "backend/test/telegramExecutiveSuite.test.js": {
@@ -1704,9 +1704,9 @@
     "semantic_hash": ""
   },
   "backend/services/localLlmFallbackService.js": {
-    "mtime": 1796789488.251316,
-    "seen": 1796789782.186477,
-    "ast_hash": "574d27a4d746e41632587e2f1298804c",
+    "mtime": 1796841605.2218094,
+    "seen": 1796846469.5397673,
+    "ast_hash": "61c947cd5e8a9207b367e50d51e35377",
     "semantic_hash": ""
   },
   "backend/services/nasBackupService.js": {
@@ -2690,6 +2690,84 @@
   "backend/uploads/pagos/pago_501_1796840104293_2e180a3a5cd6.webp": {
     "mtime": 1796840104.2938323,
     "seen": 1796840146.481594,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "backend/test/telegramAgentSentinelCD.test.js": {
+    "mtime": 1796841779.914848,
+    "seen": 1796846469.5397673,
+    "ast_hash": "2bd6bcea9e165610791233186aeae4d5",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841758633_029f82ba8537.pdf": {
+    "mtime": 1796841758.6334586,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841758634_0ab014e52089.pdf": {
+    "mtime": 1796841758.634559,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841758635_36448eb753c6.pdf": {
+    "mtime": 1796841758.6360111,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841787562_e2dfd04811ab.pdf": {
+    "mtime": 1796841787.5625253,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841787563_ee2539dd4f0a.pdf": {
+    "mtime": 1796841787.5636299,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841787564_f207971a6492.pdf": {
+    "mtime": 1796841787.5646389,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796846448124_6e972ee999d1.pdf": {
+    "mtime": 1796846448.1253042,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796846448125_04f80c95a1fe.pdf": {
+    "mtime": 1796846448.1253042,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796846448125_070c16cde317.pdf": {
+    "mtime": 1796846448.1253042,
+    "seen": 1796846469.5397673,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841758636_10f114179ac1.webp": {
+    "mtime": 1796841758.6360111,
+    "seen": 1796846469.5397673,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796841787564_57f75c542525.webp": {
+    "mtime": 1796841787.5646389,
+    "seen": 1796846469.5397673,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796846448126_62e00b425dc8.webp": {
+    "mtime": 1796846448.1273136,
+    "seen": 1796846469.5397673,
     "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   }

@@ -411,6 +411,94 @@ async function evaluateSentinelAlerts({
         bankEval = null;
     }
 
+    // 5D. Tanques Críticos (<24h sin cisterna en ruta)
+    let tanquesEmergencia = [];
+    let tanquesCubiertosRuta = 0;
+    try {
+        let tanquesPayload = overrides?.tanquesData || null;
+        if (!tanquesPayload && !overrides && process.env.NODE_ENV !== 'test') {
+            const { getTanquesAutonomia } = require('./fuelIntelligence');
+            tanquesPayload = await getTanquesAutonomia();
+        }
+        const tanquesList = Array.isArray(tanquesPayload?.tanques)
+            ? tanquesPayload.tanques
+            : (Array.isArray(tanquesPayload) ? tanquesPayload : []);
+        for (const t of tanquesList) {
+            const horas = Number(t.horas_restantes ?? t.horas_autonomia ?? 999);
+            const isCrit = t.estado === 'critico' || horas < 24;
+            if (!isCrit) continue;
+            if (t.riesgo_real === 'cubierto_en_ruta' || Number(t.galones_en_ruta || 0) > 0) {
+                tanquesCubiertosRuta += 1;
+            } else {
+                tanquesEmergencia.push({
+                    estacion: t.estacion || 'Estación',
+                    combustible: t.nombre_combustible || t.tipo_combustible || t.combustible || 'Combustible',
+                    horas_restantes: Number.isFinite(horas) ? Math.round(horas * 10) / 10 : null,
+                    stock_actual: Math.round(Number(t.stock_actual || 0))
+                });
+            }
+        }
+    } catch (errTanq) {
+        console.warn('[TelegramSentinel] Error evaluando autonomía de tanques:', errTanq.message);
+    }
+
+    // 5E. Cartera de Créditos de Flotas (Mora Crítica)
+    let flotasCriticosCount = 0;
+    let flotasSaldoVencidoUsd = 0;
+    let flotasTopCriticos = [];
+    try {
+        let credData = overrides?.creditosData || null;
+        if (!credData && !overrides && process.env.NODE_ENV !== 'test') {
+            const { getRiesgoCreditoFlotas } = require('./creditRiskService');
+            credData = await getRiesgoCreditoFlotas();
+        }
+        if (credData?.resumen) {
+            flotasCriticosCount = Number(credData.resumen.clientes_criticos_para_bloqueo || 0);
+            flotasSaldoVencidoUsd = round2(credData.resumen.total_saldo_vencido_usd || 0);
+            flotasTopCriticos = (credData.clientes || [])
+                .filter(c => c.nivel_riesgo === 'critico' || Number(c.dias_mora || 0) > 0)
+                .slice(0, 4);
+        }
+    } catch (errCred) {
+        console.warn('[TelegramSentinel] Error evaluando cartera flotas:', errCred.message);
+    }
+
+    // 5F. Gobernanza Pendiente (Reaperturas de Conciliación y Aprobaciones Gerenciales)
+    let reaperturasPendientes = [];
+    let aprobacionesPendientes = [];
+    try {
+        if (Array.isArray(overrides?.reaperturasRows)) {
+            reaperturasPendientes = overrides.reaperturasRows;
+        } else if (!overrides && activeDb && typeof activeDb.query === 'function') {
+            const [rRows] = await activeDb.query(
+                `SELECT id, cuenta_bancaria_id, fecha_corte, solicitado_por_nombre
+                 FROM conciliacion_reapertura_solicitudes
+                 WHERE estado = 'PENDIENTE'
+                 ORDER BY solicitado_at ASC
+                 LIMIT 10`
+            );
+            reaperturasPendientes = rRows || [];
+        }
+    } catch (_) {
+        // Tabla opcional
+    }
+    try {
+        if (Array.isArray(overrides?.aprobacionesRows)) {
+            aprobacionesPendientes = overrides.aprobacionesRows;
+        } else if (!overrides && activeDb && typeof activeDb.query === 'function') {
+            const [aRows] = await activeDb.query(
+                `SELECT id, titulo, monto_usd
+                 FROM telegram_aprobaciones
+                 WHERE estado = 'PENDIENTE'
+                 ORDER BY created_at ASC
+                 LIMIT 10`
+            );
+            aprobacionesPendientes = aRows || [];
+        }
+    } catch (_) {
+        // Tabla opcional
+    }
+
     // 6. Claves de alertas activas
     const alertKeys = [];
     if (brechaGlobalUsd > 0) alertKeys.push('LIQ_BRECHA_GLOBAL');
@@ -421,6 +509,10 @@ async function evaluateSentinelAlerts({
     if (valesCriticos.length > 0) alertKeys.push('VALES_72H');
     if (cortesDescuadreCount > 0) alertKeys.push('CORTES_DESCUADRE');
     if (remesasEnvioDifCount > 0) alertKeys.push('REMESAS_ENVIADAS_DIF');
+    if (tanquesEmergencia.length > 0) alertKeys.push('TANQUES_CRITICOS');
+    if (flotasCriticosCount > 0) alertKeys.push('FLOTAS_MORA_CRITICA');
+    if (reaperturasPendientes.length > 0) alertKeys.push('REAPERTURAS_PENDIENTES');
+    if (aprobacionesPendientes.length > 0) alertKeys.push('APROBACIONES_PENDIENTES');
 
     if (bankEval && bankEval.hasAlerts && Array.isArray(bankEval.alertItems)) {
         const bankCategories = [...new Set(bankEval.alertItems.map(a => a.category).filter(Boolean))];
@@ -435,6 +527,7 @@ async function evaluateSentinelAlerts({
     const hasAlerts = alertKeys.length > 0 || Boolean(bankEval?.hasAlerts);
     const isCritico = brechaGlobalUsd > 0 ||
         cuentasConDeficit.length > 0 ||
+        tanquesEmergencia.length > 0 ||
         remesasCriticas.some(r => r.severidad === 'critico' || Number(r.dias_transito) >= 4) ||
         stationAuditData?.severity === 'critico' ||
         bankEval?.severity === 'critico';
@@ -480,6 +573,22 @@ async function evaluateSentinelAlerts({
             delivery_mismatches: enviosRemesaDif.slice(0, 4),
             remesas_sin_entregar_48h: remesasSinRespaldo48h.slice(0, 3)
         } : null,
+        abastecimiento: {
+            emergencias_reales_count: tanquesEmergencia.length,
+            cubiertos_en_ruta_count: tanquesCubiertosRuta,
+            tanques_emergencia: tanquesEmergencia.slice(0, 6)
+        },
+        cartera_flotas: {
+            clientes_criticos_count: flotasCriticosCount,
+            saldo_vencido_usd: flotasSaldoVencidoUsd,
+            top_criticos: flotasTopCriticos
+        },
+        gobernanza: {
+            reaperturas_pendientes_count: reaperturasPendientes.length,
+            reaperturas_pendientes: reaperturasPendientes.slice(0, 4),
+            aprobaciones_pendientes_count: aprobacionesPendientes.length,
+            aprobaciones_pendientes: aprobacionesPendientes.slice(0, 4)
+        },
         bancos_centinela: bankEval
     };
 }
@@ -587,6 +696,28 @@ function formatSentinelMessage(result = {}) {
         }
     }
 
+    const ab = result.abastecimiento;
+    if (ab && (ab.emergencias_reales_count || 0) > 0) {
+        msg += `\n🛢️ <b>TANQUES CRÍTICOS SIN CISTERNA (&lt;24h · ${ab.emergencias_reales_count}):</b>\n`;
+        (ab.tanques_emergencia || []).slice(0, 4).forEach(t => {
+            msg += `   🔴 <b>${escapeHtml(t.estacion)}</b> (${escapeHtml(t.combustible)}): <code>${t.horas_restantes !== null ? `${t.horas_restantes}h` : 'Crítico'}</code>\n`;
+        });
+    }
+
+    const fl = result.cartera_flotas;
+    if (fl && ((fl.clientes_criticos_count || 0) > 0 || (fl.saldo_vencido_usd || 0) > 0)) {
+        msg += `\n🚚 <b>CRÉDITOS DE FLOTAS:</b> ${fl.clientes_criticos_count || 0} cliente(s) críticos · Vencido: <code>${moneyFmt(fl.saldo_vencido_usd || 0)}</code>\n`;
+    }
+
+    const gob = result.gobernanza;
+    if (gob && ((gob.reaperturas_pendientes_count || 0) > 0 || (gob.aprobaciones_pendientes_count || 0) > 0)) {
+        msg += `\n🔓 <b>GOBERNANZA PENDIENTE:</b> `;
+        const gobParts = [];
+        if (gob.reaperturas_pendientes_count > 0) gobParts.push(`${gob.reaperturas_pendientes_count} reapertura(s) bancaria(s)`);
+        if (gob.aprobaciones_pendientes_count > 0) gobParts.push(`${gob.aprobaciones_pendientes_count} aprobación(es) gerencial(es)`);
+        msg += `${gobParts.join(' · ')}\n`;
+    }
+
     msg += `\n<i>SIPE Admin • Centinela Tesorería 24/7</i>`;
     return msg;
 }
@@ -601,6 +732,10 @@ function getSentinelInlineMarkup() {
             [
                 { text: '💳 Pagos Hoy/Vencidos', callback_data: 'tg_pago:f:hoy' },
                 { text: '📈 Flujo 30d', callback_data: 'tg_fin:flujo:30' }
+            ],
+            [
+                { text: '🔓 Reaperturas', callback_data: 'tg_bank:reap:list' },
+                { text: '⛽ Mora Flotas', callback_data: 'tg_fin:cred:critico' }
             ]
         ]
     };
@@ -1399,7 +1534,7 @@ async function runBankSentinelChecks({
         const markup = {
             inline_keyboard: [
                 [
-                    { text: '🏦 Saldos Bancos', callback_data: 'tg_fin:bancos' },
+                    { text: '🏦 Saldos Bancos', callback_data: 'menu_act:bancos' },
                     { text: '🔄 Re-evaluar Centinela', callback_data: 'tg_sent:refresh' }
                 ],
                 [

@@ -10,7 +10,9 @@ const {
 } = require('./telegramDataService');
 const {
     getGeminiApiKeyCandidates,
-    isGeminiApiKeyInvalidError
+    isGeminiApiKeyInvalidError,
+    isGeminiModelCoolingDown,
+    markGeminiModelCoolingDown
 } = require('./telegramGeminiService');
 const {
     sendTelegramMessage,
@@ -188,6 +190,7 @@ async function synthesizeSpeechWavWithGemini(scriptText, { voiceName = 'Kore' } 
     for (const apiKey of candidates) {
         const ai = new GoogleGenAI({ apiKey });
         for (const modelName of GEMINI_TTS_MODELS) {
+            if (isGeminiModelCoolingDown(apiKey, modelName)) continue;
             try {
                 const response = await ai.models.generateContent({
                     model: modelName,
@@ -223,6 +226,7 @@ async function synthesizeSpeechWavWithGemini(scriptText, { voiceName = 'Kore' } 
                 }
             } catch (err) {
                 lastErr = err;
+                markGeminiModelCoolingDown(apiKey, modelName, err);
                 console.warn(`[TelegramAudioTTS] Fallo modelo ${modelName}:`, err.message);
                 if (isGeminiApiKeyInvalidError(err)) break;
             }

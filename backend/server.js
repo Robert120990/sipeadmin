@@ -482,7 +482,7 @@ initDB().then(async () => {
     initPaymentScheduler();
     initMibotScheduler(io);
     initTelegramBot(io);
-    initTelegramSentinelScheduler();
+    initTelegramSentinelScheduler(io);
     initStationDiscrepancyWatcher(io);
     initAutoSyncScheduler(io);
     initTicketRealtimeWatcher(io);

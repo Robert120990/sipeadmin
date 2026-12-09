@@ -141,6 +141,8 @@ const {
     formatRentabilidadEbitdaMessage,
     formatTransitoValesMessage,
     formatIntelligentGuidanceMessage,
+    formatFlashEjecutivoTelegramMessage,
+    getFlashInlineMarkup,
     formatHelpMessage
 } = require('./telegramFormatters');
 
@@ -228,6 +230,13 @@ const {
     canUserApproveBankReapertura,
     handleBankActionsCallback
 } = require('./telegramBankActionsService');
+
+const { getFlashEjecutivo } = require('./executiveFlashService');
+const {
+    isLocalLlmConfigured,
+    classifyNaturalIntentWithLocalLlm,
+    mapLocalLlmIntentToCommandText
+} = require('./localLlmFallbackService');
 
 let runtimeIo = null;
 
@@ -537,6 +546,7 @@ const sendTelegramResponseWithFeedback = async (chatId, text, { user, query, res
 const clearedLegacyKeyboardChats = new Set();
 
 const MENU_ACTION_TEXT_MAP = {
+    flash: '/flash',
     ventas_hoy: '⛽ Ventas de Hoy',
     ventas_ayer: '⛽ Ventas de Ayer',
     competencia: '📊 Precios Competencia',
@@ -971,6 +981,28 @@ const handleCallbackQuery = async (cq) => {
                     await answerCallbackQuery(cq.id, '📄 Generando PDF ejecutivo de ventas...');
                     const ctx = fromId ? await hydrateUserConversationContext(fromId) : null;
                     await buildAndSendTopicPdf(chatId, 'ventas', { targetDate: ctx?.lastDate || getDateStr(-1) });
+                    return;
+                }
+                if (data === 'tg_ctx:audio_briefing') {
+                    await answerCallbackQuery(cq.id, '🎧 Generando nota de audio ejecutiva...');
+                    const ctx = fromId ? await hydrateUserConversationContext(fromId) : null;
+                    await buildAndSendExecutiveAudio({
+                        chatId,
+                        user: tgUser,
+                        effectivePerms: effPerms,
+                        targetDate: ctx?.lastDate || getDateStr(-1),
+                        transport: { sendTelegramMessage, sendChatAction, sendTelegramAudio }
+                    });
+                    return;
+                }
+                if (data === 'tg_ctx:dossier_pdf') {
+                    if ((!effPerms.ventas || !effPerms.saldos_banco) && !effPerms.isAdmin) {
+                        await answerCallbackQuery(cq.id, '⛔ El Dossier Ejecutivo requiere permisos de Ventas y Bancos.');
+                        return;
+                    }
+                    await answerCallbackQuery(cq.id, '📄 Generando Dossier Ejecutivo PDF...');
+                    const ctx = fromId ? await hydrateUserConversationContext(fromId) : null;
+                    await buildAndSendTopicPdf(chatId, 'dossier', { targetDate: ctx?.lastDate || getDateStr(-1) });
                     return;
                 }
             }
@@ -2040,6 +2072,31 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
             return true;
         } catch (auditErr) {
             await sendTelegramMessage(chatId, (contextOptions.voicePrefix || '') + '❌ Error auditando cortes y remesas: ' + escapeHtml(auditErr.message), keyboard);
+            return true;
+        }
+    }
+
+    // -0.025 Flash Ejecutivo 360° en 1 toque (NLU)
+    if (parsed.isFlashEjecutivo) {
+        if (!effectivePerms.ventas && !effectivePerms.saldos_banco && !effectivePerms.alertas && !effectivePerms.isAdmin) {
+            await logTelegramQuery(user.telegram_user_id, rawText, 'Permiso denegado Flash', 0, { intent: 'flash', engine: 'nlu' });
+            await sendTelegramMessage(chatId, (contextOptions.voicePrefix || '') + '⚠️ No tienes permiso asignado para consultar el Flash Ejecutivo.', keyboard);
+            return true;
+        }
+        sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+            const flashStartMs = Date.now();
+            const flashData = await getFlashEjecutivo();
+            await logTelegramQuery(user.telegram_user_id, rawText, `Flash Ejecutivo NLU (${flashData?.fecha || ''})`, 1, { intent: 'flash', engine: 'nlu', durationMs: Date.now() - flashStartMs });
+            await sendTelegramResponseWithFeedback(chatId, (contextOptions.voicePrefix || '') + formatFlashEjecutivoTelegramMessage(flashData, effectivePerms), {
+                user,
+                query: rawText,
+                responseSummary: 'Flash Ejecutivo 360°',
+                reply_markup: getFlashInlineMarkup()
+            });
+            return true;
+        } catch (flashErr) {
+            await sendTelegramMessage(chatId, (contextOptions.voicePrefix || '') + '❌ Error generando Flash Ejecutivo: ' + escapeHtml(flashErr.message), keyboard);
             return true;
         }
     }
@@ -4140,6 +4197,29 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
         return;
     }
 
+    // Comando directo: Flash Ejecutivo 360° (/flash, /briefing)
+    if (normalizedMenuCmd === 'flash' || normalizedMenuCmd === 'briefing' || normalizedMenuCmd === 'resumen ejecutivo') {
+        if (!effectivePerms.ventas && !effectivePerms.saldos_banco && !effectivePerms.alertas && !effectivePerms.isAdmin) {
+            await logTelegramQuery(user.telegram_user_id, '/flash', 'Permiso denegado Flash', 0, { intent: 'flash', engine: 'direct' });
+            await sendTelegramMessage(chatId, voicePrefix + '⚠️ No tienes permiso asignado para consultar el Flash Ejecutivo.', keyboard);
+            return;
+        }
+        sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+            const flashData = await getFlashEjecutivo();
+            await logTelegramQuery(user.telegram_user_id, '/flash', `Flash Ejecutivo 360 (${flashData?.fecha || ''})`, 1, { intent: 'flash', engine: 'direct', durationMs: Date.now() - queryStartTime });
+            await sendTelegramResponseWithFeedback(chatId, voicePrefix + formatFlashEjecutivoTelegramMessage(flashData, effectivePerms), {
+                user,
+                query: rawText,
+                responseSummary: 'Flash Ejecutivo 360°',
+                reply_markup: getFlashInlineMarkup()
+            });
+        } catch (flashErr) {
+            await sendTelegramMessage(chatId, voicePrefix + '❌ Error generando Flash Ejecutivo: ' + escapeHtml(flashErr.message), keyboard);
+        }
+        return;
+    }
+
     if (cleanLower === 'audio' || cleanLower === 'voz') {
         try {
             await logTelegramQuery(user.telegram_user_id, '/audio', 'Resumen ejecutivo en audio TTS', 1);
@@ -4354,8 +4434,9 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
     const isConciseChequeraGlobal = /^(?:saldos?\s+(?:en\s+|de\s+)?chequeras?|chequeras?|cheques|saldo_chequera)$/i.test(strippedButtonText);
     const isDirectGlobalCommand = isConciseVentasGlobal || isConciseAlertasGlobal || isConciseCompetenciaGlobal || isConciseBancosGlobal || isConciseChequeraGlobal;
 
-    // 1.75 Si la frase es muy coloquial y parece intención de agendar/reprogramar, intentar enrutamiento NLU con sipe-nlu (rsboosted)
-    if (!isDirectGlobalCommand) {
+    // 1.75 Si la frase es coloquial y aún no coincidió, intentar enrutamiento NLU completo con sipe-nlu (rsboosted)
+    const isRunningTests = Boolean(process.env.NODE_TEST_CONTEXT || process.argv.includes('--test') || process.execArgv.includes('--test'));
+    if (!isDirectGlobalCommand && !contextOptions.skipLocalLlmRouting && !isRunningTests) {
         try {
             const db = getDb();
             const externalDb = await getExternalDb().catch(() => null);
@@ -4370,8 +4451,18 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
                 transport: { sendTelegramMessage, getMainReplyKeyboard: noReplyKeyboardFn }
             });
             if (handledLocalAction) {
-                await logTelegramQuery(user.telegram_user_id, rawText, 'Acción NLU sipe-nlu (rsboosted)', 1);
+                await logTelegramQuery(user.telegram_user_id, rawText, 'Acción NLU sipe-nlu (rsboosted)', 1, { intent: 'agenda_o_reprogramar', engine: 'sipe-nlu', durationMs: Date.now() - queryStartTime });
                 return;
+            }
+
+            if (isLocalLlmConfigured()) {
+                const nluRes = await classifyNaturalIntentWithLocalLlm(rawText, null, { timeoutMs: 10000 });
+                const mappedCmd = mapLocalLlmIntentToCommandText(nluRes);
+                if (mappedCmd) {
+                    await logTelegramQuery(user.telegram_user_id, rawText, `Enrutado sipe-nlu -> ${mappedCmd}`, 1, { intent: nluRes.intent, engine: 'sipe-nlu', durationMs: Date.now() - queryStartTime });
+                    await handleIncomingMessage({ ...msg, text: mappedCmd }, { ...contextOptions, skipLocalLlmRouting: true });
+                    return;
+                }
             }
         } catch (localNluErr) {
             console.warn('[TelegramBot] Aviso en enrutamiento NLU local:', localNluErr.message);
@@ -4726,6 +4817,7 @@ const initTelegramBot = async (io = null) => {
         startBotMemorySweeper();
         setTelegramBotCommands([
             { command: 'menu', description: 'Mostrar menú interactivo en la conversación' },
+            { command: 'flash', description: 'Flash Ejecutivo 360° (ventas, bancos, tanques)' },
             { command: 'ocultar', description: 'Ocultar teclado fijo inferior' },
             { command: 'tareas', description: 'Ver y gestionar tareas activas' },
             { command: 'asignar', description: 'Asignar tarea a uno o más usuarios' },

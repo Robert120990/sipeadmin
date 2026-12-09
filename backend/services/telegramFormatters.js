@@ -1192,20 +1192,25 @@ const formatHelpMessage = () => {
     msg += `• 💳 <b>/pagos</b> o <b>/controlpagos</b> - Control de Pagos (vencidos, hoy, parciales, saldos)\n`;
     msg += `• 🎂 <b>/cumpleanos</b> - Cumpleaños de hoy, esta semana y del mes\n\n`;
     msg += `📊 <b>Operaciones, Finanzas y Multimedia:</b>\n`;
+    msg += `• ⚡ <b>/flash</b> - Flash Ejecutivo 360° (ventas, bancos, tanques, diagnóstico IA)\n`;
     msg += `• ⛽ <b>/ventas</b> - Ventas de ayer (o escribe <i>/ventas YYYY-MM-DD</i> para otra fecha)\n`;
     msg += `• 📊 <b>/competencia</b> - Comparativo de precios de la competencia (DGEHM)\n`;
     msg += `• 🏦 <b>/bancos</b> - Saldos consolidados en cuentas de bancos\n`;
     msg += `• 🧾 <b>/chequera</b> - Saldos disponibles en cuentas de cheques\n`;
+    msg += `• ⚠️ <b>/cheques_vencidos</b> - Cheques vigentes en tránsito mayores a 180 días\n`;
+    msg += `• 🔓 <b>/reaperturas</b> - Solicitudes pendientes de reapertura bancaria\n`;
     msg += `• 📈 <b>/flujo</b> - Flujo de caja proyectado a 30 o 60 días (<i>/flujo 60</i>)\n`;
     msg += `• 🏛️ <b>/prestamos</b> - Cartera de préstamos bancarios y cuotas\n`;
     msg += `• ⛽ <b>/creditos</b> - Riesgo y morosidad de créditos de flotas\n`;
-    msg += `• 🛡️ <b>/centinela</b> - Evaluación 24/7 de liquidez (72h) y remesas &gt;48h\n`;
+    msg += `• 🛡️ <b>/centinela</b> - Centinela 360° (liquidez, remesas, tanques y mora)\n`;
+    msg += `• 🔍 <b>/auditoria_cortes</b> - Auditoría de cortes de pista/tienda vs remesas\n`;
     msg += `• 🖼️ <b>/grafica</b> - Gráfica visual PNG (<i>/grafica ventas|bancos|flujo|solar</i>)\n`;
     msg += `• 🎧 <b>/audio</b> - Briefing ejecutivo en nota de voz IA\n`;
     msg += `• ✅ <b>/aprobaciones</b> - Aprobar o detener cheques altos y planillas (Gerencia)\n`;
     msg += `• 📸 <b>Envía Foto o PDF de Comprobante</b> - Lectura OCR y abono con 1 toque\n`;
     msg += `• 🚨 <b>/alertas</b> - Descuadres de pista, cortes y gastos de tiendas\n`;
-    msg += `• 📄 <b>/pdf</b> - Exportar reporte ejecutivo tamaño Carta\n`;
+    msg += `• 📄 <b>/pdf</b> y <b>/dossier</b> - Exportar reporte o Dossier semanal PDF Carta\n`;
+    msg += `• 🩺 <b>/salud</b> - Diagnóstico del bot y métricas de rendimiento (Admin)\n`;
     msg += `• ℹ️ <b>/perfil</b> o <b>/id</b> - Ver tu ID y permisos asignados\n\n`;
     msg += `💡 <b>¡También puedes hablar o escribir en texto libre!</b>\n`;
     msg += `• <i>"Asigna tarea a Raul y Corina revisar cierres mañana 9am"</i>\n`;
@@ -1404,6 +1409,81 @@ const formatPagosProgramadosMessage = (data) => {
     return msg;
 };
 
+/**
+ * Formatea el Flash Ejecutivo 360° para Telegram respetando RBAC del usuario
+ */
+const formatFlashEjecutivoTelegramMessage = (flashData = {}, effectivePerms = null) => {
+    const isAdmin = Boolean(effectivePerms?.isAdmin);
+    const canVentas = isAdmin || effectivePerms?.ventas !== false;
+    const canBancos = isAdmin || effectivePerms?.saldos_banco !== false;
+    const canPagos = isAdmin || effectivePerms?.control_pagos !== false || canBancos;
+    const canAlertas = isAdmin || effectivePerms?.alertas !== false || canVentas;
+
+    const kpi = flashData.kpi || {};
+    const fechaLabel = escapeHtml(flashData.fecha_texto || flashData.fecha || '');
+    let msg = `⚡ <b>FLASH EJECUTIVO 360° · SIPE ADMIN</b>\n`;
+    if (fechaLabel) msg += `📅 <b>Corte:</b> ${fechaLabel}\n`;
+    msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
+
+    if (canVentas) {
+        const va = flashData.ventas_ayer || {};
+        msg += `\n⛽ <b>VENTAS (${escapeHtml(va.fecha || '')}):</b> <b>${moneyFmt(kpi.ventas_ayer_usd ?? va.total_dolares ?? 0)}</b> (<code>${numFmt(kpi.ventas_ayer_galones ?? va.total_galones ?? 0)} gal</code>)\n`;
+        if (Number(kpi.ventas_hoy_usd || 0) > 0) {
+            msg += `   ├ En curso hoy: <code>${moneyFmt(kpi.ventas_hoy_usd)}</code> (${numFmt(kpi.ventas_hoy_galones || 0)} gal)\n`;
+        }
+        (va.estaciones || []).slice(0, 6).forEach(st => {
+            msg += `   • ${escapeHtml(st.estacion)}: <b>${moneyFmt(st.venta_monto)}</b> (<code>${numFmt(st.galones)} gal</code>)\n`;
+        });
+    }
+
+    if (canBancos) {
+        msg += `\n🏦 <b>LIQUIDEZ EN BANCOS:</b> <b>${moneyFmt(kpi.liquidez_bancos_usd || 0)}</b> (${Number(flashData.total_bancos_cuentas || (flashData.bancos || []).length || 0)} cuentas)\n`;
+    }
+
+    if (canPagos) {
+        msg += `💳 <b>COMPROMISOS 48H:</b> <b>${moneyFmt(kpi.compromisos_48h_usd || 0)}</b>`;
+        if (Array.isArray(flashData.compromisos_48h) && flashData.compromisos_48h.length > 0) {
+            msg += ` (${flashData.compromisos_48h.length} partidas)`;
+        }
+        msg += `\n`;
+    }
+
+    if (canAlertas) {
+        const critCount = Number(kpi.emergencias_reales_count || 0);
+        const rutaCount = Number(kpi.cubiertos_en_ruta_count || 0);
+        if (critCount > 0) {
+            msg += `\n🔴 <b>TANQUES EN EMERGENCIA REAL (&lt;24h):</b> <b>${critCount}</b> sin cisterna en ruta\n`;
+            (flashData.tanques_criticos || []).filter(t => t.riesgo_real === 'emergencia_real').slice(0, 4).forEach(t => {
+                msg += `   • ${escapeHtml(t.estacion)} (${escapeHtml(t.nombre_combustible || t.combustible || '')}): <code>${t.horas_restantes}h</code>\n`;
+            });
+        } else if (rutaCount > 0) {
+            msg += `\n🟡 <b>TANQUES &lt;24h:</b> ${rutaCount} cubierto(s) con cisterna en ruta ✅\n`;
+        } else {
+            msg += `\n🟢 <b>TANQUES:</b> Todos sobre 24h de autonomía.\n`;
+        }
+    }
+
+    if (flashData.diagnostico_ia && (canVentas || canBancos)) {
+        msg += `\n💡 <b>DIAGNÓSTICO IA:</b>\n<i>${escapeHtml(flashData.diagnostico_ia)}</i>\n`;
+    }
+
+    msg += `\n<i>SIPE Admin • Flash Ejecutivo Diario</i>`;
+    return msg;
+};
+
+const getFlashInlineMarkup = () => ({
+    inline_keyboard: [
+        [
+            { text: '🎧 Audio Briefing', callback_data: 'tg_ctx:audio_briefing' },
+            { text: '🛡️ Centinela 24/7', callback_data: 'tg_sent:refresh' }
+        ],
+        [
+            { text: '📊 Gráfica Ventas', callback_data: 'tg_chr:ventas' },
+            { text: '📄 Dossier PDF', callback_data: 'tg_ctx:dossier_pdf' }
+        ]
+    ]
+});
+
 module.exports = {
     formatVentasMessage,
     formatBancosMessage,
@@ -1435,5 +1515,7 @@ module.exports = {
     formatRentabilidadEbitdaMessage,
     formatTransitoValesMessage,
     formatIntelligentGuidanceMessage,
+    formatFlashEjecutivoTelegramMessage,
+    getFlashInlineMarkup,
     formatHelpMessage
 };
