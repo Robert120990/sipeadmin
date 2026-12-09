@@ -11,6 +11,7 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
+import { todayStr as getSvTodayStr } from '../utils/date';
 
 const MODE_OPTIONS = [
     {
@@ -540,7 +541,7 @@ export default function ControlNAS() {
         ['synology_dsm', 'webdav', 'sftp'].includes(formData.modo_conexion) &&
         isPrivateIpClient(formEffectiveHost);
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getSvTodayStr();
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', animation: 'fadeIn 0.3s ease-out' }}>

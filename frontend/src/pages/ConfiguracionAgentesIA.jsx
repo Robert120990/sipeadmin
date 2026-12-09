@@ -8,6 +8,7 @@ import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import ReportPreviewModal from '../components/ReportPreviewModal';
+import { todayStr as getSvTodayStr } from '../utils/date';
 
 export default function ConfiguracionAgentesIA() {
     const navigate = useNavigate();
@@ -118,7 +119,7 @@ export default function ConfiguracionAgentesIA() {
     const statusColor = isHealthy ? '#10b981' : health.status === 'critical' ? '#ef4444' : '#f59e0b';
     const statusLabel = isHealthy ? 'SALUDABLE' : health.status === 'critical' ? 'CRÍTICO' : 'DEGRADADO';
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getSvTodayStr();
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', animation: 'fadeIn 0.3s ease-out' }}>
@@ -246,7 +247,7 @@ export default function ConfiguracionAgentesIA() {
             {/* Arquitectura de Dos Servidores y Sincronizaciones */}
             <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
                 gap: '0.85rem'
             }}>
                 <div className="card glass" style={{ padding: '1rem 1.25rem' }}>
@@ -331,7 +332,7 @@ export default function ConfiguracionAgentesIA() {
             {/* Catálogo de Actividades Programadas n8n / Crons + Nodos Clave Graphify */}
             <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
                 gap: '0.85rem'
             }}>
                 <div className="card glass" style={{ padding: '1rem 1.25rem' }}>

@@ -82,11 +82,20 @@ export default function ReportPreviewModal({
         };
 
         window.addEventListener('keydown', handleKeyDown);
+        const prevCount = Number(document.body.dataset.modalLockCount || '0');
+        document.body.dataset.modalLockCount = String(prevCount + 1);
         document.body.style.overflow = 'hidden';
 
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
-            document.body.style.overflow = '';
+            const curCount = Number(document.body.dataset.modalLockCount || '1');
+            const nextCount = Math.max(0, curCount - 1);
+            if (nextCount === 0) {
+                delete document.body.dataset.modalLockCount;
+                document.body.style.overflow = '';
+            } else {
+                document.body.dataset.modalLockCount = String(nextCount);
+            }
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen, currentPage, totalPages]);
@@ -154,6 +163,8 @@ export default function ReportPreviewModal({
 
     return (
         <div
+            role="dialog"
+            aria-modal="true"
             style={{
                 position: 'fixed',
                 inset: 0,

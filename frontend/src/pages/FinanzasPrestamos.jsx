@@ -404,7 +404,7 @@ export default function FinanzasPrestamos() {
         const ws = XLSX.utils.json_to_sheet(data);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Prestamos");
-        XLSX.writeFile(wb, `Prestamos_${new Date().toISOString().split('T')[0]}.xlsx`);
+        XLSX.writeFile(wb, `Prestamos_${todayStr()}.xlsx`);
         addToast('Archivo Excel descargado', 'success');
     };
 

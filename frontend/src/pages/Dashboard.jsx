@@ -10,7 +10,7 @@ import CalendarGrid from '../components/CalendarGrid';
 import ColorIcon from '../components/ColorIcon';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 import { useToast } from '../components/Toast';
-import { parseDateOnly, formatDateDisplay, formatDateDMY, isTodayOrPast } from '../utils/date';
+import { parseDateOnly, formatDateDisplay, formatDateDMY, isTodayOrPast, todayStr } from '../utils/date';
 
 const Dashboard = () => {
     const [weeklyPayments, setWeeklyPayments] = useState([]);
@@ -749,7 +749,7 @@ const Dashboard = () => {
                 subtitle="EBITDA Real, Liquidez Bancaria, Abastecimiento y Auditoría en Tránsito"
                 badge="CARTA • DIRECCIÓN"
                 pdfSource={dossierBlob}
-                fileName={`Dossier_Ejecutivo_SIPE_${new Date().toISOString().split('T')[0]}.pdf`}
+                fileName={`Dossier_Ejecutivo_SIPE_${todayStr()}.pdf`}
                 totalPages={1}
                 footerInfo="Informe gerencial consolidado en formato Tamaño Carta completo"
             />

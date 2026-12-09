@@ -242,7 +242,7 @@ export default function FinanzasPlanesMantenimiento() {
         const ws = XLSX.utils.json_to_sheet(wsData);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Planes_Mantenimiento");
-        XLSX.writeFile(wb, `Mantenimiento_Presupuesto_${new Date().toISOString().split('T')[0]}.xlsx`);
+        XLSX.writeFile(wb, `Mantenimiento_Presupuesto_${todayStr()}.xlsx`);
         addToast('Archivo Excel descargado', 'success');
     };
 

@@ -5,6 +5,7 @@ const getDb = (...args) => dbModule.getDb(...args);
 const withRetry = (...args) => dbModule.withRetry(...args);
 const { authenticateToken, requirePermission } = require('../middleware/auth');
 const { sendSafeError } = require('../utils/errorHandler');
+const { getElSalvadorTodayYMD } = require('../utils/dateSv');
 const {
     preciosEstacionViewPerms,
     preciosCompetenciaViewPerms
@@ -176,7 +177,7 @@ router.delete('/consultas/estaciones/precios-competencia/estaciones/:id', authen
 
 router.get('/consultas/estaciones/precios', authenticateToken, requirePermission(preciosEstacionViewPerms), async (req, res) => {
     try {
-        const date = new Date().toISOString().split('T')[0];
+        const date = getElSalvadorTodayYMD();
         const data = await getPreciosEstacionData(date);
         res.json(data);
     } catch (error) { 
@@ -270,7 +271,7 @@ router.post('/consultas/estaciones/precios-competencia/upload', express.json({ l
                 const n = Number(cleaned);
                 return isNaN(n) ? 0 : n;
             };
-            const today = new Date().toISOString().split('T')[0];
+            const today = getElSalvadorTodayYMD();
             const normalizedData = data.map(row => {
                 const prev = existingMap.get(normExact(row.estacion));
                 const sameMod = prev && normExact(prev.modificacion) === normExact(row.modificacion);

@@ -15,6 +15,7 @@ import { useConfirm } from '../components/ConfirmDialog';
 import { useTickets } from '../context/TicketContext';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
+import { todayStr } from '../utils/date';
 
 const formatUSD = (val, decimals = 2) => {
     const n = Number(val || 0);
@@ -1870,7 +1871,7 @@ export default function FinanzasCrecimiento() {
                 subtitle={pdfPreview.subtitle}
                 badge="ESTRATEGIA & AGY"
                 pdfSource={pdfPreview.blob}
-                fileName={`Crecimiento_Empresarial_SIPE_${new Date().toISOString().slice(0, 10)}.pdf`}
+                fileName={`Crecimiento_Empresarial_SIPE_${todayStr()}.pdf`}
                 totalPages={pdfPreview.totalPages}
             />
         </div>

@@ -1151,7 +1151,7 @@ export default function Tareas() {
         const worksheet = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(dataToExport));
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, 'Tareas');
-        XLSX.writeFile(workbook, `Reporte_Tareas_SIPE_${new Date().toISOString().split('T')[0]}.xlsx`);
+        XLSX.writeFile(workbook, `Reporte_Tareas_SIPE_${todayStr()}.xlsx`);
         addToast('Reporte Excel descargado con éxito', 'success');
     };
 

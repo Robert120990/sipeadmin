@@ -384,7 +384,7 @@ export default function FinanzasInversiones() {
         const ws = XLSX.utils.json_to_sheet(wsData);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Proyectos_Inversion");
-        XLSX.writeFile(wb, `Cartera_Inversiones_${new Date().toISOString().split('T')[0]}.xlsx`);
+        XLSX.writeFile(wb, `Cartera_Inversiones_${todayStr()}.xlsx`);
         addToast('Archivo Excel descargado', 'success');
     };
 

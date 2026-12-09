@@ -171,6 +171,8 @@ export default function TicketAiBundleModal({ open, onClose, selectedIds = [], o
 
     return (
         <div
+            role="dialog"
+            aria-modal="true"
             style={{
                 position: 'fixed',
                 inset: 0,

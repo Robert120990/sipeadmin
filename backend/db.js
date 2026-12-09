@@ -501,7 +501,12 @@ const initDB = async () => {
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
                 ['manage_check_designer', 'Diseñar formatos y calibración de impresión de cheques'],
-                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas']
+                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas'],
+                ['manage_catalogos', 'Gestionar catálogos de transportistas y cisternas'],
+                ['manage_precios_competencia', 'Gestionar precios de competencia y sincronización DGEHM'],
+                ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
+                ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
+                ['view_ventas', 'Consultar reportes de ventas operativas']
             ];
 
             for (const [name, desc] of permissionsList) {
@@ -992,7 +997,12 @@ const initDB = async () => {
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
                 ['manage_check_designer', 'Diseñar formatos y calibración de impresión de cheques'],
-                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas']
+                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas'],
+                ['manage_catalogos', 'Gestionar catálogos de transportistas y cisternas'],
+                ['manage_precios_competencia', 'Gestionar precios de competencia y sincronización DGEHM'],
+                ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
+                ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
+                ['view_ventas', 'Consultar reportes de ventas operativas']
             ];
             for (const [name, desc] of telegramPerms) {
                 await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [name, desc]);
@@ -1415,7 +1425,12 @@ const initDB = async () => {
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
                 ['manage_check_designer', 'Diseñar formatos y calibración de impresión de cheques'],
-                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas']
+                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas'],
+                ['manage_catalogos', 'Gestionar catálogos de transportistas y cisternas'],
+                ['manage_precios_competencia', 'Gestionar precios de competencia y sincronización DGEHM'],
+                ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
+                ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
+                ['view_ventas', 'Consultar reportes de ventas operativas']
             ];
             for (const [name, desc] of ticketPerms) {
                 await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [name, desc]);
@@ -1517,7 +1532,12 @@ const initDB = async () => {
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
                 ['manage_check_designer', 'Diseñar formatos y calibración de impresión de cheques'],
-                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas']
+                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas'],
+                ['manage_catalogos', 'Gestionar catálogos de transportistas y cisternas'],
+                ['manage_precios_competencia', 'Gestionar precios de competencia y sincronización DGEHM'],
+                ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
+                ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
+                ['view_ventas', 'Consultar reportes de ventas operativas']
             ];
             for (const [name, desc] of crecimientoPerms) {
                 await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [name, desc]);
@@ -1728,7 +1748,12 @@ const initDB = async () => {
                 ['pay_rrhh_planillas', 'Autorizar y registrar pagos de planillas de RRHH'],
                 ['manage_users', 'Crear, editar y eliminar usuarios'],
                 ['manage_roles', 'Administrar roles y matriz de permisos'],
-                ['view_bitacora', 'Consultar registros de bitácora']
+                ['view_bitacora', 'Consultar registros de bitácora'],
+                ['manage_catalogos', 'Gestionar catálogos de transportistas y cisternas'],
+                ['manage_precios_competencia', 'Gestionar precios de competencia y sincronización DGEHM'],
+                ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
+                ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
+                ['view_ventas', 'Consultar reportes de ventas operativas']
             ];
             for (const [pName, pDesc] of canonicalPermissions) {
                 await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [pName, pDesc]);
@@ -2095,7 +2120,12 @@ const initDB = async () => {
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
                 ['manage_check_designer', 'Diseñar formatos y calibración de impresión de cheques'],
-                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas']
+                ['/dashboard/bancos/transferencias', 'Transferencias Internas entre Cuentas'],
+                ['manage_catalogos', 'Gestionar catálogos de transportistas y cisternas'],
+                ['manage_precios_competencia', 'Gestionar precios de competencia y sincronización DGEHM'],
+                ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
+                ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
+                ['view_ventas', 'Consultar reportes de ventas operativas']
             ];
             for (const [bPermName, bPermDesc] of bancosPerms) {
                 await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [bPermName, bPermDesc]);

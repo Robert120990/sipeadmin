@@ -8,10 +8,19 @@ export default function Modal({ open, isOpen, onClose, title, size = 'md', foote
         if (!activeOpen) return undefined;
         const onKey = (e) => { if (e.key === 'Escape') onClose(); };
         window.addEventListener('keydown', onKey);
+        const prevCount = Number(document.body.dataset.modalLockCount || '0');
+        document.body.dataset.modalLockCount = String(prevCount + 1);
         document.body.style.overflow = 'hidden';
         return () => {
             window.removeEventListener('keydown', onKey);
-            document.body.style.overflow = '';
+            const curCount = Number(document.body.dataset.modalLockCount || '1');
+            const nextCount = Math.max(0, curCount - 1);
+            if (nextCount === 0) {
+                delete document.body.dataset.modalLockCount;
+                document.body.style.overflow = '';
+            } else {
+                document.body.dataset.modalLockCount = String(nextCount);
+            }
         };
     }, [activeOpen, onClose]);
 
@@ -20,7 +29,7 @@ export default function Modal({ open, isOpen, onClose, title, size = 'md', foote
     const sizeClass = size === 'sm' ? 'modal-sm' : size === 'lg' ? 'modal-lg' : size === 'xl' ? 'modal-xl' : '';
 
     return (
-        <div className="modal-overlay" onClick={onClose}>
+        <div className="modal-overlay" role="dialog" aria-modal="true" onClick={onClose}>
             <div className={`modal-content ${sizeClass}`} onClick={e => e.stopPropagation()}>
                 <div className="modal-header">
                     <h2>{title}</h2>

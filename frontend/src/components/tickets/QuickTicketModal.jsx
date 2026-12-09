@@ -192,6 +192,8 @@ const QuickTicketModal = ({
     return (
         <>
             <div
+                role="dialog"
+                aria-modal="true"
                 style={{
                     position: 'fixed',
                     inset: 0,
@@ -337,7 +339,7 @@ const QuickTicketModal = ({
                                 <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.35rem' }}>
                                     Prioridad
                                 </label>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.35rem' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '0.35rem' }}>
                                     {PRIORITIES.map((p) => {
                                         const active = priority === p.id;
                                         return (

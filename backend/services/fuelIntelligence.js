@@ -3,6 +3,7 @@ const getDb = (...args) => dbModule.getDb(...args);
 const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
 const withRetry = (...args) => dbModule.withRetry(...args);
 const { branchToEmpId, formatYMD } = require('./consultasCatalog');
+const { getElSalvadorTodayYMD, addDaysYMD } = require('../utils/dateSv');
 
 /**
  * Normaliza código de estación a formato de 3 dígitos ('002', '006', '008', '014', '015', '016')
@@ -13,22 +14,6 @@ const resolveStationEmpCode = (rawId) => {
     if (branchToEmpId[str]) return branchToEmpId[str];
     if (/^\d+$/.test(str) && str.length < 3) return str.padStart(3, '0');
     return str;
-};
-
-const SV_TIMEZONE = 'America/El_Salvador';
-
-const getElSalvadorTodayYMD = (now = new Date()) => new Intl.DateTimeFormat('en-CA', {
-    timeZone: SV_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-}).format(now);
-
-const addDaysYMD = (ymd, deltaDays) => {
-    const clean = formatYMD(ymd);
-    if (!clean) return null;
-    const [y, m, d] = clean.split('-').map(Number);
-    return new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0)).toISOString().split('T')[0];
 };
 
 /**
@@ -438,11 +423,9 @@ const getAuditoriaMermas = async (desde, hasta) => {
     let dFin = hasta;
     let dInicio = desde;
     if (!dFin || !dInicio) {
-        const now = new Date();
-        dFin = now.toISOString().split('T')[0];
-        const prev = new Date(now);
-        prev.setDate(prev.getDate() - 7);
-        dInicio = prev.toISOString().split('T')[0];
+        const svToday = getElSalvadorTodayYMD();
+        dFin = svToday;
+        dInicio = addDaysYMD(svToday, -7);
     }
 
     // Ventas acumuladas de cierres

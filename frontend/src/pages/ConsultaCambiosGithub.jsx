@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { todayStr } from '../utils/date';
 import {
     GitCommit,
     ExternalLink,
@@ -277,7 +278,7 @@ export default function ConsultaCambiosGithub() {
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Historial_Cambios');
 
-        const fileName = `Cambios_GitHub_v${activeVersion}_${new Date().toISOString().split('T')[0]}.xlsx`;
+        const fileName = `Cambios_GitHub_v${activeVersion}_${todayStr()}.xlsx`;
         XLSX.writeFile(wb, fileName);
         addToast('Historial de cambios exportado a Excel correctamente', 'success');
     };
@@ -1055,13 +1056,13 @@ export default function ConsultaCambiosGithub() {
                                     Información de archivos disponible directamente en GitHub.
                                 </div>
                             ) : (
-                                <div style={{
+                                <div className="table-responsive" style={{
                                     maxHeight: '260px',
                                     overflowY: 'auto',
                                     borderRadius: '6px',
                                     border: '1px solid var(--border-color, rgba(255, 255, 255, 0.08))'
                                 }}>
-                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                                    <table style={{ width: '100%', minWidth: '640px', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
                                         <thead>
                                             <tr style={{ background: 'rgba(0, 0, 0, 0.1)', borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
                                                 <th style={{ padding: '0.45rem 0.6rem', textAlign: 'left', fontSize: '0.72rem', color: 'var(--text-muted)' }}>Archivo</th>

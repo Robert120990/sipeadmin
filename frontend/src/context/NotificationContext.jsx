@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import api from '../services/api';
 import socket from '../services/socket';
 import { playNotificationSound } from '../utils/notificationSound';
@@ -18,6 +18,7 @@ export function NotificationProvider({ children }) {
     const [unreadCount, setUnreadCount] = useState(0);
     const [activeToast, setActiveToast] = useState(null);
     const [bellRinging, setBellRinging] = useState(false);
+    const bellTimerRef = useRef(null);
     const [loading, setLoading] = useState(false);
     const [currentUser, setCurrentUser] = useState(readStoredUser);
 
@@ -89,7 +90,11 @@ export function NotificationProvider({ children }) {
 
             // 2. Animate bell icon
             setBellRinging(true);
-            setTimeout(() => setBellRinging(false), 3000);
+            if (bellTimerRef.current) clearTimeout(bellTimerRef.current);
+            bellTimerRef.current = setTimeout(() => {
+                setBellRinging(false);
+                bellTimerRef.current = null;
+            }, 3000);
 
             // 3. Update state
             setNotifications(prev => [notification, ...prev.filter(x => x.id !== notification.id)]);
@@ -129,6 +134,10 @@ export function NotificationProvider({ children }) {
         socket.on('tasks:assigned_card', handleTaskAssignedCard);
 
         return () => {
+            if (bellTimerRef.current) {
+                clearTimeout(bellTimerRef.current);
+                bellTimerRef.current = null;
+            }
             socket.off('connect', joinUserRoom);
             socket.off('notification:new', handleNewNotification);
             socket.off('tasks:assigned_card', handleTaskAssignedCard);

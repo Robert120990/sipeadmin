@@ -7,6 +7,8 @@
  * Cero dependencias externas (usa fetch nativo de Node.js).
  */
 
+const { getElSalvadorNowParts } = require('../utils/dateSv');
+
 const ALLOWED_LOCAL_INTENTS = new Set([
     'agendar_evento',
     'cambiar_hora_evento',
@@ -238,7 +240,11 @@ async function classifyNaturalIntentWithLocalLlm(rawText = '', referenceNowSv = 
     if (cleanText.length < 3) return null;
     if (!isLocalLlmConfigured()) return null;
 
-    const nowRef = referenceNowSv || new Date().toISOString().slice(0, 19).replace('T', ' ');
+    let nowRef = referenceNowSv;
+    if (!nowRef) {
+        const sv = getElSalvadorNowParts();
+        nowRef = `${sv.ymd} ${String(sv.hour).padStart(2, '0')}:${String(sv.minute).padStart(2, '0')}:${String(sv.second).padStart(2, '0')}`;
+    }
     const prompt = [
         `Fecha/hora actual en El Salvador (UTC-6): ${nowRef}`,
         `Clasifica el mensaje del usuario en UN JSON estricto con estas llaves:`,

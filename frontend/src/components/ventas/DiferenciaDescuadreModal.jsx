@@ -589,7 +589,7 @@ export default function DiferenciaDescuadreModal({ modalData, onClose, fecha, on
                         <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.45rem', textTransform: 'uppercase', letterSpacing: '0.03em', display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <ShieldAlert size={14} color="#f59e0b" /> Hipótesis Operativas y Causas Probables ({hipotesis.length})
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.5rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '0.5rem' }}>
                             {hipotesis.map((h, idx) => (
                                 <div key={idx} style={{
                                     background: 'var(--surface)',

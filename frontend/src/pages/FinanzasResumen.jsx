@@ -53,7 +53,7 @@ export default function FinanzasResumen() {
         const ws = XLSX.utils.json_to_sheet(wsData);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Resumen_Deuda");
-        XLSX.writeFile(wb, `Resumen_Finanzas_${new Date().toISOString().split('T')[0]}.xlsx`);
+        XLSX.writeFile(wb, `Resumen_Finanzas_${todayStr()}.xlsx`);
         addToast('Archivo Excel descargado', 'success');
     };
 

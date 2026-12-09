@@ -525,7 +525,7 @@ const ConsultasPreciosCompetencia = () => {
             }
             title = 'PRECIOS DE COMPETENCIA - MONITOREO ACTUAL';
             subtitle = `Snapshot actual  |  Registros: ${filteredCurrentData.length}  |  Generado: ${new Date().toLocaleDateString('es-SV')} ${new Date().toLocaleTimeString('es-SV')}`;
-            fileName = `Precios_Competencia_${new Date().toISOString().split('T')[0]}.pdf`;
+            fileName = `Precios_Competencia_${todayStr()}.pdf`;
             badge = 'ACTUAL';
 
             // Encabezado

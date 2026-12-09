@@ -12,6 +12,7 @@ const { getSaldosBancosData } = require('./telegramDataService');
 const { buildMonthLikePatterns, parseBankDateDmyToIso } = require('./stationDiscrepancyAuditService');
 const { moneyFmt, numFmt, toDisplayDate, getDateStr } = require('./telegramTextAndDates');
 const { getTodaysBirthdays } = require('./birthdayNotifier');
+const { getElSalvadorTodayYMD, addDaysYMD } = require('../utils/dateSv');
 
 const resolveStationEmpCode = (rawId) => {
     if (rawId === null || rawId === undefined) return '';
@@ -34,15 +35,9 @@ const userHasAnyPerm = (user, perms = []) => {
  */
 const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountingDbParam = null, externalDb: externalDbParam = null } = {}) => {
     const windowDays = Math.min(60, Math.max(5, parseInt(dias, 10) || 14));
-    const now = new Date();
-    const dFin = now.toISOString().split('T')[0];
-    const prev = new Date(now);
-    prev.setDate(prev.getDate() - windowDays);
-    const dInicio = prev.toISOString().split('T')[0];
-
-    const cutoff48hObj = new Date(now);
-    cutoff48hObj.setDate(cutoff48hObj.getDate() - 2);
-    const cutoff48hStr = cutoff48hObj.toISOString().split('T')[0];
+    const dFin = getElSalvadorTodayYMD();
+    const dInicio = addDaysYMD(dFin, -windowDays);
+    const cutoff48hStr = addDaysYMD(dFin, -2);
 
     // 1.1 Remesas y Tarjetas reportadas en turnos cerrados de pista (db_sistema_saas)
     let pistaRows = [];
@@ -136,9 +131,7 @@ const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountin
     let abonosPorFecha = {};
     let totalAbonosBancosUsd = 0;
     let usingLiveExternalBank = false;
-    const dFinMas3Obj = new Date(now);
-    dFinMas3Obj.setDate(dFinMas3Obj.getDate() + 3);
-    const dFinMas3 = dFinMas3Obj.toISOString().split('T')[0];
+    const dFinMas3 = addDaysYMD(dFin, 3);
 
     const canQueryExternal = Boolean(externalDbParam) ||
         process.env.NODE_ENV !== 'test' ||

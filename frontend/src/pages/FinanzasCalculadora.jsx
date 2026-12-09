@@ -206,7 +206,7 @@ export default function FinanzasCalculadora() {
         const wsSchedule = XLSX.utils.json_to_sheet(exportData);
         XLSX.utils.book_append_sheet(workbook, wsSummary, "Resumen Condiciones");
         XLSX.utils.book_append_sheet(workbook, wsSchedule, "Amortizacion");
-        XLSX.writeFile(workbook, `Tabla_Amortizacion_${new Date().toISOString().split('T')[0]}.xlsx`);
+        XLSX.writeFile(workbook, `Tabla_Amortizacion_${todayStr()}.xlsx`);
         addToast('Archivo Excel descargado', 'success');
     };
 
@@ -273,7 +273,7 @@ export default function FinanzasCalculadora() {
 
         const blob = doc.output('blob');
         const totalPages = doc.internal.getNumberOfPages();
-        const fileName = `Tabla_Amortizacion_${new Date().toISOString().split('T')[0]}.pdf`;
+        const fileName = `Tabla_Amortizacion_${todayStr()}.pdf`;
         setPreviewPdfBlob(blob);
         setPreviewTotalPages(totalPages);
         setPreviewSubtitle(subtitle);

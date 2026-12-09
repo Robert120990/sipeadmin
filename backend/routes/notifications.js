@@ -44,10 +44,20 @@ router.get('/', authenticateToken, async (req, res) => {
 
         const unreadCount = countRows[0]?.unreadCount || 0;
 
+        const safeParseNotificationData = (raw) => {
+            if (!raw) return {};
+            if (typeof raw !== 'string') return raw;
+            try {
+                return JSON.parse(raw);
+            } catch {
+                return {};
+            }
+        };
+
         const notifications = rows.map(n => ({
             ...n,
             is_read: Boolean(n.is_read),
-            data: typeof n.data === 'string' ? JSON.parse(n.data) : (n.data || {})
+            data: safeParseNotificationData(n.data)
         }));
 
         res.json({

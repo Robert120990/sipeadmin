@@ -1098,9 +1098,16 @@ async function beginIdempotentRequest(conn, { key, scope, userId = null, payload
             );
             const existing = rows?.[0];
             if (existing && existing.status_code !== null) {
-                const parsedResp = typeof existing.response_json === 'string'
-                    ? JSON.parse(existing.response_json)
-                    : (existing.response_json || {});
+                let parsedResp = {};
+                if (typeof existing.response_json === 'string') {
+                    try {
+                        parsedResp = JSON.parse(existing.response_json);
+                    } catch {
+                        parsedResp = {};
+                    }
+                } else if (existing.response_json && typeof existing.response_json === 'object') {
+                    parsedResp = existing.response_json;
+                }
                 return {
                     active: true,
                     key: cleanKey,

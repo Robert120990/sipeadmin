@@ -74,6 +74,8 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
     const [shapes, setShapes] = useState([]);
     const [draft, setDraft] = useState(null);
     const [saving, setSaving] = useState(false);
+    const [pendingTextPos, setPendingTextPos] = useState(null);
+    const [pendingTextValue, setPendingTextValue] = useState('');
 
     const renderCanvas = useCallback((customShapes = shapes, customDraft = draft) => {
         const canvas = canvasRef.current;
@@ -127,10 +129,8 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
         e.preventDefault();
         const pos = getCanvasPos(e);
         if (tool === 'text') {
-            const txt = window.prompt('Escribe la nota o etiqueta sobre la captura:');
-            if (txt && txt.trim()) {
-                setShapes((prev) => [...prev, { type: 'text', x: pos.x, y: pos.y, text: txt.trim(), color }]);
-            }
+            setPendingTextPos(pos);
+            setPendingTextValue('');
             return;
         }
         if (tool === 'pen') {
@@ -157,6 +157,17 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
         setDraft(null);
     };
 
+    const commitPendingText = () => {
+        if (pendingTextPos && pendingTextValue.trim()) {
+            setShapes((prev) => [
+                ...prev,
+                { type: 'text', x: pendingTextPos.x, y: pendingTextPos.y, text: pendingTextValue.trim(), color }
+            ]);
+        }
+        setPendingTextPos(null);
+        setPendingTextValue('');
+    };
+
     const handleSave = async () => {
         const canvas = canvasRef.current;
         if (!canvas) return;
@@ -172,6 +183,8 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
 
     return (
         <div
+            role="dialog"
+            aria-modal="true"
             style={{
                 position: 'fixed',
                 inset: 0,
@@ -340,6 +353,63 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
                     </button>
                 </div>
             </div>
+
+            {pendingTextPos && (
+                <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                        maxWidth: '520px',
+                        width: '100%',
+                        margin: '0.5rem auto 0',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        background: '#0f172a',
+                        border: '1px solid #4f46e5',
+                        borderRadius: '10px',
+                        padding: '0.5rem 0.75rem',
+                        color: '#fff'
+                    }}
+                >
+                    <input
+                        type="text"
+                        autoFocus
+                        value={pendingTextValue}
+                        onChange={(e) => setPendingTextValue(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') { e.preventDefault(); commitPendingText(); }
+                            if (e.key === 'Escape') { e.preventDefault(); setPendingTextPos(null); setPendingTextValue(''); }
+                        }}
+                        placeholder="Escribe la nota o etiqueta sobre la captura..."
+                        style={{
+                            flex: 1,
+                            minWidth: '180px',
+                            height: '32px',
+                            borderRadius: '6px',
+                            border: '1px solid #334155',
+                            background: '#020617',
+                            color: '#fff',
+                            padding: '0 0.6rem',
+                            fontSize: '0.8rem'
+                        }}
+                    />
+                    <button
+                        type="button"
+                        onClick={commitPendingText}
+                        style={{ height: '32px', padding: '0 0.75rem', borderRadius: '6px', border: 'none', background: '#4f46e5', color: '#fff', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                        Insertar
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { setPendingTextPos(null); setPendingTextValue(''); }}
+                        style={{ height: '32px', padding: '0 0.65rem', borderRadius: '6px', border: 'none', background: '#1e293b', color: '#cbd5e1', fontSize: '0.76rem', fontWeight: 600, cursor: 'pointer' }}
+                    >
+                        Cancelar
+                    </button>
+                </div>
+            )}
 
             <div
                 style={{
