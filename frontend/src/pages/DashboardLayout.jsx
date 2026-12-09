@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, ChevronDown, ChevronRight, ChevronLeft, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen } from 'lucide-react';
+import { LogOut, ChevronDown, ChevronRight, ChevronLeft, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen, PanelLeftOpen } from 'lucide-react';
 import { useTheme } from '../components/ThemeProvider';
 import { useViewport } from '../hooks/useViewport';
 import NotificationBell from '../components/NotificationBell';
@@ -11,6 +11,7 @@ import { useTickets } from '../context/TicketContext';
 import ColorIcon from '../components/ColorIcon';
 import WorkspaceTabsBar from '../components/workspace/WorkspaceTabsBar';
 import WorkspaceTabViewport from '../components/workspace/WorkspaceTabViewport';
+import SidebarCollapsedFlyout from '../components/workspace/SidebarCollapsedFlyout';
 import { useWorkspaceTabShortcuts } from '../hooks/useWorkspaceTabShortcuts';
 import { tutorialesNavItem, catalogItems, bancosMenu, bancosReportes, finanzasMenu, rrhhMenu, operacionesMenu, consultasItemsRoot, consultasEstaciones, consultasOtras, securityItems, configuracionMenu, estrategiaMenu } from '../config/navigation';
 
@@ -51,6 +52,8 @@ export default function DashboardLayout() {
     
     // UI State
     const [isCollapsed, setIsCollapsed] = useState(false);
+    const [hoveredFlyout, setHoveredFlyout] = useState(null);
+    const closeFlyoutTimerRef = useRef(null);
     const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
     const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
     const [showAltHints, setShowAltHints] = useState(false);
@@ -837,6 +840,159 @@ export default function DashboardLayout() {
         setOpenMenus(prev => ({ ...prev, [key]: !prev[key] }));
     };
 
+    const cancelCloseFlyout = useCallback(() => {
+        if (closeFlyoutTimerRef.current) {
+            clearTimeout(closeFlyoutTimerRef.current);
+            closeFlyoutTimerRef.current = null;
+        }
+    }, []);
+
+    const closeFlyoutNow = useCallback(() => {
+        cancelCloseFlyout();
+        setHoveredFlyout(null);
+    }, [cancelCloseFlyout]);
+
+    const scheduleCloseFlyout = useCallback(() => {
+        cancelCloseFlyout();
+        closeFlyoutTimerRef.current = setTimeout(() => {
+            setHoveredFlyout(null);
+            closeFlyoutTimerRef.current = null;
+        }, 150);
+    }, [cancelCloseFlyout]);
+
+    const openFlyoutForGroup = useCallback((group, targetEl) => {
+        if (!group || !targetEl || !isCollapsed || isMobile) return;
+        cancelCloseFlyout();
+        const rect = targetEl.getBoundingClientRect();
+        setHoveredFlyout({
+            group,
+            anchorRect: {
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+                height: rect.height
+            }
+        });
+    }, [isCollapsed, isMobile, cancelCloseFlyout]);
+
+    useEffect(() => {
+        if (!isCollapsed || isMobile) {
+            cancelCloseFlyout();
+            setHoveredFlyout(null);
+        }
+        return () => cancelCloseFlyout();
+    }, [isCollapsed, isMobile, cancelCloseFlyout]);
+
+    const sidebarGroups = useMemo(() => {
+        const rawGroups = [
+            {
+                key: 'estrategia',
+                label: 'Dirección Estratégica',
+                shortLabel: 'Estrat.',
+                icon: <ColorIcon icon="fluent-emoji-flat:compass" size={20} />,
+                sections: [{ key: 'main', items: filteredEstrategia }]
+            },
+            {
+                key: 'catalogs',
+                label: 'Catálogos',
+                shortLabel: 'Catál.',
+                icon: <ColorIcon icon="flat-color-icons:opened-folder" size={20} />,
+                sections: [{ key: 'main', items: filteredCatalogs }]
+            },
+            {
+                key: 'operaciones',
+                label: 'Operaciones',
+                shortLabel: 'Operac.',
+                icon: <ColorIcon icon="fluent-color:briefcase-24" size={20} />,
+                sections: [{ key: 'main', items: filteredOperaciones }]
+            },
+            {
+                key: 'bancos',
+                label: 'Bancos',
+                shortLabel: 'Bancos',
+                icon: <ColorIcon icon="fluent-emoji-flat:bank" size={20} />,
+                sections: [
+                    { key: 'main', items: filteredBancosMenu },
+                    {
+                        key: 'reportes',
+                        title: 'Reportes',
+                        icon: <ColorIcon icon="fluent-color:data-pie-24" size={14} />,
+                        items: filteredBancosReportes
+                    }
+                ]
+            },
+            {
+                key: 'finanzas',
+                label: 'Finanzas',
+                shortLabel: 'Finanz.',
+                icon: <ColorIcon icon="flat-color-icons:money-transfer" size={20} />,
+                sections: [{ key: 'main', items: filteredFinanzasMenu }]
+            },
+            {
+                key: 'rrhh',
+                label: 'Recursos Humanos',
+                shortLabel: 'RRHH',
+                icon: <ColorIcon icon="fluent-color:people-community-24" size={20} />,
+                sections: [{ key: 'main', items: filteredRrhhMenu }]
+            },
+            {
+                key: 'consultas',
+                label: 'Consultas',
+                shortLabel: 'Consult.',
+                icon: <ColorIcon icon="flat-color-icons:search" size={20} />,
+                sections: [
+                    {
+                        key: 'estaciones',
+                        title: 'Estaciones',
+                        icon: <ColorIcon icon="flat-color-icons:document" size={14} />,
+                        items: filteredEstaciones
+                    },
+                    {
+                        key: 'otras',
+                        title: 'Otras',
+                        icon: <ColorIcon icon="flat-color-icons:folder" size={14} />,
+                        items: filteredOtras
+                    }
+                ]
+            },
+            {
+                key: 'security',
+                label: 'Seguridad',
+                shortLabel: 'Segur.',
+                icon: <ColorIcon icon="fluent-color:shield-24" size={20} />,
+                sections: [{ key: 'main', items: filteredSecurity }]
+            },
+            {
+                key: 'configuracion',
+                label: 'Configuración',
+                shortLabel: 'Config.',
+                icon: <ColorIcon icon="fluent-color:settings-24" size={20} />,
+                sections: [{ key: 'main', items: filteredConfiguracionMenu }]
+            }
+        ];
+
+        return rawGroups
+            .map((g) => {
+                const sections = g.sections.filter((s) => Array.isArray(s.items) && s.items.length > 0);
+                const pathsSet = new Set();
+                sections.forEach((s) => s.items.forEach((it) => { if (it?.path) pathsSet.add(it.path); }));
+                return { ...g, sections, pathsSet };
+            })
+            .filter((g) => g.sections.length > 0);
+    }, [
+        filteredEstrategia,
+        filteredCatalogs,
+        filteredOperaciones,
+        filteredBancosMenu,
+        filteredBancosReportes,
+        filteredFinanzasMenu,
+        filteredRrhhMenu,
+        filteredEstaciones,
+        filteredOtras,
+        filteredSecurity,
+        filteredConfiguracionMenu
+    ]);
+
     const renderNavItem = (item, isSubItem = false, depth = 1) => {
         const Icon = item.icon || FileText;
         const isActive = activeTabPath === item.path;
@@ -866,6 +1022,75 @@ export default function DashboardLayout() {
 
     const renderNavSections = (variant) => {
         const navClassName = variant === 'drawer' ? 'drawer-nav' : 'sidebar-nav';
+        const collapsedRail = variant === 'sidebar' && isCollapsed;
+
+        if (collapsedRail) {
+            const dashboardItem = {
+                name: 'Dashboard',
+                path: '/dashboard',
+                icon: (p) => <ColorIcon icon="fluent-color:home-24" size={p.size || 20} />
+            };
+            const TutorialesIcon = tutorialesNavItem.icon || BookOpen;
+            const isDashboardActive = activeTabPath === '/dashboard';
+            const isTutorialesActive = activeTabPath === tutorialesNavItem.path;
+
+            return (
+                <nav
+                    className={navClassName}
+                    style={{ flex: 1, overflowY: 'auto' }}
+                    onScroll={closeFlyoutNow}
+                >
+                    <button
+                        type="button"
+                        onClick={() => { closeFlyoutNow(); openTab(dashboardItem); }}
+                        className={`sidebar-rail-item ${isDashboardActive ? 'active' : ''}`}
+                        title="Dashboard"
+                    >
+                        <ColorIcon icon="fluent-color:home-24" size={20} />
+                        <span className="sidebar-rail-label">Inicio</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { closeFlyoutNow(); openTab(tutorialesNavItem); }}
+                        className={`sidebar-rail-item ${isTutorialesActive ? 'active' : ''}`}
+                        title={tutorialesNavItem.name}
+                    >
+                        <TutorialesIcon size={20} />
+                        <span className="sidebar-rail-label">Guías</span>
+                    </button>
+
+                    <div className="sidebar-rail-divider" />
+
+                    {sidebarGroups.map((group) => {
+                        const isGroupActive = group.pathsSet.has(activeTabPath);
+                        const isFlyoutOpen = hoveredFlyout?.group?.key === group.key;
+                        return (
+                            <button
+                                key={group.key}
+                                type="button"
+                                className={`sidebar-rail-item ${isGroupActive ? 'active' : ''} ${isFlyoutOpen ? 'flyout-open' : ''}`}
+                                aria-haspopup="menu"
+                                aria-expanded={isFlyoutOpen}
+                                title={group.label}
+                                onMouseEnter={(e) => openFlyoutForGroup(group, e.currentTarget)}
+                                onMouseLeave={scheduleCloseFlyout}
+                                onClick={(e) => {
+                                    if (isFlyoutOpen) {
+                                        closeFlyoutNow();
+                                    } else {
+                                        openFlyoutForGroup(group, e.currentTarget);
+                                    }
+                                }}
+                            >
+                                {group.icon}
+                                <span className="sidebar-rail-label">{group.shortLabel}</span>
+                            </button>
+                        );
+                    })}
+                </nav>
+            );
+        }
+
         return (
             <nav className={navClassName} style={variant === 'drawer' ? undefined : { flex: 1, overflowY: 'auto' }}>
                 {renderNavItem({ name: 'Dashboard', path: '/dashboard', icon: (p) => <ColorIcon icon="fluent-color:home-24" size={p.size || 20} /> })}
@@ -1097,37 +1322,87 @@ export default function DashboardLayout() {
     const desktopShell = (
         <div className={`dashboard-layout ${isCollapsed ? 'collapsed' : ''}`}>
             <aside className="sidebar">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: isCollapsed ? 'center' : 'space-between', padding: '0.5rem 0', marginBottom: '1.5rem', borderBottom: '1px solid var(--border)' }}>
-                    {!isCollapsed && <h2 style={{ margin: 0, fontSize: '1.25rem', overflow: 'hidden', whiteSpace: 'nowrap' }}>SIPE ADMIN</h2>}
-                    <div style={{ display: 'flex', gap: '0.25rem' }}>
-                        <button
-                            onClick={openThemeModal}
-                            style={{ background: 'var(--hover-bg)', border: 'none', color: 'var(--text-muted)', borderRadius: '8px', cursor: 'pointer', padding: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                            title="Personalizar Tema y Apariencia"
-                        >
-                            <Palette size={20} />
-                        </button>
-                        <button
-                            onClick={toggleTheme}
-                            style={{ background: 'var(--hover-bg)', border: 'none', color: 'var(--text-muted)', borderRadius: '8px', cursor: 'pointer', padding: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                            title={theme === 'dark' ? 'Modo claro rápido' : 'Modo oscuro rápido'}
-                        >
-                            {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
-                        </button>
-                        <button 
-                            onClick={() => setIsCollapsed(!isCollapsed)}
-                            style={{ background: 'var(--hover-bg)', border: 'none', color: 'var(--text-muted)', borderRadius: '8px', cursor: 'pointer', padding: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        >
-                            {isCollapsed ? <ChevronRight size={20} /> : <ChevronLeft size={20} />}
-                        </button>
+                {isCollapsed ? (
+                    <div className="sidebar-collapsed-header">
+                        <div className="sidebar-collapsed-btn-row">
+                            <button
+                                type="button"
+                                onClick={() => setIsCollapsed(false)}
+                                className="sidebar-collapsed-icon-btn"
+                                title="Expandir menú lateral"
+                                aria-label="Expandir menú lateral"
+                            >
+                                <PanelLeftOpen size={17} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setIsCommandPaletteOpen(true)}
+                                className="sidebar-collapsed-icon-btn"
+                                title="Buscador rápido (Ctrl + K)"
+                                aria-label="Buscar en el sistema"
+                            >
+                                <Search size={17} />
+                            </button>
+                        </div>
+                        <div className="sidebar-collapsed-btn-row">
+                            <button
+                                type="button"
+                                onClick={openThemeModal}
+                                className="sidebar-collapsed-icon-btn"
+                                title="Personalizar Tema y Apariencia"
+                                aria-label="Personalizar Tema y Apariencia"
+                            >
+                                <Palette size={15} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={toggleTheme}
+                                className="sidebar-collapsed-icon-btn"
+                                title={theme === 'dark' ? 'Modo claro rápido' : 'Modo oscuro rápido'}
+                                aria-label={theme === 'dark' ? 'Modo claro rápido' : 'Modo oscuro rápido'}
+                            >
+                                {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+                            </button>
+                        </div>
                     </div>
-                </div>
+                ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0', marginBottom: '1.5rem', borderBottom: '1px solid var(--border)' }}>
+                        <h2 style={{ margin: 0, fontSize: '1.25rem', overflow: 'hidden', whiteSpace: 'nowrap' }}>SIPE ADMIN</h2>
+                        <div style={{ display: 'flex', gap: '0.25rem' }}>
+                            <button
+                                onClick={openThemeModal}
+                                style={{ background: 'var(--hover-bg)', border: 'none', color: 'var(--text-muted)', borderRadius: '8px', cursor: 'pointer', padding: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                title="Personalizar Tema y Apariencia"
+                            >
+                                <Palette size={20} />
+                            </button>
+                            <button
+                                onClick={toggleTheme}
+                                style={{ background: 'var(--hover-bg)', border: 'none', color: 'var(--text-muted)', borderRadius: '8px', cursor: 'pointer', padding: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                title={theme === 'dark' ? 'Modo claro rápido' : 'Modo oscuro rápido'}
+                            >
+                                {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+                            </button>
+                            <button
+                                onClick={() => setIsCollapsed(true)}
+                                style={{ background: 'var(--hover-bg)', border: 'none', color: 'var(--text-muted)', borderRadius: '8px', cursor: 'pointer', padding: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                title="Colapsar menú lateral"
+                                aria-label="Colapsar menú lateral"
+                            >
+                                <ChevronLeft size={20} />
+                            </button>
+                        </div>
+                    </div>
+                )}
 
                 {renderNavSections('sidebar')}
 
-                <div style={{ marginTop: 'auto', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.5rem', justifyContent: isCollapsed ? 'center' : 'flex-start' }}>
-                        <UserCircle size={isCollapsed ? 28 : 32} color="var(--primary)" />
+                <div style={{ marginTop: 'auto', borderTop: '1px solid var(--border)', paddingTop: isCollapsed ? '0.65rem' : '1rem' }}>
+                    <div
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: isCollapsed ? '0.25rem 0' : '0.5rem', justifyContent: isCollapsed ? 'center' : 'flex-start' }}
+                        title={isCollapsed ? `${user.nombre || user.username} (${user.role_id === 1 ? 'Administrador' : 'Usuario'})` : ''}
+                    >
+                        <UserCircle size={isCollapsed ? 24 : 32} color="var(--primary)" />
                         {!isCollapsed && (
                             <div>
                                 <div style={{ fontWeight: 'bold', fontSize: '0.9rem' }}>{user.nombre || user.username}</div>
@@ -1135,73 +1410,81 @@ export default function DashboardLayout() {
                             </div>
                         )}
                     </div>
-                    <button onClick={handleLogout} className="nav-item" style={{ background: 'none', border: 'none', width: '100%', textAlign: 'left', color: '#ef4444' }}>
-                        <LogOut size={20} />
-                        {!isCollapsed && <span>Cerrar Sesión</span>}
-                    </button>
                     {isCollapsed ? (
-                        <button
-                            onClick={() => openTab({ name: 'Consulta de Cambios', path: '/dashboard/seguridad/cambios', icon: GitCommit })}
-                            title={`Versión ${pkg.version} - Ver historial de cambios`}
-                            style={{
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                                padding: '0.4rem',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                width: '100%',
-                                color: 'var(--primary)',
-                                borderRadius: '6px',
-                                transition: 'background-color 0.15s ease'
-                            }}
-                            onMouseEnter={(e) => {
-                                e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.12)';
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.backgroundColor = 'transparent';
-                            }}
-                        >
-                            <GitCommit size={18} />
-                        </button>
+                        <>
+                            <button
+                                type="button"
+                                onClick={handleLogout}
+                                className="sidebar-rail-item"
+                                style={{ color: '#ef4444', marginTop: '0.2rem' }}
+                                title="Cerrar Sesión"
+                            >
+                                <LogOut size={18} />
+                                <span className="sidebar-rail-label">Salir</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => openTab({ name: 'Consulta de Cambios', path: '/dashboard/seguridad/cambios', icon: GitCommit })}
+                                title={`Versión ${pkg.version} - Ver historial de cambios`}
+                                className="sidebar-version-pill"
+                            >
+                                v{pkg.version}
+                            </button>
+                        </>
                     ) : (
-                        <button
-                            onClick={() => openTab({ name: 'Consulta de Cambios', path: '/dashboard/seguridad/cambios', icon: GitCommit })}
-                            title="Ver historial de cambios y actualizaciones (GitHub)"
-                            style={{
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                                padding: '0.3rem 0.5rem',
-                                textAlign: 'center',
-                                fontSize: '0.875rem',
-                                fontWeight: 600,
-                                color: 'var(--primary)',
-                                opacity: 0.95,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '0.4rem',
-                                width: '100%',
-                                borderRadius: '6px',
-                                transition: 'all 0.15s ease'
-                            }}
-                            onMouseEnter={(e) => {
-                                e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.12)';
-                                e.currentTarget.style.textDecoration = 'underline';
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.backgroundColor = 'transparent';
-                                e.currentTarget.style.textDecoration = 'none';
-                            }}
-                        >
-                            <GitCommit size={15} style={{ opacity: 0.85 }} />
-                            <span>version: {pkg.version}</span>
-                        </button>
+                        <>
+                            <button onClick={handleLogout} className="nav-item" style={{ background: 'none', border: 'none', width: '100%', textAlign: 'left', color: '#ef4444' }}>
+                                <LogOut size={20} />
+                                <span>Cerrar Sesión</span>
+                            </button>
+                            <button
+                                onClick={() => openTab({ name: 'Consulta de Cambios', path: '/dashboard/seguridad/cambios', icon: GitCommit })}
+                                title="Ver historial de cambios y actualizaciones (GitHub)"
+                                style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    padding: '0.3rem 0.5rem',
+                                    textAlign: 'center',
+                                    fontSize: '0.875rem',
+                                    fontWeight: 600,
+                                    color: 'var(--primary)',
+                                    opacity: 0.95,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '0.4rem',
+                                    width: '100%',
+                                    borderRadius: '6px',
+                                    transition: 'all 0.15s ease'
+                                }}
+                                onMouseEnter={(e) => {
+                                    e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.12)';
+                                    e.currentTarget.style.textDecoration = 'underline';
+                                }}
+                                onMouseLeave={(e) => {
+                                    e.currentTarget.style.backgroundColor = 'transparent';
+                                    e.currentTarget.style.textDecoration = 'none';
+                                }}
+                            >
+                                <GitCommit size={15} style={{ opacity: 0.85 }} />
+                                <span>version: {pkg.version}</span>
+                            </button>
+                        </>
                     )}
                 </div>
             </aside>
+            {isCollapsed && !isMobile && hoveredFlyout && (
+                <SidebarCollapsedFlyout
+                    group={hoveredFlyout.group}
+                    anchorRect={hoveredFlyout.anchorRect}
+                    activeTabPath={activeTabPath}
+                    onSelectItem={openTab}
+                    onMouseEnter={cancelCloseFlyout}
+                    onMouseLeave={scheduleCloseFlyout}
+                    onClose={closeFlyoutNow}
+                />
+            )}
 
             <main className="main-content">
                 <div style={{ display: 'flex', alignItems: 'flex-end', background: 'var(--bg)', borderBottom: '1px solid var(--border)', paddingRight: '0.75rem' }}>

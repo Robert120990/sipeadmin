@@ -272,8 +272,8 @@ select {
 }
 
 .dashboard-layout.collapsed .sidebar {
-  width: 80px;
-  padding: 1.5rem 0.75rem;
+  width: 84px;
+  padding: 0.75rem 0.45rem;
 }
 
 .sidebar h2 {
@@ -314,13 +314,287 @@ select {
 }
 
 .dashboard-layout.collapsed .nav-item {
-  padding: 0.75rem;
+  padding: 0.6rem 0.25rem;
   justify-content: center;
   gap: 0;
 }
 
-.dashboard-layout.collapsed .nav-item span {
+.dashboard-layout.collapsed .nav-item .sidebar-expanded-only {
   display: none;
+}
+
+.dashboard-layout.collapsed .sidebar-nav {
+  gap: 0.3rem;
+  padding-right: 2px;
+}
+
+.dashboard-layout.collapsed .sidebar-rail-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  padding: 0.52rem 0.2rem;
+  border-radius: 14px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  overflow: visible;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.dashboard-layout.collapsed .sidebar-rail-item:hover,
+.dashboard-layout.collapsed .sidebar-rail-item.flyout-open {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+.dashboard-layout.collapsed .sidebar-rail-item.active,
+.dashboard-layout.collapsed .sidebar-rail-item.flyout-open {
+  background: rgba(99, 102, 241, 0.16);
+  color: var(--text);
+}
+
+.dashboard-layout.collapsed .sidebar-rail-item.active::before,
+.dashboard-layout.collapsed .sidebar-rail-item.flyout-open::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 0 4px 4px 0;
+  background: var(--primary);
+}
+
+.dashboard-layout.collapsed .sidebar-rail-item .sidebar-rail-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
+.sidebar-rail-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 0.25rem 0.35rem;
+  opacity: 0.85;
+}
+
+.sidebar-collapsed-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-collapsed-btn-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.sidebar-collapsed-icon-btn {
+  background: var(--hover-bg);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 10px;
+  cursor: pointer;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sidebar-collapsed-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--primary);
+}
+
+.sidebar-version-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0.35rem 0.25rem;
+  margin-top: 0.35rem;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 102, 241, 0.32);
+  background: rgba(99, 102, 241, 0.12);
+  color: var(--primary);
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  letter-spacing: 0.01em;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.sidebar-version-pill:hover {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: var(--primary);
+}
+
+.sidebar-flyout {
+  position: fixed;
+  z-index: 1200;
+  width: 256px;
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text);
+  box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  animation: sidebarFlyoutIn 0.14s ease-out;
+}
+
+.sidebar-flyout::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -14px;
+  width: 14px;
+}
+
+@keyframes sidebarFlyoutIn {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sidebar-flyout-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-flyout-title {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.sidebar-flyout-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sidebar-flyout-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: var(--primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-flyout-body {
+  padding: 0.45rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.sidebar-flyout-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.sidebar-flyout-section + .sidebar-flyout-section {
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-flyout-section-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.sidebar-flyout-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.48rem 0.65rem;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.sidebar-flyout-item:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+.sidebar-flyout-item.active {
+  background: rgba(99, 102, 241, 0.18);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.sidebar-flyout-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sidebar-flyout-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Scrollbar Styling */
