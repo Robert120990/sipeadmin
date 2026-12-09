@@ -114,9 +114,9 @@
     "semantic_hash": ""
   },
   "backend/routes/conciliacion.js": {
-    "mtime": 1796770897.5968423,
-    "seen": 1796771221.8301573,
-    "ast_hash": "9480483ba19c41c675a942c9533f2a66",
+    "mtime": 1796834373.6034074,
+    "seen": 1796834465.7492821,
+    "ast_hash": "8cee57a0b1525173351ffb9e2b19dde2",
     "semantic_hash": ""
   },
   "backend/routes/config.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1796771876.9685886,
-    "seen": 1796789782.1875355,
-    "ast_hash": "b5ee5f3f36675ebd2682c79e7c66e6f4",
+    "mtime": 1796793561.838756,
+    "seen": 1796834465.7492821,
+    "ast_hash": "355279bfde62e23c93ca9cf8bfe838a2",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -678,9 +678,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConciliacionBancaria.jsx": {
-    "mtime": 1796771028.3023684,
-    "seen": 1796771221.8301573,
-    "ast_hash": "873aca294edc2407fd096cbe53ea5730",
+    "mtime": 1796834373.7578518,
+    "seen": 1796834465.7492821,
+    "ast_hash": "336787ebb0effc19dc5e3a17ad9fe72c",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionContabilidad.jsx": {
@@ -2358,9 +2358,9 @@
     "semantic_hash": ""
   },
   "backend/test/bancosAuditAndDaniaTickets.test.js": {
-    "mtime": 1796771350.5043695,
-    "seen": 1796771571.7948892,
-    "ast_hash": "ca5002c358644e1528216995c02014ac",
+    "mtime": 1796834404.6864803,
+    "seen": 1796834465.7492821,
+    "ast_hash": "0d31276973a8331ccac9b9d30b67968e",
     "semantic_hash": ""
   },
   "backend/uploads/pagos/pago_501_1796771361390_fa5a291dbbad.pdf": {
@@ -2570,6 +2570,54 @@
   "backend/uploads/pagos/pago_501_1796789741092_085c1a2eee03.webp": {
     "mtime": 1796789741.0933454,
     "seen": 1796789782.1875355,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796825051124_052bf314f485.pdf": {
+    "mtime": 1796825051.1243522,
+    "seen": 1796834465.7492821,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796825051124_281fb63a32e4.pdf": {
+    "mtime": 1796825051.1243522,
+    "seen": 1796834465.7492821,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796825051125_6973090daed4.pdf": {
+    "mtime": 1796825051.1243522,
+    "seen": 1796834465.7492821,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796834421031_4705dba74b4e.pdf": {
+    "mtime": 1796834421.0326798,
+    "seen": 1796834465.7492821,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796834421032_f1670e9ebd99.pdf": {
+    "mtime": 1796834421.0337987,
+    "seen": 1796834465.7492821,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796834421033_b7c54d4e48c2.pdf": {
+    "mtime": 1796834421.0337987,
+    "seen": 1796834465.7492821,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796825051125_6393940b7642.webp": {
+    "mtime": 1796825051.1243522,
+    "seen": 1796834465.7492821,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796834421034_023db88722e2.webp": {
+    "mtime": 1796834421.0351405,
+    "seen": 1796834465.7492821,
     "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   }

@@ -1,7 +1,7 @@
-# Graph Report - SIPEOFI  (2026-12-08)
+# Graph Report - SIPEOFI  (2026-12-09)
 
 ## Corpus Check
-- 337 files · ~1,090,072 words
+- 337 files · ~1,091,344 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 3, .example 2, .bat 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `47daeb6b`
+- Built from commit: `994d14ab`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -899,7 +899,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `ConciliacionBancaria.jsx` be split into smaller, more focused modules?**
   _Cohesion score 0.1455026455026455 - nodes in this community are weakly interconnected._
 - **Why does `express` connect `middleware/auth.js` to `consultaPedidos.js`, `server.js`, `operaciones.js`, `inteligencia.js`, `githubChanges.js`, `backend/package.json`, `bankStatementParserService.js`, `bancos.js`, `bancosP0Remediation.test.js`, `config.js`, `conciliacion.js`, `m5Carryovers.test.js`, `ai.js`, `controlPagosCapturas.test.js`, `e2eHarness.helper.js`, `consultasCompetenciaRoutes.js`, `requirePermission`, `bancosM1B.test.js`, `tareasAttachments.test.js`, `tasks.js`, `bancosIntegrityService.js`, `consultas.js`, `onedrive.js`, `systemHardeningAudit.test.js`, `telegram.js`, `bancosBloquesABC.test.js`, `transferenciasInternas.test.js`, `finanzas.js`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+  _High betweenness centrality (0.023) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `handleSmartNaturalLanguageQuery()` (e.g. with `telegramBotService.js` and `noReplyKeyboardFn()`) actually correct?**
   _`handleSmartNaturalLanguageQuery()` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **Should `lazyPages.js` be split into smaller, more focused modules?**
