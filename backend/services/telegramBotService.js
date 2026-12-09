@@ -212,6 +212,23 @@ const {
     handleFinanceApprovalCallback
 } = require('./telegramFinanceApprovalService');
 
+const {
+    shouldSkipLiveTestDbWrite,
+    saveTelegramSession,
+    loadTelegramSession,
+    deleteTelegramSession
+} = require('./telegramSessionStore');
+
+const {
+    getChequesVencidosData,
+    formatChequesVencidosMessage,
+    getPendingReaperturasData,
+    formatPendingReaperturasMessage,
+    getReaperturasInlineMarkup,
+    canUserApproveBankReapertura,
+    handleBankActionsCallback
+} = require('./telegramBankActionsService');
+
 let runtimeIo = null;
 
 /**
@@ -253,6 +270,8 @@ const setUserConversationContext = (userId, updates = {}) => {
         lastProduct: null,
         lastTopic: null,
         lastPeriod: null,
+        lastMonth: null,
+        lastYear: null,
         lastHourReport: null,
         lastSolarReport: null,
         history: []
@@ -275,6 +294,8 @@ const setUserConversationContext = (userId, updates = {}) => {
         lastProduct: updates.lastProduct !== undefined ? updates.lastProduct : existing.lastProduct,
         lastTopic: updates.lastTopic !== undefined ? updates.lastTopic : existing.lastTopic,
         lastPeriod: updates.lastPeriod !== undefined ? updates.lastPeriod : existing.lastPeriod,
+        lastMonth: updates.lastMonth !== undefined ? updates.lastMonth : existing.lastMonth,
+        lastYear: updates.lastYear !== undefined ? updates.lastYear : existing.lastYear,
         lastHourReport: updates.lastHourReport !== undefined ? updates.lastHourReport : existing.lastHourReport,
         lastSolarReport: updates.lastSolarReport !== undefined ? updates.lastSolarReport : existing.lastSolarReport,
         history: newHistory,
@@ -282,12 +303,29 @@ const setUserConversationContext = (userId, updates = {}) => {
     };
 
     userConversationContext.set(key, merged);
+    saveTelegramSession('context', key, merged, CONVERSATION_CONTEXT_TTL).catch(() => {});
     return merged;
 };
 
 const clearUserConversationContext = (userId) => {
     if (!userId) return;
-    userConversationContext.delete(String(userId));
+    const key = String(userId);
+    userConversationContext.delete(key);
+    deleteTelegramSession('context', key).catch(() => {});
+};
+
+const hydrateUserConversationContext = async (userId) => {
+    if (!userId) return null;
+    const existing = getUserConversationContext(userId);
+    if (existing) return existing;
+    const key = String(userId);
+    const persisted = await loadTelegramSession('context', key).catch(() => null);
+    if (persisted && typeof persisted === 'object') {
+        const restored = { ...persisted, updatedAt: Date.now() };
+        userConversationContext.set(key, restored);
+        return restored;
+    }
+    return null;
 };
 
 /**
@@ -411,39 +449,56 @@ const getFeedbackInlineMarkup = (feedbackId) => {
     };
 };
 
+const getVentasFollowupMarkup = () => ({
+    inline_keyboard: [[
+        { text: '📅 Ayer', callback_data: 'tg_ctx:ventas_ayer' },
+        { text: '📈 Mes actual', callback_data: 'tg_ctx:ventas_mes' },
+        { text: '📄 PDF', callback_data: 'tg_ctx:ventas_pdf' }
+    ]]
+});
+
+const getBancosFollowupMarkup = () => ({
+    inline_keyboard: [[
+        { text: '⚠️ Cheques >180d', callback_data: 'tg_bank:vencidos' },
+        { text: '🔓 Reaperturas', callback_data: 'tg_bank:reap:list' }
+    ]]
+});
+
 /**
  * Enviar mensaje con botones interactivos de retroalimentación (Sí / No)
  */
-const sendTelegramResponseWithFeedback = async (chatId, text, { user, query, responseSummary = null, reply_markup = null }) => {
+const sendTelegramResponseWithFeedback = async (chatId, text, { user, query, responseSummary = null, reply_markup = null, skipFeedback = false }) => {
     let feedbackId = null;
-    try {
-        const plainBody = String(text || '')
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/[ \t]+/g, ' ')
-            .replace(/\n{3,}/g, '\n\n')
-            .trim();
-        const richSummary = responseSummary && plainBody && !plainBody.includes(responseSummary)
-            ? `[${responseSummary}] ${plainBody}`.substring(0, 980)
-            : (plainBody || responseSummary || '').substring(0, 980);
+    if (!skipFeedback) {
+        try {
+            const plainBody = String(text || '')
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/[ \t]+/g, ' ')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+            const richSummary = responseSummary && plainBody && !plainBody.includes(responseSummary)
+                ? `[${responseSummary}] ${plainBody}`.substring(0, 980)
+                : (plainBody || responseSummary || '').substring(0, 980);
 
-        feedbackId = await createFeedbackEntry({
-            telegramUserId: user?.telegram_user_id || chatId,
-            telegramUsername: user?.telegram_username,
-            firstName: user?.first_name,
-            chatId,
-            consultaOriginal: query || 'Consulta directa',
-            respuestaResumen: richSummary,
-            calificacion: 'PENDIENTE'
-        });
-    } catch (fbErr) {
-        console.error('[TelegramBot] Error al preparar feedback:', fbErr.message);
+            feedbackId = await createFeedbackEntry({
+                telegramUserId: user?.telegram_user_id || chatId,
+                telegramUsername: user?.telegram_username,
+                firstName: user?.first_name,
+                chatId,
+                consultaOriginal: query || 'Consulta directa',
+                respuestaResumen: richSummary,
+                calificacion: 'PENDIENTE'
+            });
+        } catch (fbErr) {
+            console.error('[TelegramBot] Error al preparar feedback:', fbErr.message);
+        }
     }
 
     let finalMarkup = null;
     let finalText = text;
     const extraRows = (reply_markup && reply_markup.inline_keyboard) ? reply_markup.inline_keyboard : [];
 
-    if (feedbackId) {
+    if (!skipFeedback && feedbackId) {
         finalText = `${text}\n\n<i>¿Contesté bien a tu pregunta?</i>`;
         const fbRows = [
             [
@@ -776,14 +831,16 @@ const handleCallbackQuery = async (cq) => {
         }
     }
 
-    // Callbacks ejecutivos: Abonos por comprobante (tg_rcp), Centinela (tg_sent), Gráficas PNG (tg_chr), Finanzas (tg_fin), Aprobaciones (tg_apr) - fail-closed
+    // Callbacks ejecutivos: Abonos por comprobante (tg_rcp), Centinela (tg_sent), Gráficas PNG (tg_chr), Finanzas (tg_fin), Aprobaciones (tg_apr), Bancos (tg_bank), Contexto (tg_ctx) - fail-closed
     if (
         data.startsWith('tg_rcp:') ||
         data.startsWith('tg_sent:') ||
         data.startsWith('tg_audit_cortes:') ||
         data.startsWith('tg_chr:') ||
         data.startsWith('tg_fin:') ||
-        data.startsWith('tg_apr:')
+        data.startsWith('tg_apr:') ||
+        data.startsWith('tg_bank:') ||
+        data.startsWith('tg_ctx:')
     ) {
         try {
             const db = getDb();
@@ -871,6 +928,51 @@ const handleCallbackQuery = async (cq) => {
                     transport
                 });
                 if (handled) return;
+            }
+
+            if (data.startsWith('tg_bank:')) {
+                const handled = await handleBankActionsCallback({
+                    db,
+                    io: runtimeIo,
+                    cq,
+                    user: tgUser,
+                    effectivePerms: effPerms,
+                    transport
+                });
+                if (handled) return;
+            }
+
+            if (data.startsWith('tg_ctx:')) {
+                if (data === 'tg_ctx:ventas_ayer') {
+                    await answerCallbackQuery(cq.id, '⛽ Consultando ventas de ayer...');
+                    await handleIncomingMessage({
+                        message_id: messageId,
+                        from: cq.from,
+                        chat: cq.message?.chat || { id: chatId },
+                        text: 'Ventas de ayer'
+                    });
+                    return;
+                }
+                if (data === 'tg_ctx:ventas_mes') {
+                    await answerCallbackQuery(cq.id, '📈 Consultando ventas del mes...');
+                    await handleIncomingMessage({
+                        message_id: messageId,
+                        from: cq.from,
+                        chat: cq.message?.chat || { id: chatId },
+                        text: 'Ventas este mes'
+                    });
+                    return;
+                }
+                if (data === 'tg_ctx:ventas_pdf') {
+                    if (!effPerms.ventas && !effPerms.isAdmin) {
+                        await answerCallbackQuery(cq.id, '⛔ Sin permiso para consultar ventas.');
+                        return;
+                    }
+                    await answerCallbackQuery(cq.id, '📄 Generando PDF ejecutivo de ventas...');
+                    const ctx = fromId ? await hydrateUserConversationContext(fromId) : null;
+                    await buildAndSendTopicPdf(chatId, 'ventas', { targetDate: ctx?.lastDate || getDateStr(-1) });
+                    return;
+                }
             }
         } catch (execCbErr) {
             console.error('[TelegramBot] Error en callback ejecutivo:', execCbErr.message);
@@ -1540,14 +1642,36 @@ const getUserEffectivePermissions = async (user) => {
 /**
  * Registrar en bitácora de consultas de Telegram
  */
-const logTelegramQuery = async (telegramUserId, comando, consulta, autorizado = 1) => {
+const logTelegramQuery = async (telegramUserId, comando, consulta, autorizado = 1, meta = {}) => {
     try {
         const db = getDb();
-        if (!db) return;
-        await db.query(
-            'INSERT INTO telegram_bitacora (telegram_user_id, comando, consulta, autorizado) VALUES (?, ?, ?, ?)',
-            [String(telegramUserId), String(comando).slice(0, 100), String(consulta || '').slice(0, 250), autorizado ? 1 : 0]
-        );
+        if (!db || shouldSkipLiveTestDbWrite(db)) return;
+        const { intent = null, engine = null, durationMs = null } = meta || {};
+        const normIntent = intent ? String(intent).slice(0, 64) : null;
+        const normEngine = engine ? String(engine).slice(0, 32) : null;
+        const normDuration = Number.isFinite(Number(durationMs)) ? Math.max(0, Math.round(Number(durationMs))) : null;
+        const params7 = [
+            String(telegramUserId),
+            String(comando).slice(0, 100),
+            String(consulta || '').slice(0, 250),
+            autorizado ? 1 : 0,
+            normIntent,
+            normEngine,
+            normDuration
+        ];
+        try {
+            await db.query(
+                'INSERT INTO telegram_bitacora (telegram_user_id, comando, consulta, autorizado, intent, engine, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                params7
+            );
+        } catch (colErr) {
+            const isMissingCol = colErr?.code === 'ER_BAD_FIELD_ERROR' || colErr?.errno === 1054 || /Unknown column/i.test(String(colErr?.message || ''));
+            if (!isMissingCol) throw colErr;
+            await db.query(
+                'INSERT INTO telegram_bitacora (telegram_user_id, comando, consulta, autorizado) VALUES (?, ?, ?, ?)',
+                params7.slice(0, 4)
+            );
+        }
     } catch (e) {
         console.warn('[TelegramBot] No se pudo guardar bitácora de telegram:', e.message);
     }
@@ -2526,6 +2650,62 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
         }
     }
 
+    // 0.28b Solicitudes de Reapertura de Conciliación Bancaria (1-tap)
+    if (parsed.isReaperturas) {
+        if (!effectivePerms.saldos_banco && !effectivePerms.saldos_chequera && !effectivePerms.alertas && !effectivePerms.isAdmin) {
+            await logTelegramQuery(user.telegram_user_id, rawText, 'Permiso denegado reaperturas', 0, { intent: 'reaperturas', engine: 'nlu' });
+            await sendTelegramMessage(chatId, '⚠️ No tienes permiso asignado para consultar reaperturas bancarias.', keyboard);
+            return true;
+        }
+        sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+            const rows = await getPendingReaperturasData(getDb());
+            const canApprove = canUserApproveBankReapertura(effectivePerms);
+            await logTelegramQuery(user.telegram_user_id, rawText, `Reaperturas pendientes: ${rows.length}`, 1, { intent: 'reaperturas', engine: 'nlu' });
+            setUserConversationContext(user?.telegram_user_id, { lastTopic: 'reaperturas', query: rawText });
+            await sendFeedback(chatId, formatPendingReaperturasMessage(rows), {
+                user,
+                query: rawText,
+                reply_markup: getReaperturasInlineMarkup(rows, canApprove)
+            });
+            return true;
+        } catch (err) {
+            console.error('[TelegramBot] Error en consulta de reaperturas NLU:', err);
+            await sendTelegramMessage(chatId, '❌ Error al consultar reaperturas pendientes: ' + escapeHtml(err.message), keyboard);
+            return true;
+        }
+    }
+
+    // 0.28c Cheques en Tránsito con >180 días (Caducos)
+    if (parsed.isChequesVencidos) {
+        if (!effectivePerms.saldos_banco && !effectivePerms.saldos_chequera && !effectivePerms.alertas && !effectivePerms.isAdmin) {
+            await logTelegramQuery(user.telegram_user_id, rawText, 'Permiso denegado cheques vencidos', 0, { intent: 'cheques_vencidos', engine: 'nlu' });
+            await sendTelegramMessage(chatId, '⚠️ No tienes permiso asignado para consultar cheques vencidos.', keyboard);
+            return true;
+        }
+        sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+            const vencidosData = await getChequesVencidosData(getDb());
+            await logTelegramQuery(user.telegram_user_id, rawText, `Cheques >180d: ${vencidosData.total_cheques || 0}`, 1, { intent: 'cheques_vencidos', engine: 'nlu' });
+            setUserConversationContext(user?.telegram_user_id, { lastTopic: 'cheques_vencidos', query: rawText });
+            await sendFeedback(chatId, formatChequesVencidosMessage(vencidosData), {
+                user,
+                query: rawText,
+                reply_markup: {
+                    inline_keyboard: [[
+                        { text: '🏦 Saldos Bancos', callback_data: 'menu_act:bancos' },
+                        { text: '🔓 Reaperturas', callback_data: 'tg_bank:reap:list' }
+                    ]]
+                }
+            });
+            return true;
+        } catch (err) {
+            console.error('[TelegramBot] Error en consulta de cheques vencidos NLU:', err);
+            await sendTelegramMessage(chatId, '❌ Error al consultar cheques vencidos: ' + escapeHtml(err.message), keyboard);
+            return true;
+        }
+    }
+
     // 0.29 Consulta explícita de Saldos en Chequera (con soporte de filtro por banco, contribuyente/titular, estación o cuenta)
     if (parsed.isChequera) {
         if (!effectivePerms.saldos_chequera) {
@@ -2543,12 +2723,12 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
                 matchedAccountNumber: parsed.matchedAccountNumber
             });
             const msg = formatChequeraMessage(payload);
-            await logTelegramQuery(user.telegram_user_id, rawText, payload.filterLabel ? `Chequera (${payload.filterLabel})` : 'Saldos en Chequera', 1);
+            await logTelegramQuery(user.telegram_user_id, rawText, payload.filterLabel ? `Chequera (${payload.filterLabel})` : 'Saldos en Chequera', 1, { intent: 'chequera', engine: 'nlu' });
             setUserConversationContext(user?.telegram_user_id, {
                 lastTopic: 'chequera',
                 query: rawText
             });
-            await sendFeedback(chatId, msg, { user, query: rawText });
+            await sendFeedback(chatId, msg, { user, query: rawText, reply_markup: getBancosFollowupMarkup() });
             return true;
         } catch (err) {
             console.error('[TelegramBot] Error en consulta de chequera NLU:', err);
@@ -2574,12 +2754,12 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
                 matchedAccountNumber: parsed.matchedAccountNumber
             });
             const msg = formatBancosMessage(payload);
-            await logTelegramQuery(user.telegram_user_id, rawText, payload.filterLabel ? `Bancos (${payload.filterLabel})` : 'Saldos en Bancos', 1);
+            await logTelegramQuery(user.telegram_user_id, rawText, payload.filterLabel ? `Bancos (${payload.filterLabel})` : 'Saldos en Bancos', 1, { intent: 'bancos', engine: 'nlu' });
             setUserConversationContext(user?.telegram_user_id, {
                 lastTopic: 'bancos',
                 query: rawText
             });
-            await sendFeedback(chatId, msg, { user, query: rawText });
+            await sendFeedback(chatId, msg, { user, query: rawText, reply_markup: getBancosFollowupMarkup() });
             return true;
         } catch (err) {
             console.error('[TelegramBot] Error en consulta global de bancos NLU:', err);
@@ -2722,7 +2902,7 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
             const { getResumenMensualData } = require('../routes/consultas');
             const data = await getResumenMensualData(externalDb, y, m, accountingDb);
             const msg = formatVentasMensualMessage(data, y, m);
-            await logTelegramQuery(user.telegram_user_id, rawText, `Ventas Mensual ${y}-${m}`, 1);
+            await logTelegramQuery(user.telegram_user_id, rawText, `Ventas Mensual ${y}-${m}`, 1, { intent: 'ventas_mensual', engine: 'nlu' });
             setUserConversationContext(user?.telegram_user_id, {
                 lastPeriod: `${y}-${String(m).padStart(2, '0')}`,
                 lastMonth: m,
@@ -2730,7 +2910,7 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
                 lastTopic: 'ventas_mensual',
                 query: rawText
             });
-            await sendFeedback(chatId, msg, { user, query: rawText });
+            await sendFeedback(chatId, msg, { user, query: rawText, reply_markup: getVentasFollowupMarkup() });
             return true;
         } catch (err) {
             console.error('[TelegramBot] Error en consulta de ventas mensual:', err);
@@ -2835,7 +3015,7 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
                         lastTopic: 'ventas_estacion',
                         query: rawText
                     });
-                    await sendFeedback(chatId, msg, { user, query: rawText });
+                    await sendFeedback(chatId, msg, { user, query: rawText, reply_markup: getVentasFollowupMarkup() });
                     return true;
                 }
             }
@@ -2849,7 +3029,7 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
             const tienda = tiendas.find(t => normalizeText(t.empresa).includes(parsed.matchedStation.tiendaKey));
 
             const msg = formatSpecificStationMessage(st, parsed.matchedFuel, parsed.targetDate, tienda);
-            await logTelegramQuery(user.telegram_user_id, rawText, `Estación: ${st.empresa}`, 1);
+            await logTelegramQuery(user.telegram_user_id, rawText, `Estación: ${st.empresa}`, 1, { intent: 'ventas_estacion', engine: 'nlu' });
             try {
                 const { learnAlias } = require('./conversationalAiService');
                 learnAlias('station', parsed.matchedStation.id, rawText).catch(() => {});
@@ -2864,7 +3044,7 @@ const handleSmartNaturalLanguageQuery = async (user, rawText, chatId, effectiveP
                 lastTopic: 'ventas_estacion',
                 query: rawText
             });
-            await sendFeedback(chatId, msg, { user, query: rawText });
+            await sendFeedback(chatId, msg, { user, query: rawText, reply_markup: getVentasFollowupMarkup() });
             return true;
         } catch (err) {
             console.error('[TelegramBot] Error en consulta de estación específica:', err);
@@ -3206,6 +3386,8 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
         await sendTelegramMessage(chatId, inactiveMsg);
         return;
     }
+
+    await hydrateUserConversationContext(user.telegram_user_id).catch(() => null);
 
     const MAX_TELEGRAM_MEDIA_BYTES = 10 * 1024 * 1024;
     const isSafeTelegramFilePath = (fp) => typeof fp === 'string' && /^[a-zA-Z0-9/_.-]+$/.test(fp) && !fp.includes('..');
@@ -3830,9 +4012,60 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
     }
 
     // Comandos de Ayuda
-    if (cleanLower === 'ayuda' || cleanLower === 'help') {
-        await logTelegramQuery(user.telegram_user_id, '/ayuda', 'Consulta de ayuda', 1);
+    if (cleanLower === 'ayuda' || cleanLower === 'help' || normalizedMenuCmd === 'ayuda' || normalizedMenuCmd === 'help') {
+        await logTelegramQuery(user.telegram_user_id, '/ayuda', 'Consulta de ayuda', 1, { intent: 'ayuda', engine: 'direct' });
         await sendTelegramMessage(chatId, voicePrefix + formatHelpMessage(), keyboard);
+        return;
+    }
+
+    // Comandos directos: Reaperturas Bancarias y Cheques Vencidos (>180d)
+    if (normalizedMenuCmd === 'reaperturas' || normalizedMenuCmd === 'reapertura') {
+        if (!effectivePerms.saldos_banco && !effectivePerms.saldos_chequera && !effectivePerms.alertas && !effectivePerms.isAdmin) {
+            await logTelegramQuery(user.telegram_user_id, '/reaperturas', 'Permiso denegado', 0, { intent: 'reaperturas', engine: 'direct' });
+            await sendTelegramMessage(chatId, voicePrefix + '⚠️ No tienes permiso asignado para consultar reaperturas bancarias.', keyboard);
+            return;
+        }
+        sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+            const rows = await getPendingReaperturasData(getDb());
+            const canApprove = canUserApproveBankReapertura(effectivePerms);
+            await logTelegramQuery(user.telegram_user_id, '/reaperturas', `Pendientes: ${rows.length}`, 1, { intent: 'reaperturas', engine: 'direct', durationMs: Date.now() - queryStartTime });
+            await sendTelegramResponseWithFeedback(chatId, voicePrefix + formatPendingReaperturasMessage(rows), {
+                user,
+                query: rawText,
+                responseSummary: `Reaperturas pendientes: ${rows.length}`,
+                reply_markup: getReaperturasInlineMarkup(rows, canApprove)
+            });
+        } catch (err) {
+            await sendTelegramMessage(chatId, voicePrefix + '❌ Error consultando reaperturas: ' + escapeHtml(err.message), keyboard);
+        }
+        return;
+    }
+
+    if (normalizedMenuCmd === 'cheques vencidos' || normalizedMenuCmd === 'cheques_vencidos' || normalizedMenuCmd === 'cheques caducos') {
+        if (!effectivePerms.saldos_banco && !effectivePerms.saldos_chequera && !effectivePerms.alertas && !effectivePerms.isAdmin) {
+            await logTelegramQuery(user.telegram_user_id, '/cheques_vencidos', 'Permiso denegado', 0, { intent: 'cheques_vencidos', engine: 'direct' });
+            await sendTelegramMessage(chatId, voicePrefix + '⚠️ No tienes permiso asignado para consultar cheques vencidos.', keyboard);
+            return;
+        }
+        sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+            const vencidosData = await getChequesVencidosData(getDb());
+            await logTelegramQuery(user.telegram_user_id, '/cheques_vencidos', `Cheques >180d: ${vencidosData.total_cheques || 0}`, 1, { intent: 'cheques_vencidos', engine: 'direct', durationMs: Date.now() - queryStartTime });
+            await sendTelegramResponseWithFeedback(chatId, voicePrefix + formatChequesVencidosMessage(vencidosData), {
+                user,
+                query: rawText,
+                responseSummary: `Cheques >180d: ${vencidosData.total_cheques || 0}`,
+                reply_markup: {
+                    inline_keyboard: [[
+                        { text: '🏦 Saldos Bancos', callback_data: 'menu_act:bancos' },
+                        { text: '🔓 Reaperturas', callback_data: 'tg_bank:reap:list' }
+                    ]]
+                }
+            });
+        } catch (err) {
+            await sendTelegramMessage(chatId, voicePrefix + '❌ Error consultando cheques vencidos: ' + escapeHtml(err.message), keyboard);
+        }
         return;
     }
 
@@ -4207,7 +4440,7 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
         sendChatAction(chatId, 'typing').catch(() => {});
         try {
             const data = await getSaldosBancosData();
-            await logTelegramQuery(user.telegram_user_id, 'bancos', `Total: ${data.total}`, 1);
+            await logTelegramQuery(user.telegram_user_id, 'bancos', `Total: ${data.total}`, 1, { intent: 'bancos', engine: 'direct', durationMs: Date.now() - queryStartTime });
             setUserConversationContext(user.telegram_user_id, {
                 lastStationId: null,
                 lastStationName: null,
@@ -4216,7 +4449,7 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
                 lastTopic: 'bancos',
                 query: rawText
             });
-            await sendTelegramResponseWithFeedback(chatId, voicePrefix + formatBancosMessage(data), { user, query: 'Saldos en Bancos', responseSummary: `Total: ${data.total}` });
+            await sendTelegramResponseWithFeedback(chatId, voicePrefix + formatBancosMessage(data), { user, query: 'Saldos en Bancos', responseSummary: `Total: ${data.total}`, reply_markup: getBancosFollowupMarkup() });
         } catch (err) {
             console.error('[TelegramBot] Error en consulta de bancos:', err);
             await sendTelegramMessage(chatId, voicePrefix + '❌ Ocurrió un error al consultar saldos bancarios: ' + escapeHtml(err.message), keyboard);
@@ -4235,7 +4468,7 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
         sendChatAction(chatId, 'typing').catch(() => {});
         try {
             const data = await getSaldosChequeraData();
-            await logTelegramQuery(user.telegram_user_id, 'chequera', `Total: ${data.total}`, 1);
+            await logTelegramQuery(user.telegram_user_id, 'chequera', `Total: ${data.total}`, 1, { intent: 'chequera', engine: 'direct', durationMs: Date.now() - queryStartTime });
             setUserConversationContext(user.telegram_user_id, {
                 lastStationId: null,
                 lastStationName: null,
@@ -4244,7 +4477,7 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
                 lastTopic: 'chequera',
                 query: rawText
             });
-            await sendTelegramResponseWithFeedback(chatId, voicePrefix + formatChequeraMessage(data), { user, query: 'Saldos en Chequera', responseSummary: `Total: ${data.total}` });
+            await sendTelegramResponseWithFeedback(chatId, voicePrefix + formatChequeraMessage(data), { user, query: 'Saldos en Chequera', responseSummary: `Total: ${data.total}`, reply_markup: getBancosFollowupMarkup() });
         } catch (err) {
             console.error('[TelegramBot] Error en consulta de chequera:', err);
             await sendTelegramMessage(chatId, voicePrefix + '❌ Ocurrió un error al consultar saldos en chequeras: ' + escapeHtml(err.message), keyboard);
@@ -4309,8 +4542,8 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
                 }
             }
 
-            await logTelegramQuery(user.telegram_user_id, 'ventas', `Fecha: ${targetDate}`, 1);
-            setUserConversationContext(user.telegram_user_id, {
+            await logTelegramQuery(user.telegram_user_id, 'ventas', `Fecha: ${targetDate}`, 1, { intent: 'ventas_global', engine: 'direct', durationMs: Date.now() - queryStartTime });
+            setUserConversationContext(user?.telegram_user_id, {
                 lastDate: targetDate,
                 lastStationId: null,
                 lastStationName: null,
@@ -4322,7 +4555,7 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
                 isTodayOpenShift: targetDate === todayStr && totalClosedToday === 0,
                 latestClosedRef
             });
-            await sendTelegramResponseWithFeedback(chatId, voicePrefix + ventasMsg, { user, query: `Ventas ${targetDate}`, responseSummary: `Fecha: ${targetDate}` });
+            await sendTelegramResponseWithFeedback(chatId, voicePrefix + ventasMsg, { user, query: `Ventas ${targetDate}`, responseSummary: `Fecha: ${targetDate}`, reply_markup: getVentasFollowupMarkup() });
         } catch (err) {
             console.error('[TelegramBot] Error en consulta de ventas:', err);
             await sendTelegramMessage(chatId, voicePrefix + '❌ Ocurrió un error al consultar las ventas: ' + escapeHtml(err.message), keyboard);
@@ -4339,10 +4572,41 @@ const handleIncomingMessage = async (msg, contextOptions = {}) => {
     );
 };
 
+const MAX_PROCESSED_UPDATE_IDS = 1000;
+const processedUpdateIds = new Set();
+
+const isDuplicateTelegramUpdate = (updateId) => {
+    if (updateId === undefined || updateId === null) return false;
+    const key = String(updateId);
+    if (processedUpdateIds.has(key)) return true;
+    processedUpdateIds.add(key);
+    if (processedUpdateIds.size > MAX_PROCESSED_UPDATE_IDS) {
+        const oldest = processedUpdateIds.values().next().value;
+        if (oldest !== undefined) processedUpdateIds.delete(oldest);
+    }
+    return false;
+};
+
+const computePollingBackoffMs = (err, consecutiveErrors = 1) => {
+    const retryAfterSec = Number(err?.response?.data?.parameters?.retry_after || 0);
+    if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+        return Math.max(retryAfterSec * 1000 + 500, 1000);
+    }
+    if (err?.response?.status === 409) {
+        return Math.max(6000, Math.min(30000, 6000 * Math.max(1, consecutiveErrors)));
+    }
+    if (err?.code === 'ECONNRESET' || err?.code === 'ETIMEDOUT' || err?.code === 'ECONNABORTED') {
+        return Math.min(15000, 1000 * Math.max(1, consecutiveErrors));
+    }
+    const exp = Math.min(Math.max(1, consecutiveErrors) - 1, 4);
+    return Math.min(30000, 2000 * (2 ** exp));
+};
+
 /**
  * Ciclo principal de Long Polling para Telegram Bot
  */
 const runPollingLoop = async (generation) => {
+    let consecutivePollingErrors = 0;
     while (runtimeState.isPollingActive && runtimeState.pollingGeneration === generation) {
         try {
             const { token, isActive } = await getBotToken();
@@ -4377,9 +4641,11 @@ const runPollingLoop = async (generation) => {
             });
 
             if (res.data?.ok && Array.isArray(res.data.result)) {
+                consecutivePollingErrors = 0;
                 const updates = res.data.result;
                 for (const update of updates) {
                     runtimeState.currentOffset = update.update_id + 1;
+                    if (isDuplicateTelegramUpdate(update.update_id)) continue;
                     if (update.message) {
                         // Procesar de manera asíncrona sin bloquear la recepción
                         handleIncomingMessage(update.message).catch(err => {
@@ -4393,28 +4659,27 @@ const runPollingLoop = async (generation) => {
                 }
             }
         } catch (err) {
-            // Manejar errores típicos de polling
+            consecutivePollingErrors += 1;
+            const waitMs = computePollingBackoffMs(err, consecutivePollingErrors);
             if (err.response?.status === 409) {
-                console.warn('[TelegramBot] 409 Conflict: Otra instancia está realizando polling. Reintentando en 6s...');
-                await new Promise(r => setTimeout(r, 6000));
+                console.warn(`[TelegramBot] 409 Conflict: Otra instancia está realizando polling. Reintentando en ${waitMs}ms...`);
             } else if (err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.code === 'ECONNABORTED') {
-                // Timeout de conexión normal de long polling, continuar
-                await new Promise(r => setTimeout(r, 1000));
+                // Timeout de conexión normal de long polling, espera breve progresiva
             } else {
-                console.warn('[TelegramBot] Error en ciclo de polling:', err.message);
+                console.warn(`[TelegramBot] Error en ciclo de polling (reintento en ${waitMs}ms):`, err.message);
                 try {
                     const { recordError } = require('./telegramAuditorService');
                     recordError({
                         type: 'POLLING_ERROR',
                         message: err.message,
                         stack: err.stack,
-                        details: { code: err.code, status: err.response?.status }
+                        details: { code: err.code, status: err.response?.status, waitMs }
                     });
                 } catch (_) {
                     // Silencioso
                 }
-                await new Promise(r => setTimeout(r, 4000));
             }
+            await new Promise(r => setTimeout(r, waitMs));
         }
     }
     console.log('[TelegramBot] Long Polling detenido.');
@@ -4479,6 +4744,8 @@ const initTelegramBot = async (io = null) => {
             { command: 'mibot', description: 'Tus avisos personales MiBot' },
             { command: 'ventas', description: 'Resumen de ventas de estaciones' },
             { command: 'bancos', description: 'Saldos consolidados en bancos' },
+            { command: 'reaperturas', description: 'Solicitudes de reapertura bancaria' },
+            { command: 'cheques_vencidos', description: 'Cheques en tránsito con >180 días' },
             { command: 'ayuda', description: 'Guía completa de funciones y comandos' }
         ]).catch(() => {});
         runPollingLoop(activeGen).catch(e => console.error('[TelegramBot] Fallo crítico en polling loop:', e));
@@ -5179,6 +5446,12 @@ module.exports = {
     buildAndSendExecutiveAudio,
     buildAndSendTopicChart,
     createAndNotifyApprovalRequest,
-    resolveApprovalAction
+    resolveApprovalAction,
+    isDuplicateTelegramUpdate,
+    computePollingBackoffMs,
+    hydrateUserConversationContext,
+    logTelegramQuery,
+    getVentasFollowupMarkup,
+    getBancosFollowupMarkup
 };
 

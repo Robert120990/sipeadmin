@@ -14,6 +14,7 @@ const {
 } = require('./telegramTextAndDates');
 
 const recordatoriosPagosService = require('./recordatoriosPagosService');
+const { saveTelegramSession, loadTelegramSession } = require('./telegramSessionStore');
 
 const {
     MIBOT_TIPOS,
@@ -50,18 +51,31 @@ const lastScheduledEventByUser = new Map();
 function rememberLastScheduledEvent(telegramUserId, prog) {
     if (!telegramUserId || !prog || !prog.id) return;
     const key = String(telegramUserId);
-    lastScheduledEventByUser.set(key, {
+    const entry = {
         programacionId: Number(prog.id),
         titulo: String(prog.titulo || ''),
         programado_para: prog.programado_para || prog.proximo_envio_at || null,
         tipo: prog.tipo || 'REUNION',
         frecuencia: prog.frecuencia || 'UNA_VEZ',
         updatedAt: Date.now()
-    });
+    };
+    lastScheduledEventByUser.set(key, entry);
     if (lastScheduledEventByUser.size > 500) {
         const oldestKey = lastScheduledEventByUser.keys().next().value;
         if (oldestKey !== undefined) lastScheduledEventByUser.delete(oldestKey);
     }
+    saveTelegramSession('last_event', key, entry, LAST_EVENT_TTL_MS).catch(() => {});
+}
+
+async function hydrateLastScheduledEvent(telegramUserId, dbOverride = null) {
+    const cached = getLastScheduledEvent(telegramUserId);
+    if (cached) return cached;
+    const loaded = await loadTelegramSession('last_event', telegramUserId, dbOverride);
+    if (loaded && loaded.programacionId) {
+        lastScheduledEventByUser.set(String(telegramUserId), { ...loaded, updatedAt: loaded.updatedAt || Date.now() });
+        return loaded;
+    }
+    return null;
 }
 
 function getLastScheduledEvent(telegramUserId) {
@@ -2678,9 +2692,9 @@ async function handleRescheduleEventNaturalLanguage({
     const sipeUserId = effectivePerms?.linkedUser?.id ? Number(effectivePerms.linkedUser.id) : (user?.user_id ? Number(user.user_id) : null);
     const isAdmin = Boolean(effectivePerms?.isAdmin);
 
-    // 1. Buscar último recordatorio en memoria reciente o en BD
+    // 1. Buscar último recordatorio en memoria reciente, sesión persistida o en BD
     let targetProg = null;
-    const recent = getLastScheduledEvent(tgUserIdStr);
+    const recent = (await hydrateLastScheduledEvent(tgUserIdStr, db).catch(() => null)) || getLastScheduledEvent(tgUserIdStr);
     if (recent && recent.programacionId) {
         targetProg = await getMibotProgramacionById(db, recent.programacionId).catch(() => null);
         if (targetProg && String(targetProg.estado || '').toUpperCase() === 'CANCELADO') {

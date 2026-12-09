@@ -7,6 +7,7 @@ const getDb = (...args) => dbModule.getDb(...args);
 const getExternalDb = (...args) => dbModule.getExternalDb(...args);
 const { signUploadUrl } = require('../utils/uploadSigner');
 const { escapeHtml } = require('./telegramTextAndDates');
+const { saveTelegramSession } = require('./telegramSessionStore');
 const {
     sendTelegramMessage,
     sendTelegramMessageDetailed,
@@ -803,18 +804,23 @@ function formatMibotPersonalMessage({
 /**
  * Construye el teclado inline interactivo para que cada usuario responda personalmente en Telegram
  */
-function buildMibotInlineKeyboard(destinatarioId, tipo = 'RECORDATORIO_PAGO') {
+function buildMibotInlineKeyboard(destinatarioId, tipo = 'RECORDATORIO_PAGO', programacionId = null) {
     const meta = TIPO_META[tipo] || TIPO_META.RECORDATORIO_PAGO;
     const idNum = Number(destinatarioId);
+    const progNum = Number(programacionId);
+    const secondRow = [
+        { text: '⏰ Recordar en 1 hora', callback_data: `mibot:posponer:${idNum}` }
+    ];
+    if (Number.isFinite(progNum) && progNum > 0) {
+        secondRow.push({ text: '🕐 Cambiar hora', callback_data: `tg_evt:re:${progNum}` });
+    }
     return {
         inline_keyboard: [
             [
                 { text: meta.vistoBtn, callback_data: `mibot:visto:${idNum}` },
                 { text: meta.validarBtn, callback_data: `mibot:validar:${idNum}` }
             ],
-            [
-                { text: '⏰ Recordar en 1 hora', callback_data: `mibot:posponer:${idNum}` }
-            ]
+            secondRow
         ]
     };
 }
@@ -1822,7 +1828,7 @@ async function dispatchMibotProgramacion({
             paymentLiveStatus: livePaymentStatus,
             isSnoozeFollowup
         });
-        const keyboard = buildMibotInlineKeyboard(dest.id, prog.tipo);
+        const keyboard = buildMibotInlineKeyboard(dest.id, prog.tipo, prog.id);
 
         try {
             let tgRes = null;
@@ -1870,6 +1876,13 @@ async function dispatchMibotProgramacion({
                      WHERE id = ?`,
                     [nowSv, msgId, dest.id]
                 );
+                await saveTelegramSession('last_event', String(dest.telegram_user_id), {
+                    programacionId: Number(prog.id),
+                    titulo: prog.titulo || '',
+                    fechaHora: prog.fecha_objetivo || null,
+                    tipo: prog.tipo || 'EVENTO',
+                    updatedAt: Date.now()
+                }, 7 * 24 * 60 * 60 * 1000, db).catch(() => {});
                 sent += 1;
 
                 if (!singlePhotoDelivered && mediaItems.length > 0) {
@@ -2159,14 +2172,19 @@ async function handleMibotCallbackQuery({
     await answerFn(cq.id, toastMsg);
 
     if (chatId && messageId) {
+        const progIdNum = Number(dest.programacion_id);
+        const secondVistoRow = [
+            { text: (TIPO_META[dest.tipo] || TIPO_META.RECORDATORIO_PAGO).validarBtn, callback_data: `mibot:validar:${destId}` },
+            { text: '⏰ Recordar en 1h', callback_data: `mibot:posponer:${destId}` }
+        ];
+        if (Number.isFinite(progIdNum) && progIdNum > 0) {
+            secondVistoRow.push({ text: '🕐 Cambiar hora', callback_data: `tg_evt:re:${progIdNum}` });
+        }
         const updatedMarkup = action === 'visto'
             ? {
                 inline_keyboard: [
                     [{ text: buttonBadge, callback_data: 'noop' }],
-                    [
-                        { text: (TIPO_META[dest.tipo] || TIPO_META.RECORDATORIO_PAGO).validarBtn, callback_data: `mibot:validar:${destId}` },
-                        { text: '⏰ Recordar en 1h', callback_data: `mibot:posponer:${destId}` }
-                    ]
+                    secondVistoRow
                 ]
             }
             : {

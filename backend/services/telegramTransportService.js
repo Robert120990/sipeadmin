@@ -126,6 +126,10 @@ const getMainInlineMenuMarkup = () => ({
             { text: '🧾 Saldo en Chequera', callback_data: 'menu_act:chequera' }
         ],
         [
+            { text: '⚠️ Cheques >180d', callback_data: 'tg_bank:vencidos' },
+            { text: '🔓 Reaperturas', callback_data: 'tg_bank:reap:list' }
+        ],
+        [
             { text: '☀️ Paneles Solares', callback_data: 'menu_act:solar' },
             { text: '🏛️ Andelsa (sys)', callback_data: 'menu_act:andelsa' }
         ],

@@ -738,6 +738,7 @@ const parseNaturalLanguageQuery = (rawText, userContext = null) => {
 
     const isCambiarHoraEvento = !isAsignarTarea && (
         /^\/?(?:reprogramar|cambiar_?hora|mover_?evento)\b/i.test(rawLower) ||
+        /^(?:modificar|cambiar(?:\s+la)?\s+hora|reprogramar|editar(?:\s+la)?\s+hora)$/i.test(normalized) ||
         /\b(?:cambiar|cambia(?:la|lo|me)?|modificar|modifica(?:la|lo)?|ajustar|ajusta(?:la|lo)?|actualizar|mover|mueve(?:la|lo)?|reprogramar|reprograma(?:la|lo)?|posponer|pospon(?:la|lo)?|correr|corre(?:la|lo)?|pasar|pasa(?:la|lo)?|pon(?:la|lo|erla|erlo)?)\s+(?:la\s+|el\s+)?(?:hora|fecha|horario|reunion|cita|junta|evento|recordatorio|aviso)\b/i.test(normalized) ||
         /\b(?:cambiala|cambialo|muevela|muevelo|reprogramala|reprogramalo|posponla|posponlo|ponla|ponlo|pasala|pasalo)\s+(?:a\s+las?|para\s+(?:las?|el|hoy|manana|pasado|este|proximo)|en\s+\d+|al\s+mediodia)\b/i.test(normalized) ||
         /\b(?:mejor|mas\s+bien)\s+(?:a\s+las?|(?:para\s+)?(?:las?|hoy|manana|pasado|el\s+(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d{1,2}\b)|este|proximo)|en\s+\d+\s*(?:min|hora)|al\s+mediodia)\b/i.test(normalized)
@@ -972,7 +973,15 @@ const parseNaturalLanguageQuery = (rawText, userContext = null) => {
         /\b(dinero\s+en\s+transito|efectivo\s+en\s+transito|remesas?\s+en\s+transito|remesas?\s+pendientes?|remesas?\s+sin\s+abonar|vales?\s+sin\s+facturar|vales?\s+pendientes?|creditos?\s+sin\s+dte|creditos?\s+sin\s+facturar|vales?\s+vencidos?)\b/i.test(normalized)
     );
 
-    let isChequera = !isProductivityCommand && !isPagosProgramados && /\b(chequera|chequeras|cheques?\s+disponibles?|saldos?\s+(?:en\s+|de\s+)?chequeras?|cuentas?\s+de\s+cheques?)\b/i.test(normalized);
+    const isReaperturas = !isProductivityCommand && !isPagosProgramados && (
+        /^\/?reaperturas?\b/i.test(rawLower) ||
+        /\b(reaperturas?(?:\s+de\s+(?:conciliacion|periodos?))?|solicitudes?\s+de\s+reapertura|periodos?\s+(?:por|pendientes?\s+de)\s+reabrir)\b/i.test(normalized)
+    );
+    const isChequesVencidos = !isProductivityCommand && !isPagosProgramados && !isReaperturas && (
+        /^\/?cheques?_?vencidos?\b/i.test(rawLower) ||
+        /\b(cheques?\s+(?:vencidos?|caducos?|caducados?|antiguos?|mayores?\s+(?:a|de)\s+180(?:\s+dias)?)|cheques?\s+en\s+transito\s+mayor(?:es)?)\b/i.test(normalized)
+    );
+    let isChequera = !isProductivityCommand && !isPagosProgramados && !isReaperturas && !isChequesVencidos && /\b(chequera|chequeras|cheques?\s+disponibles?|saldos?\s+(?:en\s+|de\s+)?chequeras?|cuentas?\s+de\s+cheques?)\b/i.test(normalized);
     const hasAccountFilterIntent = !isProductivityCommand && !isPagosProgramados && !isTransitoVales && !isAndelsaCxc && (Boolean(matchedAccountHolder) || Boolean(matchedAccountNumber)) &&
         /\b(saldos?|cuentas?|bancos?|chequeras?|cheques?|disponible)\b/i.test(normalized);
     const isBancosGlobal = !isProductivityCommand && !isPagosProgramados && !isChequera && !isTransitoVales && !isAndelsaRelated && (
@@ -982,7 +991,7 @@ const parseNaturalLanguageQuery = (rawText, userContext = null) => {
 
     // 8.2 Detección de Venta de Tienda por Línea / Producto o Detalle de Tienda de Estación Específica
     // Ej. "Vent cigarros la loma", "Detalle venta de tienda la loma", "ventas por linea super 7 costa del sol"
-    const isTiendaLinea = !isProductivityCommand && !isPagosProgramados && !isAndelsaRelated && !isChequera && !isBancosGlobal && !matchedBank && (
+    const isTiendaLinea = !isProductivityCommand && !isPagosProgramados && !isAndelsaRelated && !isChequera && !isBancosGlobal && !matchedBank && !(isMonthly && !matchedStoreLine && /\b(promedio|media\s+diaria)\b/i.test(normalized)) && (
         Boolean(matchedStoreLine) ||
         (isTiendas && Boolean(matchedStation)) ||
         (isTiendas && /\b(detalle|desglose|linea|lineas|categoria|categorias|rubro|rubros|producto|productos)\b/i.test(normalized))
@@ -1107,6 +1116,35 @@ const parseNaturalLanguageQuery = (rawText, userContext = null) => {
             }
         }
 
+        // a.2 Seguimiento conversacional mensual ("¿Y el mes pasado?", "¿Y este mes?")
+        const isSalesOrStoreTopic = String(userContext.lastTopic || '').startsWith('ventas') || userContext.lastTopic === 'tiendas';
+        const asksRelativeMonth = /\b(y\s+el\s+mes\s+pasado|mes\s+pasado|y\s+este\s+mes|mes\s+actual)\b/i.test(normalized);
+        if (isSalesOrStoreTopic && asksRelativeMonth) {
+            if (!hasExplicitDateOrPeriod) {
+                const curToday = getDateStr(0);
+                const [curY, curM] = curToday.split('-').map(Number);
+                let m = curM;
+                let y = curY;
+                if (/\bmes\s+pasado\b/i.test(normalized)) {
+                    m = curM === 1 ? 12 : curM - 1;
+                    y = curM === 1 ? curY - 1 : curY;
+                }
+                const mm = String(m).padStart(2, '0');
+                const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+                isMonthly = true;
+                hasExplicitDateOrPeriod = true;
+                targetMonth = m;
+                targetYear = y;
+                targetPeriod = `${y}-${mm}`;
+                startDate = `${y}-${mm}-01`;
+                endDate = `${y}-${mm}-${String(lastDay).padStart(2, '0')}`;
+                targetDate = endDate;
+            }
+            if (!matchedStation && userContext.lastStationId) {
+                matchedStation = findStationById(userContext.lastStationId);
+            }
+        }
+
         // b. Pregunta de seguimiento de estación: "¿Y en Costa del Sol?", "¿Y Miraflores?"
         if (!isCompetencia && matchedStation && !hasExplicitDateOrPeriod) {
             if (userContext.lastDate) {
@@ -1201,6 +1239,8 @@ const parseNaturalLanguageQuery = (rawText, userContext = null) => {
         isPedidosPuma,
         isRentabilidad,
         isTransitoVales,
+        isReaperturas,
+        isChequesVencidos,
         isChequera,
         isBancosGlobal,
         isRanking,

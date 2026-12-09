@@ -1212,14 +1212,52 @@ async function fetchBankInAppRecipients(db) {
     }
 }
 
+const CHRONIC_BANK_CATEGORIES = new Set(['CHEQUE_CADUCO', 'CUENTA_SIN_VALIDAR_7D']);
+
 /**
  * Registra las claves individuales del Centinela Bancario en telegram_sentinel_log
  * y devuelve únicamente las alertas nuevas del día.
+ * Para hallazgos crónicos (cheques caducos históricos y cuentas sin validar >7d),
+ * aplica enfriamiento semanal (6 días) para evitar tormenta de 300+ alertas diarias.
  */
 async function recordNewBankSentinelAlerts(activeDb, evaluation) {
+    const items = evaluation?.alertItems || [];
+    if (items.length === 0) return [];
+
+    // Pre-consultar hallazgos crónicos ya alertados en los últimos 6 días
+    const recentChronicKeys = new Set();
+    const chronicKeys = [...new Set(
+        items
+            .filter(it => CHRONIC_BANK_CATEGORIES.has(it.category))
+            .map(it => String(it.sentinelKey).slice(0, 120))
+    )];
+    if (chronicKeys.length > 0 && evaluation?.fecha) {
+        try {
+            const placeholders = chronicKeys.map(() => '?').join(',');
+            const [recentRows] = await activeDb.query(
+                `SELECT DISTINCT sentinel_key
+                 FROM telegram_sentinel_log
+                 WHERE sentinel_key IN (${placeholders})
+                   AND alert_date >= DATE_SUB(?, INTERVAL 6 DAY)
+                   AND alert_date < ?`,
+                [...chronicKeys, evaluation.fecha, evaluation.fecha]
+            );
+            for (const row of (recentRows || [])) {
+                if (row?.sentinel_key) {
+                    recentChronicKeys.add(String(row.sentinel_key));
+                }
+            }
+        } catch (_) {
+            // Ignorar en mocks que no soportan DATE_SUB o esta consulta
+        }
+    }
+
     const newAlerts = [];
-    for (const item of (evaluation?.alertItems || [])) {
+    for (const item of items) {
         const sKey = String(item.sentinelKey).slice(0, 120);
+        if (CHRONIC_BANK_CATEGORIES.has(item.category) && recentChronicKeys.has(sKey)) {
+            continue;
+        }
         const [insRes] = await activeDb.query(
             `INSERT IGNORE INTO telegram_sentinel_log (sentinel_key, alert_date, severity, summary, recipients_count)
              VALUES (?, ?, ?, ?, 0)`,
@@ -1363,6 +1401,10 @@ async function runBankSentinelChecks({
                 [
                     { text: '🏦 Saldos Bancos', callback_data: 'tg_fin:bancos' },
                     { text: '🔄 Re-evaluar Centinela', callback_data: 'tg_sent:refresh' }
+                ],
+                [
+                    { text: '⚠️ Cheques >180d', callback_data: 'tg_bank:vencidos' },
+                    { text: '🔓 Reaperturas', callback_data: 'tg_bank:reap:list' }
                 ]
             ]
         };
@@ -1424,14 +1466,14 @@ function initTelegramSentinelScheduler(io = null) {
         });
     }, { timezone: 'America/El_Salvador' });
 
-    const bankPeriodicTask = cron.schedule('0 */2 * * *', () => {
+    const bankPeriodicTask = cron.schedule('0 8-19/2 * * *', () => {
         runBankSentinelChecks({ slotKey: 'bank_periodic', io: sentinelIo }).catch(err => {
             console.error('[BankSentinel] Error en ejecución periódica:', err.message);
         });
     }, { timezone: 'America/El_Salvador' });
 
     sentinelTasks = [morningTask, afternoonTask, bankPeriodicTask];
-    console.log('[TelegramSentinel] Scheduler activo (08:15, 14:30 y Centinela Bancario c/2h America/El_Salvador).');
+    console.log('[TelegramSentinel] Scheduler activo (08:15, 14:30 y Centinela Bancario 08:00-18:00 c/2h America/El_Salvador).');
 }
 
 function stopTelegramSentinelScheduler() {
@@ -1460,5 +1502,7 @@ module.exports = {
     formatBankSentinelMessage,
     fetchBankInAppRecipients,
     runBankSentinelChecks,
+    CHRONIC_BANK_CATEGORIES,
+    recordNewBankSentinelAlerts,
     BANK_SENTINEL_CATEGORY_LABELS
 };

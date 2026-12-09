@@ -245,6 +245,64 @@ const isGeminiApiKeyInvalidError = (err) => {
     return /(API_KEY_INVALID|API key not valid|API key expired|INVALID_ARGUMENT.*API key|key not valid)/i.test(msg);
 };
 
+// Caché negativa de cuota / disponibilidad por (apiKey + modelName)
+const modelCooldownCache = new Map();
+const MIN_QUOTA_COOLDOWN_MS = 60 * 1000;
+const MAX_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+const TRANSIENT_503_COOLDOWN_MS = 90 * 1000;
+
+const parseGeminiRetryDelayMs = (err) => {
+    const status = Number(err?.status || err?.code || 0);
+    const msg = String(err?.message || err || '');
+    const isQuota = status === 429 || /RESOURCE_EXHAUSTED|quota|rate[- ]?limit|429/i.test(msg);
+    const isTransient = status === 503 || status === 502 || /UNAVAILABLE|high demand|overloaded|503/i.test(msg);
+    if (!isQuota && !isTransient) return 0;
+
+    // Buscar "retryDelay":"13977s" o "Please retry in 3h52m57.1s"
+    const secMatch = msg.match(/retryDelay["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)s/i);
+    if (secMatch) {
+        const ms = Math.round(Number(secMatch[1]) * 1000);
+        return Math.max(MIN_QUOTA_COOLDOWN_MS, Math.min(MAX_QUOTA_COOLDOWN_MS, ms));
+    }
+    const humanMatch = msg.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+    if (humanMatch && (humanMatch[1] || humanMatch[2] || humanMatch[3])) {
+        const secs = (Number(humanMatch[1] || 0) * 3600) + (Number(humanMatch[2] || 0) * 60) + Number(humanMatch[3] || 0);
+        if (secs > 0) {
+            return Math.max(MIN_QUOTA_COOLDOWN_MS, Math.min(MAX_QUOTA_COOLDOWN_MS, Math.round(secs * 1000)));
+        }
+    }
+    return isQuota ? 10 * 60 * 1000 : TRANSIENT_503_COOLDOWN_MS;
+};
+
+const getModelCooldownKey = (apiKey, modelName) => `${String(apiKey || '')}::${String(modelName || '')}`;
+
+const isGeminiModelCoolingDown = (apiKey, modelName) => {
+    const key = getModelCooldownKey(apiKey, modelName);
+    const expiresAt = modelCooldownCache.get(key);
+    if (!expiresAt) return false;
+    if (Date.now() >= expiresAt) {
+        modelCooldownCache.delete(key);
+        return false;
+    }
+    return true;
+};
+
+const markGeminiModelCoolingDown = (apiKey, modelName, err) => {
+    const delayMs = parseGeminiRetryDelayMs(err);
+    if (delayMs <= 0) return 0;
+    const key = getModelCooldownKey(apiKey, modelName);
+    if (modelCooldownCache.size >= 200) {
+        const oldest = modelCooldownCache.keys().next().value;
+        if (oldest !== undefined) modelCooldownCache.delete(oldest);
+    }
+    modelCooldownCache.set(key, Date.now() + delayMs);
+    return delayMs;
+};
+
+const clearGeminiModelCooldowns = () => {
+    modelCooldownCache.clear();
+};
+
 const {
     isLocalLlmConfigured,
     hasNonTextGeminiParts,
@@ -253,7 +311,8 @@ const {
 
 /**
  * Helper centralizado para invocar Gemini con rotación automática de claves candidatas,
- * caché negativa de claves inválidas, fallback de modelos estables (2.5-flash-lite -> 3.5 -> 3.8)
+ * caché negativa de claves inválidas y cooldown de modelos en 429/503,
+ * fallback de modelos estables (2.5-flash-lite -> 3.5 -> 3.8)
  * y respaldo automático al modelo local `sipe-nlu` (Ollama / Qwen 2.5 3B en rsboosted)
  * cuando Gemini alcanza cuota (429) o no está disponible para peticiones de texto.
  */
@@ -267,6 +326,7 @@ const generateWithGeminiFallback = async ({
 }) => {
     const candidates = await getGeminiApiKeyCandidates();
     let lastErr = null;
+    let skippedByCooldown = 0;
 
     if (candidates && candidates.length > 0) {
         const { GoogleGenAI } = require('@google/genai');
@@ -274,6 +334,10 @@ const generateWithGeminiFallback = async ({
         for (const apiKey of candidates) {
             const ai = new GoogleGenAI({ apiKey });
             for (const modelName of models) {
+                if (isGeminiModelCoolingDown(apiKey, modelName)) {
+                    skippedByCooldown += 1;
+                    continue;
+                }
                 try {
                     const payload = config ? { model: modelName, contents, config } : { model: modelName, contents };
                     const response = await ai.models.generateContent(payload);
@@ -286,6 +350,7 @@ const generateWithGeminiFallback = async ({
                         markGeminiKeyInvalid(apiKey);
                         break;
                     }
+                    markGeminiModelCoolingDown(apiKey, modelName, err);
                 }
             }
         }
@@ -308,6 +373,9 @@ const generateWithGeminiFallback = async ({
     }
 
     if (lastErr) throw lastErr;
+    if (skippedByCooldown > 0) {
+        throw new Error('Todos los modelos de Gemini están temporalmente en cooldown por cuota/disponibilidad.');
+    }
     return null;
 };
 
@@ -350,48 +418,33 @@ const transcribeTelegramVoice = async (audioBuffer, mimeType = 'audio/ogg') => {
         throw new Error('GEMINI_API_KEY no configurado en el servidor ni en telegram_config');
     }
 
-    const { GoogleGenAI } = require('@google/genai');
     const cleanMime = sanitizeAudioMimeType(mimeType);
     const base64Audio = audioBuffer.toString('base64');
     const prompt = 'Transcribe exactamente el siguiente mensaje de voz en español salvadoreño formal, sin añadir notas explicativas, etiquetas ni comentarios adicionales, únicamente el texto que dijo el usuario.';
 
-    let lastErr = null;
-    for (const apiKey of candidates) {
-        const ai = new GoogleGenAI({ apiKey });
-        for (const modelName of GEMINI_FALLBACK_MODELS) {
-            try {
-                const payload = {
-                    model: modelName,
-                    contents: [
-                        {
-                            role: 'user',
-                            parts: [
-                                { text: prompt },
-                                {
-                                    inlineData: {
-                                        mimeType: cleanMime,
-                                        data: base64Audio
-                                    }
-                                }
-                            ]
+    const res = await generateWithGeminiFallback({
+        contents: [
+            {
+                role: 'user',
+                parts: [
+                    { text: prompt },
+                    {
+                        inlineData: {
+                            mimeType: cleanMime,
+                            data: base64Audio
                         }
-                    ]
-                };
-                const response = await ai.models.generateContent(payload);
-                const text = response.text || response.candidates?.[0]?.content?.parts?.[0]?.text;
-                return text ? text.trim() : '';
-            } catch (err) {
-                lastErr = err;
-                console.warn(`[TelegramBot] Fallo transcripción con ${modelName}:`, err.message);
-                if (isGeminiApiKeyInvalidError(err)) {
-                    markGeminiKeyInvalid(apiKey);
-                    break;
-                }
+                    }
+                ]
             }
-        }
-    }
+        ],
+        logPrefix: '[TelegramBot][Voice]',
+        allowLocalFallback: false
+    });
 
-    throw lastErr || new Error('No fue posible transcribir la nota de voz con Gemini API');
+    if (!res) {
+        throw new Error('No fue posible transcribir la nota de voz con Gemini API');
+    }
+    return res.text || '';
 };
 
 /**
@@ -407,7 +460,6 @@ const analyzeTelegramImageReceipt = async (imageBuffer, mimeType = 'image/jpeg',
         throw new Error('GEMINI_API_KEY no configurado en el servidor ni en telegram_config');
     }
 
-    const { GoogleGenAI } = require('@google/genai');
     let cleanImageMime = ((mimeType || 'image/jpeg').split(';')[0].trim().toLowerCase()) || 'image/jpeg';
     if (cleanImageMime === 'image/jpg') cleanImageMime = 'image/jpeg';
     if (cleanImageMime !== 'application/pdf' && !cleanImageMime.startsWith('image/')) {
@@ -433,49 +485,30 @@ Extrae los datos y responde ÚNICAMENTE con un objeto JSON válido con la siguie
   "observaciones": "Observación ejecutiva breve sobre la validez y legibilidad del documento"
 }`;
 
-    let response = null;
-    let lastErr = null;
-    for (const apiKey of candidates) {
-        const ai = new GoogleGenAI({ apiKey });
-        for (const modelName of GEMINI_FALLBACK_MODELS) {
-            try {
-                const payload = {
-                    model: modelName,
-                    contents: [
-                        {
-                            role: 'user',
-                            parts: [
-                                { text: prompt },
-                                {
-                                    inlineData: {
-                                        mimeType: cleanImageMime,
-                                        data: base64Image
-                                    }
-                                }
-                            ]
+    const res = await generateWithGeminiFallback({
+        contents: [
+            {
+                role: 'user',
+                parts: [
+                    { text: prompt },
+                    {
+                        inlineData: {
+                            mimeType: cleanImageMime,
+                            data: base64Image
                         }
-                    ]
-                };
-                response = await ai.models.generateContent(payload);
-                lastErr = null;
-                break;
-            } catch (err) {
-                lastErr = err;
-                console.warn(`[TelegramBot] Fallo análisis de imagen con ${modelName}:`, err.message);
-                if (isGeminiApiKeyInvalidError(err)) {
-                    markGeminiKeyInvalid(apiKey);
-                    break;
-                }
+                    }
+                ]
             }
-        }
-        if (response) break;
+        ],
+        logPrefix: '[TelegramBot][Vision]',
+        allowLocalFallback: false
+    });
+
+    if (!res) {
+        throw new Error('No fue posible analizar la imagen con Gemini Vision');
     }
 
-    if (!response) {
-        throw lastErr || new Error('No fue posible analizar la imagen con Gemini Vision');
-    }
-
-    const rawReply = (response.text || response.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+    const rawReply = (res.text || '').trim();
     const cleanedJsonStr = rawReply
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```$/i, '')
@@ -654,6 +687,10 @@ module.exports = {
     GEMINI_FALLBACK_MODELS,
     isGeminiApiKeyInvalidError,
     markGeminiKeyInvalid,
+    parseGeminiRetryDelayMs,
+    isGeminiModelCoolingDown,
+    markGeminiModelCoolingDown,
+    clearGeminiModelCooldowns,
     generateWithGeminiFallback,
     askGeminiAssistant,
     transcribeTelegramVoice,

@@ -18,9 +18,9 @@
     "semantic_hash": "7beccc830c416d1a5d5a99d5fa6988b0"
   },
   "backend/db.js": {
-    "mtime": 1796789487.2747567,
-    "seen": 1796789782.186477,
-    "ast_hash": "b1298b4af5c24a8956a65a464769bb66",
+    "mtime": 1796838621.0243251,
+    "seen": 1796840146.480363,
+    "ast_hash": "b6102e815b840b664e2c4c296e70236e",
     "semantic_hash": ""
   },
   "backend/middleware/auth.js": {
@@ -180,9 +180,9 @@
     "semantic_hash": ""
   },
   "backend/routes/telegram.js": {
-    "mtime": 1796789206.101612,
-    "seen": 1796789782.186477,
-    "ast_hash": "0c86b2f8ccb5f2ef2ecdf4bda5fcdbd4",
+    "mtime": 1796838915.8891506,
+    "seen": 1796840146.480363,
+    "ast_hash": "86b75bdbc685112e2ecaecd8e44df430",
     "semantic_hash": ""
   },
   "backend/scripts/backup-db.js": {
@@ -282,9 +282,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramBotService.js": {
-    "mtime": 1795666857.3571715,
-    "seen": 1795698614.2091265,
-    "ast_hash": "eaef9d45a58abf131f6c97a7515d3bf2",
+    "mtime": 1796838908.902772,
+    "seen": 1796840146.480363,
+    "ast_hash": "1072bfd0dd55df121fb2b0184303e443",
     "semantic_hash": ""
   },
   "backend/sync-dgehm-direct.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1796834810.8008628,
-    "seen": 1796835965.0373552,
-    "ast_hash": "02a6c94184312d2fa6a1026058f0f7bd",
+    "mtime": 1796836038.8562481,
+    "seen": 1796840146.480363,
+    "ast_hash": "03bfbc71507a4ea04f7e9cfc1b928b97",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -1464,9 +1464,9 @@
     "semantic_hash": ""
   },
   "backend/services/consultasCatalog.js": {
-    "mtime": 1795484629.2746139,
-    "seen": 1795698614.2091265,
-    "ast_hash": "a630211f4fb7cbd5fbc3e58dbb6ef849",
+    "mtime": 1796838577.5834503,
+    "seen": 1796840146.480363,
+    "ast_hash": "a1d1c1e1697a570ca6a082c342f8a0ea",
     "semantic_hash": ""
   },
   "backend/services/consultasVentasResumenService.js": {
@@ -1494,9 +1494,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramGeminiService.js": {
-    "mtime": 1795578748.522386,
-    "seen": 1795698614.2091265,
-    "ast_hash": "9247903cca5b6f85e1fa2a3923495c1c",
+    "mtime": 1796838603.3685858,
+    "seen": 1796840146.480363,
+    "ast_hash": "4b6c22ddca8b727fccb897303b54ff4d",
     "semantic_hash": ""
   },
   "backend/services/telegramPdfService.js": {
@@ -1506,15 +1506,15 @@
     "semantic_hash": ""
   },
   "backend/services/telegramTextAndDates.js": {
-    "mtime": 1795578748.5244267,
-    "seen": 1795698614.2091265,
-    "ast_hash": "34a1ab606535ff3fe0c688377f263c97",
+    "mtime": 1796840061.1301384,
+    "seen": 1796840146.480363,
+    "ast_hash": "1bb4d5c7cffd8ef3e163770c518d0cd9",
     "semantic_hash": ""
   },
   "backend/services/telegramTransportService.js": {
-    "mtime": 1796054977.83458,
-    "seen": 1796771221.8301573,
-    "ast_hash": "d281a50d81db83936fc7c3fada6b4391",
+    "mtime": 1796838661.670334,
+    "seen": 1796840146.480363,
+    "ast_hash": "16f8496364b70d9e7d4ce3d55a1d5074",
     "semantic_hash": ""
   },
   "backend/test/architectureAndContracts.test.js": {
@@ -1602,9 +1602,9 @@
     "semantic_hash": ""
   },
   "backend/services/mibotNotifierService.js": {
-    "mtime": 1796054977.8278463,
-    "seen": 1796771221.8301573,
-    "ast_hash": "707ce8f8064513799822077d3a81c7fb",
+    "mtime": 1796838801.602801,
+    "seen": 1796840146.480363,
+    "ast_hash": "4d158ec9e2eb818ff34c59541e2c7c33",
     "semantic_hash": ""
   },
   "backend/test/mibotNotifier.test.js": {
@@ -1626,9 +1626,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramProductivityService.js": {
-    "mtime": 1795666857.3648758,
-    "seen": 1795698614.2091265,
-    "ast_hash": "5ea57555994d9a265172f488939d9fef",
+    "mtime": 1796838702.232217,
+    "seen": 1796840146.480363,
+    "ast_hash": "2eded5e2308890555bf65e7c80e88751",
     "semantic_hash": ""
   },
   "backend/test/telegramProductivityAndPagos.test.js": {
@@ -1668,9 +1668,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramSentinelService.js": {
-    "mtime": 1796054977.833548,
-    "seen": 1796771221.8301573,
-    "ast_hash": "ea1b9f58010590fb671c09b4190c547e",
+    "mtime": 1796840043.6414313,
+    "seen": 1796840146.480363,
+    "ast_hash": "26b72e37eefe797b674ca7c12c190278",
     "semantic_hash": ""
   },
   "backend/test/telegramExecutiveSuite.test.js": {
@@ -2648,6 +2648,48 @@
   "backend/uploads/pagos/pago_501_1796835927813_77be92c387d7.webp": {
     "mtime": 1796835927.814904,
     "seen": 1796835965.0373552,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "backend/services/telegramBankActionsService.js": {
+    "mtime": 1796840043.796899,
+    "seen": 1796840146.480363,
+    "ast_hash": "9440440cf9bef73a9850593521d67114",
+    "semantic_hash": ""
+  },
+  "backend/services/telegramSessionStore.js": {
+    "mtime": 1796838613.6719093,
+    "seen": 1796840146.480363,
+    "ast_hash": "ffb063f1adb3b583ea51f930b3cdb7b5",
+    "semantic_hash": ""
+  },
+  "backend/test/telegramImprovementsAB.test.js": {
+    "mtime": 1796840083.3473544,
+    "seen": 1796840146.480363,
+    "ast_hash": "e9e042417699a6e0ca67b0cb4b85f8c7",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796840104291_49e033df6a6b.pdf": {
+    "mtime": 1796840104.2914543,
+    "seen": 1796840146.481594,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796840104291_ace8f14d5e09.pdf": {
+    "mtime": 1796840104.2927165,
+    "seen": 1796840146.481594,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796840104292_984fdfe89b52.pdf": {
+    "mtime": 1796840104.2927165,
+    "seen": 1796840146.481594,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796840104293_2e180a3a5cd6.webp": {
+    "mtime": 1796840104.2938323,
+    "seen": 1796840146.481594,
     "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   }

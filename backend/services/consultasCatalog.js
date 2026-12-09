@@ -77,6 +77,7 @@ const getCleanStationName = (id, defaultTitulo) => {
 const getCleanTiendaName = (id, defaultTitulo) => {
     const cleanId = String(id || '');
     const upper = (defaultTitulo || '').toUpperCase();
+    if (upper.includes('POZO') || cleanId === '022' || cleanId === '22') return 'Pozo San Martín';
     if (upper.includes('MIRAFLORES') || ((cleanId === '002' || cleanId === '4') && (upper.includes('E-MARKET') || upper === '002' || !upper))) return 'E-Market Miraflores';
     if (upper.includes('CHALCHUAPA') || ((cleanId === '006' || cleanId === '3') && (upper.includes('E-MARKET') || upper === '006' || !upper))) return 'E-Market Chalchuapa';
     if (upper.includes('COSTA') || ((cleanId === '008' || cleanId === '8') && (upper.includes('SUPER') || upper === '008' || !upper))) return 'Super 7 Costa';

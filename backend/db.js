@@ -888,11 +888,32 @@ const initDB = async () => {
                     comando VARCHAR(100) NOT NULL,
                     consulta TEXT NULL,
                     autorizado TINYINT(1) DEFAULT 1,
+                    intent VARCHAR(80) NULL,
+                    engine VARCHAR(40) NULL,
+                    duration_ms INT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     INDEX idx_tg_bitacora_uid (telegram_user_id),
                     INDEX idx_tg_bitacora_date (created_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
             `);
+
+            // Sesiones persistentes para contexto multi-turno y wizards activos en PM2
+            await pool.query(`
+                CREATE TABLE IF NOT EXISTS telegram_sessions (
+                    session_key VARCHAR(120) PRIMARY KEY,
+                    telegram_user_id VARCHAR(64) NOT NULL,
+                    kind VARCHAR(32) NOT NULL DEFAULT 'context',
+                    payload_json LONGTEXT NOT NULL,
+                    expires_at DATETIME NOT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    INDEX idx_tg_sess_user (telegram_user_id),
+                    INDEX idx_tg_sess_exp (expires_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            `);
+
+            try { await pool.query('ALTER TABLE telegram_bitacora ADD COLUMN intent VARCHAR(80) NULL'); } catch (_) { /* column already exists */ }
+            try { await pool.query('ALTER TABLE telegram_bitacora ADD COLUMN engine VARCHAR(40) NULL'); } catch (_) { /* column already exists */ }
+            try { await pool.query('ALTER TABLE telegram_bitacora ADD COLUMN duration_ms INT NULL'); } catch (_) { /* column already exists */ }
 
             // Tabla de retroalimentación y mejora continua de respuestas del bot
             await pool.query(`

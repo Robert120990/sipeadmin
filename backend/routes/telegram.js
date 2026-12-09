@@ -36,6 +36,7 @@ const {
     getFeedbackList,
     handleIncomingMessage,
     handleCallbackQuery,
+    isDuplicateTelegramUpdate,
     setTelegramWebhook,
     deleteTelegramWebhook,
     getTelegramWebhookInfo,
@@ -105,6 +106,9 @@ router.post('/webhook', (req, res) => {
     if (!update || typeof update !== 'object') {
         return;
     }
+    if (update.update_id !== undefined && isDuplicateTelegramUpdate(update.update_id)) {
+        return;
+    }
 
     setImmediate(async () => {
         try {
@@ -159,6 +163,8 @@ router.post('/webhook/set', authenticateToken, requirePermission(telegramPerms),
             drop_pending_updates
         });
 
+        stopTelegramBot();
+
         res.json({
             ok: true,
             message: 'Webhook configurado correctamente en Telegram API',
@@ -177,6 +183,7 @@ router.post('/webhook/delete', authenticateToken, requirePermission(telegramPerm
     try {
         const { drop_pending_updates } = req.body || {};
         const result = await deleteTelegramWebhook({ drop_pending_updates: Boolean(drop_pending_updates) });
+        initTelegramBot(req.io || req.app?.get('io')).catch(() => {});
         res.json({
             ok: true,
             message: 'Webhook eliminado correctamente de Telegram API',
@@ -1012,14 +1019,29 @@ router.get('/bitacora', authenticateToken, requirePermission(telegramPerms), asy
         const db = getDb();
         if (!db) return res.status(500).json({ message: 'Base de datos no inicializada' });
 
-        const [rows] = await db.query(`
-            SELECT b.id, b.telegram_user_id, b.comando, b.consulta, b.autorizado, b.created_at,
-                   u.first_name, u.last_name, u.telegram_username
-            FROM telegram_bitacora b
-            LEFT JOIN telegram_usuarios u ON b.telegram_user_id = u.telegram_user_id
-            ORDER BY b.id DESC
-            LIMIT 100
-        `);
+        let rows;
+        try {
+            [rows] = await db.query(`
+                SELECT b.id, b.telegram_user_id, b.comando, b.consulta, b.autorizado,
+                       b.intent, b.engine, b.duration_ms, b.created_at,
+                       u.first_name, u.last_name, u.telegram_username
+                FROM telegram_bitacora b
+                LEFT JOIN telegram_usuarios u ON b.telegram_user_id = u.telegram_user_id
+                ORDER BY b.id DESC
+                LIMIT 100
+            `);
+        } catch (colErr) {
+            const isMissingCol = colErr?.code === 'ER_BAD_FIELD_ERROR' || colErr?.errno === 1054 || /Unknown column/i.test(String(colErr?.message || ''));
+            if (!isMissingCol) throw colErr;
+            [rows] = await db.query(`
+                SELECT b.id, b.telegram_user_id, b.comando, b.consulta, b.autorizado, b.created_at,
+                       u.first_name, u.last_name, u.telegram_username
+                FROM telegram_bitacora b
+                LEFT JOIN telegram_usuarios u ON b.telegram_user_id = u.telegram_user_id
+                ORDER BY b.id DESC
+                LIMIT 100
+            `);
+        }
 
         res.json(rows || []);
     } catch (error) {
