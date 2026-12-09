@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const https = require('https');
 const db = require('../db');
+const { signUploadUrl } = require('../utils/uploadSigner');
 const getDb = (...args) => db.getDb(...args);
 const getAccountingDb = (...args) => db.getAccountingDb(...args);
 
@@ -840,7 +841,10 @@ const sendTelegramSupportAlert = async (htmlText, options = {}) => {
                     'Content-Length': Buffer.byteLength(payload)
                 },
                 timeout: 8000
+            }, (res) => {
+                res.resume();
             });
+            req.on('timeout', () => req.destroy());
             req.on('error', () => {});
             req.write(payload);
             req.end();
@@ -892,7 +896,10 @@ const removeTelegramButtonsForTicket = async (pool, ticketId) => {
                     'Content-Length': Buffer.byteLength(payload)
                 },
                 timeout: 6000
+            }, (res) => {
+                res.resume();
             });
+            req.on('timeout', () => req.destroy());
             req.on('error', () => {});
             req.write(payload);
             req.end();
@@ -907,6 +914,15 @@ const toApiUploadUrl = (url) => {
     return url.startsWith('/uploads/') ? `/api${url}` : url;
 };
 
+const toSignedApiUploadUrl = (url) => {
+    const normalized = toApiUploadUrl(url);
+    if (!normalized || typeof normalized !== 'string') return normalized;
+    if (normalized.startsWith('/api/uploads/') && !normalized.includes('sig=')) {
+        return signUploadUrl(normalized);
+    }
+    return normalized;
+};
+
 const enrichTicketRow = (r) => {
     if (!r) return null;
     let attachments = [];
@@ -918,10 +934,24 @@ const enrichTicketRow = (r) => {
         }
     }
     const normalizedScreenshotUrl = toApiUploadUrl(r.screenshot_url);
+    const signedScreenshotUrl = toSignedApiUploadUrl(normalizedScreenshotUrl);
     if ((!Array.isArray(attachments) || attachments.length === 0) && normalizedScreenshotUrl) {
-        attachments = [{ url: normalizedScreenshotUrl, caption: '', annotated: false }];
+        attachments = [{
+            url: normalizedScreenshotUrl,
+            signed_url: signedScreenshotUrl,
+            caption: '',
+            annotated: false
+        }];
     } else if (Array.isArray(attachments)) {
-        attachments = attachments.map((a) => (a && a.url ? { ...a, url: toApiUploadUrl(a.url) } : a));
+        attachments = attachments.map((a) => {
+            if (!a || !a.url) return a;
+            const cleanUrl = toApiUploadUrl(a.url);
+            return {
+                ...a,
+                url: cleanUrl,
+                signed_url: a.signed_url || toSignedApiUploadUrl(cleanUrl)
+            };
+        });
     }
 
     let diagnostics = null;
@@ -947,6 +977,7 @@ const enrichTicketRow = (r) => {
         creator_name: r.user_name,
         creator_username: r.user_name,
         screenshot_url: normalizedScreenshotUrl,
+        signed_screenshot_url: signedScreenshotUrl,
         company_name: r.company_name || (r.source_system === 'admin.sipesv.com' ? 'SIPE Admin (admin.sipesv.com)' : 'SIPE SaaS (sys.sipesv.com)'),
         attachments: Array.isArray(attachments) ? attachments : [],
         diagnostics

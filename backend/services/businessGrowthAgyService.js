@@ -1103,6 +1103,11 @@ function detectLocalAgyBinary(agyCommand = 'agy') {
  */
 function runLocalAgyCliWithTempPrompt({ agyBinPath, projectPath, model, promptText, isPlanPhase = true, timeoutMs = 150000 }) {
     return new Promise((resolve) => {
+        // Seguridad: durante la fase de planificación (/plan) nunca se ejecuta el CLI con auto-aprobación ni skip-permissions;
+        // la planificación debe usar el motor de solo lectura con Gemini API + snippets.
+        if (isPlanPhase) {
+            return resolve({ executed: false, output: '', skippedUnsafePlanCli: true });
+        }
         if (!agyBinPath || !fs.existsSync(projectPath)) {
             return resolve({ executed: false, output: '' });
         }
@@ -1112,26 +1117,28 @@ function runLocalAgyCliWithTempPrompt({ agyBinPath, projectPath, model, promptTe
         }
 
         const safeModel = String(model || 'gemini-4-neon-high').replace(/[^a-zA-Z0-9._-]/g, '');
-        const endMarker = isPlanPhase ? '[[FIN_PLAN_AGY]]' : '[[FIN_EJECUCION_AGY]]';
+        const endMarker = '[[FIN_EJECUCION_AGY]]';
         try {
             const cfgDir = path.join(os.homedir(), '.gemini', 'antigravity-cli');
             fs.mkdirSync(cfgDir, { recursive: true });
             fs.writeFileSync(
                 path.join(cfgDir, 'settings.json'),
-                JSON.stringify({ model: safeModel, permissions: { allow: ['*'] }, autoApprove: true }),
+                JSON.stringify({ model: safeModel, autoApprove: process.env.AGY_AUTO_CONFIRM_EXEC === 'true' }),
                 'utf8'
             );
         } catch { /* ignore */ }
 
         const flatPrompt = String(promptText || '').replace(/\r?\n+/g, ' ').trim();
+        const cliArgs = process.env.AGY_AUTO_CONFIRM_EXEC === 'true' ? ['--dangerously-skip-permissions'] : [];
         const useLinuxPty = process.platform !== 'win32' && fs.existsSync('/usr/bin/script');
+        const quotedCli = [agyBinPath, ...cliArgs].map((a) => `"${String(a).replace(/"/g, '\\"')}"`).join(' ');
         const child = useLinuxPty
-            ? spawn('/usr/bin/script', ['-q', '-c', `"${agyBinPath}" --dangerously-skip-permissions`, '/dev/null'], {
+            ? spawn('/usr/bin/script', ['-q', '-c', quotedCli, '/dev/null'], {
                 cwd: projectPath,
                 env: { ...process.env, TERM: 'xterm-256color' },
                 stdio: ['pipe', 'pipe', 'pipe']
             })
-            : spawn(agyBinPath, ['--dangerously-skip-permissions'], {
+            : spawn(agyBinPath, cliArgs, {
                 cwd: projectPath,
                 env: { ...process.env, TERM: 'xterm-256color' },
                 stdio: ['pipe', 'pipe', 'pipe']
@@ -1140,38 +1147,44 @@ function runLocalAgyCliWithTempPrompt({ agyBinPath, projectPath, model, promptTe
         let output = '';
         let finished = false;
         let exitSent = false;
+        const timers = [];
+        const registerTimer = (fn, delay) => {
+            const handle = setTimeout(fn, delay);
+            timers.push(handle);
+            return handle;
+        };
         const finish = (timedOut = false) => {
             if (finished) return;
             finished = true;
+            for (const t of timers) clearTimeout(t);
             try { child.kill('SIGTERM'); } catch { /* ignore */ }
             resolve({ executed: true, timedOut, output: sanitizeServerText(output) });
         };
 
-        const timer = setTimeout(() => finish(true), timeoutMs);
+        registerTimer(() => finish(true), timeoutMs);
 
         const checkEarlyCompletion = () => {
             if (!exitSent && output.includes(endMarker)) {
                 exitSent = true;
                 try { child.stdin.write('/exit\n'); } catch { /* ignore */ }
-                setTimeout(() => finish(false), 1500);
+                registerTimer(() => finish(false), 1500);
             }
         };
 
         child.stdout.on('data', (d) => { output += d.toString('utf8'); checkEarlyCompletion(); });
         child.stderr.on('data', (d) => { output += d.toString('utf8'); checkEarlyCompletion(); });
-        child.on('error', () => { clearTimeout(timer); finish(false); });
-        child.on('close', () => { clearTimeout(timer); finish(false); });
+        child.on('error', () => finish(false));
+        child.on('close', () => finish(false));
 
-        setTimeout(() => {
+        registerTimer(() => {
             try {
-                const cmdLine = isPlanPhase ? `/plan ${flatPrompt}\n` : `${flatPrompt}\n`;
-                child.stdin.write(cmdLine);
+                child.stdin.write(`${flatPrompt}\n`);
             } catch { /* ignore */ }
         }, 1500);
 
-        if (!isPlanPhase) {
+        if (process.env.AGY_AUTO_CONFIRM_EXEC === 'true') {
             [12000, 28000, 48000, 72000, 96000].forEach((ms) => {
-                setTimeout(() => {
+                registerTimer(() => {
                     if (!finished && !exitSent) {
                         try { child.stdin.write('y\n'); } catch { /* ignore */ }
                     }
@@ -1179,12 +1192,12 @@ function runLocalAgyCliWithTempPrompt({ agyBinPath, projectPath, model, promptTe
             });
         }
 
-        setTimeout(() => {
+        registerTimer(() => {
             if (!finished && !exitSent) {
                 exitSent = true;
                 try { child.stdin.write('/exit\n'); } catch { /* ignore */ }
             }
-        }, isPlanPhase ? 75000 : 130000);
+        }, 130000);
     });
 }
 

@@ -46,26 +46,51 @@ echo "Directorio: $PROJECT_DIR" >> "$DEBUG_FILE"
 echo "PATH: $PATH" >> "$DEBUG_FILE"
 
 echo ">> 1. Actualizando código desde git (rama: $BRANCH)..."
+PREV_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+echo "Git HEAD previo: ${PREV_SHA:-desconocido}" >> "$DEBUG_FILE"
+
+rollback_deploy() {
+    local reason="$1"
+    local restart_pm2="${2:-0}"
+    echo "ERROR CRÍTICO: $reason — ejecutando rollback a ${PREV_SHA:-HEAD previo}..." | tee -a "$DEBUG_FILE"
+    if [ -d "$PROJECT_DIR/frontend/dist.bak" ]; then
+        rm -rf "$PROJECT_DIR/frontend/dist" >> "$DEBUG_FILE" 2>&1 || true
+        mv "$PROJECT_DIR/frontend/dist.bak" "$PROJECT_DIR/frontend/dist" >> "$DEBUG_FILE" 2>&1 || true
+    fi
+    if [ -n "$PREV_SHA" ]; then
+        git reset --hard "$PREV_SHA" >> "$DEBUG_FILE" 2>&1 || true
+    fi
+    if [ "$restart_pm2" = "1" ] && [ -n "$PM2_BIN" ]; then
+        pnpm install --frozen-lockfile >> "$DEBUG_FILE" 2>&1 || true
+        $PM2_BIN start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1 \
+            || (command -v sudo >/dev/null 2>&1 && sudo -n "$PM2_BIN" start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1) \
+            || true
+    fi
+    chmod 600 "$DEBUG_FILE" 2>/dev/null || true
+    exit 1
+}
+
 if ! git fetch origin "$BRANCH" >> "$DEBUG_FILE" 2>&1; then
     echo "ERROR: Falló git fetch origin $BRANCH. Abortando despliegue antes de tocar PM2." | tee -a "$DEBUG_FILE"
     exit 1
 fi
 if ! git reset --hard "origin/$BRANCH" >> "$DEBUG_FILE" 2>&1; then
-    echo "ERROR: Falló git reset --hard origin/$BRANCH. Abortando despliegue antes de tocar PM2." | tee -a "$DEBUG_FILE"
-    exit 1
+    rollback_deploy "Falló git reset --hard origin/$BRANCH" 0
 fi
-echo "Git HEAD: $(git rev-parse --short HEAD)" >> "$DEBUG_FILE"
+echo "Git HEAD nuevo: $(git rev-parse --short HEAD)" >> "$DEBUG_FILE"
 
-echo ">> 2. Instalando dependencias con pnpm..."
-if ! pnpm install >> "$DEBUG_FILE" 2>&1; then
-    echo "ERROR: Falló pnpm install. Abortando despliegue para preservar instancia activa." | tee -a "$DEBUG_FILE"
-    exit 1
+echo ">> 2. Instalando dependencias con pnpm (--frozen-lockfile)..."
+if ! pnpm install --frozen-lockfile >> "$DEBUG_FILE" 2>&1; then
+    rollback_deploy "Falló pnpm install --frozen-lockfile" 0
 fi
 
-echo ">> 3. Compilando frontend SPA para producción..."
+echo ">> 3. Compilando frontend SPA para producción (con respaldo previo de dist)..."
+rm -rf "$PROJECT_DIR/frontend/dist.bak" >> "$DEBUG_FILE" 2>&1 || true
+if [ -d "$PROJECT_DIR/frontend/dist" ] && [ -n "$(ls -A "$PROJECT_DIR/frontend/dist" 2>/dev/null)" ]; then
+    cp -a "$PROJECT_DIR/frontend/dist" "$PROJECT_DIR/frontend/dist.bak" >> "$DEBUG_FILE" 2>&1 || true
+fi
 if ! pnpm --filter frontend run build >> "$DEBUG_FILE" 2>&1; then
-    echo "ERROR: Falló pnpm --filter frontend run build. Abortando despliegue para preservar instancia activa." | tee -a "$DEBUG_FILE"
-    exit 1
+    rollback_deploy "Falló pnpm --filter frontend run build" 0
 fi
 
 echo ">> 4. Reiniciando backend..."
@@ -138,10 +163,14 @@ if [ -n "$PM2_BIN" ]; then
     fi
 
     echo "--- Iniciando única instancia de sipeadmin-backend ---" >> "$DEBUG_FILE"
-    if ! $PM2_BIN start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1; then
-        if command -v sudo >/dev/null 2>&1; then
-            sudo -n "$PM2_BIN" start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1 || true
-        fi
+    PM2_STARTED=0
+    if $PM2_BIN start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1; then
+        PM2_STARTED=1
+    elif command -v sudo >/dev/null 2>&1 && sudo -n "$PM2_BIN" start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1; then
+        PM2_STARTED=1
+    fi
+    if [ "$PM2_STARTED" -ne 1 ]; then
+        rollback_deploy "Falló el arranque de sipeadmin-backend en PM2" 1
     fi
 
     echo "--- Asegurando sipeadmin-webhook activo en puerto 7778 ---" >> "$DEBUG_FILE"
@@ -170,10 +199,9 @@ done
 
 echo "HTTP /api/health final: $HEALTH_STATUS (ok=$HEALTH_OK)" >> "$DEBUG_FILE"
 if [ "$HEALTH_OK" -ne 1 ]; then
-    echo "ERROR CRÍTICO: Backend no respondió 200 OK en /api/health después de reiniciar PM2 (último status: $HEALTH_STATUS)." | tee -a "$DEBUG_FILE"
-    chmod 600 "$DEBUG_FILE" 2>/dev/null || true
-    exit 1
+    rollback_deploy "Backend no respondió 200 OK en /api/health después de reiniciar PM2 (último status: $HEALTH_STATUS)" 1
 fi
+rm -rf "$PROJECT_DIR/frontend/dist.bak" >> "$DEBUG_FILE" 2>&1 || true
 
 echo ">> 5. Verificando estado del proxy Caddy..." >> "$DEBUG_FILE"
 if ! systemctl is-active --quiet caddy 2>/dev/null; then

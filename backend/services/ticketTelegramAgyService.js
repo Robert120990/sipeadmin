@@ -1,8 +1,41 @@
 const fs = require('fs');
 const path = require('path');
-const { execFileSync, execSync } = require('child_process');
+const { execFile } = require('child_process');
+const util = require('util');
 const ticketService = require('./ticketService');
 const growthAgyService = require('./businessGrowthAgyService');
+
+const execFileAsync = util.promisify(execFile);
+
+async function gitAsync(rootResolved, args, timeout = 15000) {
+    const { stdout } = await execFileAsync('git', ['-c', 'safe.directory=*', ...args], {
+        cwd: rootResolved,
+        timeout,
+        maxBuffer: 10 * 1024 * 1024
+    });
+    return String(stdout || '');
+}
+
+async function runFrontendBuildAsync(rootResolved, isAdmin) {
+    const pkgFilter = isAdmin ? 'frontend' : 'client';
+    try {
+        await execFileAsync('pnpm', ['--filter', pkgFilter, 'run', 'build'], {
+            cwd: rootResolved,
+            timeout: 150000,
+            shell: process.platform === 'win32',
+            maxBuffer: 10 * 1024 * 1024
+        });
+    } catch (pnpmErr) {
+        await execFileAsync('npm', ['--prefix', pkgFilter, 'run', 'build'], {
+            cwd: rootResolved,
+            timeout: 150000,
+            shell: process.platform === 'win32',
+            maxBuffer: 10 * 1024 * 1024
+        }).catch(() => {
+            throw pnpmErr;
+        });
+    }
+}
 
 // Map<telegramUserId, { action: 'resolve_note' | 'comment' | 'agy_feedback', ticketId, ticketCode, expiresAt }>
 const pendingTicketReplies = new Map();
@@ -23,15 +56,22 @@ function prunePendingReplies() {
 const PROTECTED_AGY_PATH_PATTERNS = [
     /(^|\/)\.env(\.|$)/i,
     /(^|\/)\.git(\/|$)/i,
+    /(^|\/)\.github(\/|$)/i,
     /(^|\/)node_modules(\/|$)/i,
     /(^|\/)middleware\/auth\.js$/i,
     /(^|\/)middleware\/bitacora\.js$/i,
+    /(^|\/)utils\/cryptoVault\.js$/i,
+    /(^|\/)ticketTelegramAgyService\.js$/i,
+    /(^|\/)businessGrowthAgyService\.js$/i,
+    /(^|\/)backend\/db\.js$/i,
     /(^|\/)server\.js$/i,
     /(^|\/)deploy\.sh$/i,
+    /(^|\/)Dockerfile$/i,
     /(^|\/)webhook-server\.js$/i,
-    /(^|\/)ecosystem\.config\.js$/i,
+    /(^|\/)ecosystem\.config\.(js|cjs)$/i,
     /(^|\/)package(-lock)?\.json$/i,
-    /(^|\/)pnpm-lock\.yaml$/i
+    /(^|\/)pnpm-lock\.yaml$/i,
+    /^scripts\//i
 ];
 
 function isSafeAgyTargetPath(rootResolved, candidateRelPath) {
@@ -342,7 +382,7 @@ async function runRealTicketExecutionOnServer(ticket, { actorId = null, actorNam
 
     const preDirty = new Set();
     try {
-        const st = execFileSync('git', ['-c', 'safe.directory=*', 'status', '--porcelain'], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' }).toString();
+        const st = await gitAsync(rootResolved, ['status', '--porcelain'], 8000);
         st.split('\n').filter(Boolean).forEach((l) => {
             const f = l.trim().split(/\s+/).pop();
             if (f) preDirty.add(f.replace(/\\/g, '/'));
@@ -373,7 +413,7 @@ async function runRealTicketExecutionOnServer(ticket, { actorId = null, actorNam
         });
 
         try {
-            const postSt = execFileSync('git', ['-c', 'safe.directory=*', 'status', '--porcelain'], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' }).toString();
+            const postSt = await gitAsync(rootResolved, ['status', '--porcelain'], 8000);
             postSt.split('\n').filter(Boolean).forEach((l) => {
                 const f = l.trim().split(/\s+/).pop()?.replace(/\\/g, '/');
                 if (f && !preDirty.has(f) && !f.includes('.env') && !f.endsWith('lock.json') && !f.endsWith('lock.yaml')) {
@@ -451,15 +491,12 @@ Reglas: "search" debe coincidir con el código suministrado; prohibido modificar
     const frontendDir = path.join(rootResolved, targetRepo.frontendDir);
     if (fs.existsSync(frontendDir)) {
         try {
-            const buildCmd = targetRepo.isAdmin
-                ? 'pnpm --filter frontend run build || npm --prefix frontend run build'
-                : 'npm --prefix client run build || pnpm --filter client run build';
-            execSync(buildCmd, { cwd: rootResolved, timeout: 150000, stdio: 'pipe' });
+            await runFrontendBuildAsync(rootResolved, targetRepo.isAdmin);
             stepLogs.push(`Frontend (${targetRepo.frontendDir}/dist) compilado sin errores.`);
         } catch (bErr) {
             const errMsg = `❌ Compilación frontend falló — commit/push cancelado para proteger producción: ${String(bErr.message || '').slice(0, 220)}`;
             try {
-                execFileSync('git', ['-c', 'safe.directory=*', 'checkout', '--', ...modifiedFiles], { cwd: rootResolved, timeout: 10000, stdio: 'pipe' });
+                await gitAsync(rootResolved, ['checkout', '--', ...modifiedFiles], 10000);
             } catch (_) { /* ignore rollback error */ }
             await pool.query(
                 `UPDATE support_tickets
@@ -482,28 +519,28 @@ Reglas: "search" debe coincidir con el código suministrado; prohibido modificar
 
     if (autoCommitPush && process.env.NODE_ENV === 'production') {
         try {
-            baseBranch = execFileSync('git', ['-c', 'safe.directory=*', 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: rootResolved, timeout: 5000, stdio: 'pipe' }).toString().trim() || 'main';
+            baseBranch = (await gitAsync(rootResolved, ['rev-parse', '--abbrev-ref', 'HEAD'], 5000)).trim() || 'main';
             if (baseBranch.startsWith('agy/ticket-')) baseBranch = 'main';
 
             try {
-                diffStat = execFileSync('git', ['-c', 'safe.directory=*', 'diff', '--stat', '--', ...modifiedFiles], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' }).toString().trim();
+                diffStat = (await gitAsync(rootResolved, ['diff', '--stat', '--', ...modifiedFiles], 8000)).trim();
             } catch (_) { /* ignore */ }
 
             if (useReviewBranch) {
                 reviewBranch = buildAgyReviewBranchName(ticket.ticket_code);
-                execFileSync('git', ['-c', 'safe.directory=*', 'checkout', '-B', reviewBranch], { cwd: rootResolved, timeout: 10000, stdio: 'pipe' });
-                execFileSync('git', ['-c', 'safe.directory=*', 'add', '--', ...modifiedFiles], { cwd: rootResolved, timeout: 12000, stdio: 'pipe' });
+                await gitAsync(rootResolved, ['checkout', '-B', reviewBranch], 10000);
+                await gitAsync(rootResolved, ['add', '--', ...modifiedFiles], 12000);
                 const cleanSubj = String(ticket.subject || 'ajuste ticket').replace(/["`$\\\r\n]/g, ' ').trim().slice(0, 68);
-                execFileSync(
+                await execFileAsync(
                     'git',
                     ['-c', 'safe.directory=*', '-c', 'user.name=AGY Server Bot', '-c', 'user.email=agy@sipesv.com', 'commit', '-m', `fix(agy): propuesta #${ticket.ticket_code} - ${cleanSubj}`],
-                    { cwd: rootResolved, timeout: 15000, stdio: 'pipe' }
+                    { cwd: rootResolved, timeout: 15000 }
                 );
-                commitHash = execFileSync('git', ['-c', 'safe.directory=*', 'rev-parse', '--short', 'HEAD'], { cwd: rootResolved, timeout: 5000, stdio: 'pipe' }).toString().trim();
-                execFileSync('git', ['-c', 'safe.directory=*', 'push', '-f', 'origin', reviewBranch], { cwd: rootResolved, timeout: 25000, stdio: 'pipe' });
+                commitHash = (await gitAsync(rootResolved, ['rev-parse', '--short', 'HEAD'], 5000)).trim();
+                await gitAsync(rootResolved, ['push', '-f', 'origin', reviewBranch], 25000);
                 // Volver inmediatamente a main para mantener producción limpia hasta aprobación humana
-                execFileSync('git', ['-c', 'safe.directory=*', 'checkout', baseBranch], { cwd: rootResolved, timeout: 10000, stdio: 'pipe' });
-                compareUrl = resolveGithubCompareUrl(rootResolved, baseBranch, reviewBranch);
+                await gitAsync(rootResolved, ['checkout', baseBranch], 10000);
+                compareUrl = await resolveGithubCompareUrl(rootResolved, baseBranch, reviewBranch);
                 stepLogs.push(`Rama de revisión ${reviewBranch} (${commitHash}) publicada en GitHub. Esperando aprobación para fusionar en ${baseBranch}.`);
             } else {
                 if (targetRepo.isAdmin) {
@@ -517,21 +554,21 @@ Reglas: "search" debe coincidir con el código suministrado; prohibido modificar
                         if (!modifiedFiles.includes('frontend/package.json')) modifiedFiles.push('frontend/package.json');
                     }
                 }
-                execFileSync('git', ['-c', 'safe.directory=*', 'add', '--', ...modifiedFiles], { cwd: rootResolved, timeout: 12000, stdio: 'pipe' });
+                await gitAsync(rootResolved, ['add', '--', ...modifiedFiles], 12000);
                 const cleanSubj = String(ticket.subject || 'ajuste ticket').replace(/["`$\\\r\n]/g, ' ').trim().slice(0, 68);
-                execFileSync(
+                await execFileAsync(
                     'git',
                     ['-c', 'safe.directory=*', '-c', 'user.name=AGY Server Bot', '-c', 'user.email=agy@sipesv.com', 'commit', '-m', `fix(agy): resolver #${ticket.ticket_code} - ${cleanSubj}`],
-                    { cwd: rootResolved, timeout: 15000, stdio: 'pipe' }
+                    { cwd: rootResolved, timeout: 15000 }
                 );
-                commitHash = execFileSync('git', ['-c', 'safe.directory=*', 'rev-parse', '--short', 'HEAD'], { cwd: rootResolved, timeout: 5000, stdio: 'pipe' }).toString().trim();
-                execFileSync('git', ['-c', 'safe.directory=*', 'pull', '--rebase', '--autostash', 'origin', baseBranch], { cwd: rootResolved, timeout: 25000, stdio: 'pipe' });
-                execFileSync('git', ['-c', 'safe.directory=*', 'push', 'origin', baseBranch], { cwd: rootResolved, timeout: 25000, stdio: 'pipe' });
+                commitHash = (await gitAsync(rootResolved, ['rev-parse', '--short', 'HEAD'], 5000)).trim();
+                await gitAsync(rootResolved, ['pull', '--rebase', '--autostash', 'origin', baseBranch], 25000);
+                await gitAsync(rootResolved, ['push', 'origin', baseBranch], 25000);
                 stepLogs.push(`Cambios sincronizados en GitHub (origin/${baseBranch}).`);
             }
         } catch (gErr) {
             try {
-                execFileSync('git', ['-c', 'safe.directory=*', 'checkout', baseBranch], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' });
+                await gitAsync(rootResolved, ['checkout', baseBranch], 8000);
             } catch (_) { /* ignore */ }
             stepLogs.push(`Git local: ${String(gErr.message || '').slice(0, 140)}`);
         }
@@ -603,25 +640,25 @@ async function mergeAgyReviewBranchOnServer(ticket, { actorId = null, actorName 
     let baseBranch = 'main';
     let bumpedVersion = null;
     try {
-        execFileSync('git', ['-c', 'safe.directory=*', 'fetch', '--all', '--prune'], { cwd: rootResolved, timeout: 20000, stdio: 'pipe' });
-        const curBranch = execFileSync('git', ['-c', 'safe.directory=*', 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: rootResolved, timeout: 5000, stdio: 'pipe' }).toString().trim();
+        await gitAsync(rootResolved, ['fetch', '--all', '--prune'], 20000);
+        const curBranch = (await gitAsync(rootResolved, ['rev-parse', '--abbrev-ref', 'HEAD'], 5000)).trim();
         baseBranch = curBranch && !curBranch.startsWith('agy/ticket-') ? curBranch : 'main';
-        execFileSync('git', ['-c', 'safe.directory=*', 'checkout', baseBranch], { cwd: rootResolved, timeout: 10000, stdio: 'pipe' });
-        execFileSync('git', ['-c', 'safe.directory=*', 'pull', '--rebase', '--autostash', 'origin', baseBranch], { cwd: rootResolved, timeout: 25000, stdio: 'pipe' });
+        await gitAsync(rootResolved, ['checkout', baseBranch], 10000);
+        await gitAsync(rootResolved, ['pull', '--rebase', '--autostash', 'origin', baseBranch], 25000);
 
         // Determinar ref de la rama de revisión (origin/agy/... o local)
         let mergeRef = `origin/${reviewBranch}`;
         try {
-            execFileSync('git', ['-c', 'safe.directory=*', 'rev-parse', '--verify', mergeRef], { cwd: rootResolved, timeout: 5000, stdio: 'pipe' });
+            await gitAsync(rootResolved, ['rev-parse', '--verify', mergeRef], 5000);
         } catch (_) {
             mergeRef = reviewBranch;
         }
 
         const cleanSubj = String(ticket.subject || 'ajuste ticket').replace(/["`$\\\r\n]/g, ' ').trim().slice(0, 68);
-        execFileSync(
+        await execFileAsync(
             'git',
             ['-c', 'safe.directory=*', '-c', 'user.name=AGY Server Bot', '-c', 'user.email=agy@sipesv.com', 'merge', '--no-ff', mergeRef, '-m', `merge(agy): aprobar y publicar #${ticket.ticket_code} - ${cleanSubj}`],
-            { cwd: rootResolved, timeout: 20000, stdio: 'pipe' }
+            { cwd: rootResolved, timeout: 20000 }
         );
 
         // Si es SIPE Admin, incrementar versión patch tras la fusión
@@ -634,11 +671,11 @@ async function mergeAgyReviewBranchOnServer(ticket, { actorId = null, actorName 
                 pkgObj.version = parts.join('.');
                 bumpedVersion = `v${pkgObj.version}`;
                 fs.writeFileSync(pkgPath, `${JSON.stringify(pkgObj, null, 2)}\n`, 'utf8');
-                execFileSync('git', ['-c', 'safe.directory=*', 'add', '--', 'frontend/package.json'], { cwd: rootResolved, timeout: 10000, stdio: 'pipe' });
-                execFileSync(
+                await gitAsync(rootResolved, ['add', '--', 'frontend/package.json'], 10000);
+                await execFileAsync(
                     'git',
                     ['-c', 'safe.directory=*', '-c', 'user.name=AGY Server Bot', '-c', 'user.email=agy@sipesv.com', 'commit', '-m', `chore: incrementar version a ${pkgObj.version}`],
-                    { cwd: rootResolved, timeout: 15000, stdio: 'pipe' }
+                    { cwd: rootResolved, timeout: 15000 }
                 );
             }
         }
@@ -646,19 +683,16 @@ async function mergeAgyReviewBranchOnServer(ticket, { actorId = null, actorName 
         // Compilar frontend tras la fusión antes de empujar a main
         const frontendDir = path.join(rootResolved, targetRepo.frontendDir);
         if (fs.existsSync(frontendDir)) {
-            const buildCmd = targetRepo.isAdmin
-                ? 'pnpm --filter frontend run build || npm --prefix frontend run build'
-                : 'npm --prefix client run build || pnpm --filter client run build';
-            execSync(buildCmd, { cwd: rootResolved, timeout: 150000, stdio: 'pipe' });
+            await runFrontendBuildAsync(rootResolved, targetRepo.isAdmin);
         }
 
-        execFileSync('git', ['-c', 'safe.directory=*', 'push', 'origin', baseBranch], { cwd: rootResolved, timeout: 25000, stdio: 'pipe' });
+        await gitAsync(rootResolved, ['push', 'origin', baseBranch], 25000);
 
         // Limpiar rama temporal local y remota
-        try { execFileSync('git', ['-c', 'safe.directory=*', 'branch', '-D', reviewBranch], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' }); } catch (_) { /* ignore */ }
-        try { execFileSync('git', ['-c', 'safe.directory=*', 'push', 'origin', '--delete', reviewBranch], { cwd: rootResolved, timeout: 15000, stdio: 'pipe' }); } catch (_) { /* ignore */ }
+        try { await gitAsync(rootResolved, ['branch', '-D', reviewBranch], 8000); } catch (_) { /* ignore */ }
+        try { await gitAsync(rootResolved, ['push', 'origin', '--delete', reviewBranch], 15000); } catch (_) { /* ignore */ }
 
-        const finalHash = execFileSync('git', ['-c', 'safe.directory=*', 'rev-parse', '--short', 'HEAD'], { cwd: rootResolved, timeout: 5000, stdio: 'pipe' }).toString().trim();
+        const finalHash = (await gitAsync(rootResolved, ['rev-parse', '--short', 'HEAD'], 5000)).trim();
         const summary = `Rama ${reviewBranch} fusionada en ${baseBranch} (${finalHash}${bumpedVersion ? ` · ${bumpedVersion}` : ''}) y desplegada.`;
         const resolvedTicket = await ticketService.executeApprovedPlan(ticket.id, {
             actorId,
@@ -668,7 +702,7 @@ async function mergeAgyReviewBranchOnServer(ticket, { actorId = null, actorName 
         });
         return { success: true, reviewBranch, baseBranch, commitHash: finalHash, version: bumpedVersion, summary, chosenModel, ticket: resolvedTicket };
     } catch (err) {
-        try { execFileSync('git', ['-c', 'safe.directory=*', 'merge', '--abort'], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' }); } catch (_) { /* ignore */ }
+        try { await gitAsync(rootResolved, ['merge', '--abort'], 8000); } catch (_) { /* ignore */ }
         return { success: false, reviewBranch, baseBranch, summary: `❌ No se pudo fusionar ${reviewBranch}: ${String(err.message || '').slice(0, 220)}` };
     }
 }
@@ -681,9 +715,9 @@ async function discardAgyReviewBranchOnServer(ticket, { actorName = 'Telegram Ad
     const reviewBranch = buildAgyReviewBranchName(ticket.ticket_code);
 
     if (targetRepo.existsLocally && fs.existsSync(rootResolved)) {
-        try { execFileSync('git', ['-c', 'safe.directory=*', 'checkout', 'main'], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' }); } catch (_) { /* ignore */ }
-        try { execFileSync('git', ['-c', 'safe.directory=*', 'branch', '-D', reviewBranch], { cwd: rootResolved, timeout: 8000, stdio: 'pipe' }); } catch (_) { /* ignore */ }
-        try { execFileSync('git', ['-c', 'safe.directory=*', 'push', 'origin', '--delete', reviewBranch], { cwd: rootResolved, timeout: 15000, stdio: 'pipe' }); } catch (_) { /* ignore */ }
+        try { await gitAsync(rootResolved, ['checkout', 'main'], 8000); } catch (_) { /* ignore */ }
+        try { await gitAsync(rootResolved, ['branch', '-D', reviewBranch], 8000); } catch (_) { /* ignore */ }
+        try { await gitAsync(rootResolved, ['push', 'origin', '--delete', reviewBranch], 15000); } catch (_) { /* ignore */ }
     }
 
     await ticketService.rejectPlan(ticket.id, {
@@ -698,10 +732,10 @@ function buildAgyReviewBranchName(ticketCode = '') {
     return `agy/ticket-${slug}`;
 }
 
-function resolveGithubCompareUrl(rootResolved, baseBranch = 'main', reviewBranch = '') {
+async function resolveGithubCompareUrl(rootResolved, baseBranch = 'main', reviewBranch = '') {
     if (!reviewBranch) return null;
     try {
-        const remoteUrl = execFileSync('git', ['-c', 'safe.directory=*', 'remote', 'get-url', 'origin'], { cwd: rootResolved, timeout: 5000, stdio: 'pipe' }).toString().trim();
+        const remoteUrl = (await gitAsync(rootResolved, ['remote', 'get-url', 'origin'], 5000)).trim();
         const match = remoteUrl.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?$/i);
         if (match && match[1]) {
             return `https://github.com/${match[1]}/compare/${encodeURIComponent(baseBranch)}...${encodeURIComponent(reviewBranch)}`;

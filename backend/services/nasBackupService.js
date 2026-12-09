@@ -23,6 +23,9 @@ const NAS_TIMEZONE = 'America/El_Salvador';
 const SYSTEM_DATABASES = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
 const ALLOWED_MODES = new Set(['synology_pull', 'synology_dsm', 'webdav', 'sftp', 'local_mount']);
 const ALLOWED_TYPES = new Set(['synology', 'qnap', 'truenas', 'linux_sftp', 'webdav_generico']);
+const ALLOWED_LOCAL_MOUNT_ROOTS = String(
+    process.env.NAS_ALLOWED_MOUNT_ROOTS || '/mnt,/media,/volume1,/var/backups/sipe-nas'
+).split(',').map((r) => path.posix.resolve(r.trim())).filter((r) => r && r !== '/');
 
 const SCHEDULE_PRESETS = {
     manual: { cron: '', label: 'Solo manual' },
@@ -70,6 +73,51 @@ function validateSafeRemotePath(rawPath) {
     if (!trimmed || trimmed.length > 250) return false;
     if (trimmed.includes('..') || /[;|&$`\r\n"'<>]/.test(trimmed)) return false;
     return /^\/[a-zA-Z0-9_.\-/ ]+$/.test(trimmed);
+}
+
+function validateSafeLocalMountPath(rawPath) {
+    if (!validateSafeRemotePath(rawPath)) return false;
+    const normalized = path.posix.resolve(String(rawPath).trim());
+    return ALLOWED_LOCAL_MOUNT_ROOTS.some(
+        (root) => normalized === root || normalized.startsWith(`${root}/`)
+    );
+}
+
+function isBlockedSsrfHost(rawHost) {
+    if (!rawHost || typeof rawHost !== 'string') return false;
+    const authority = rawHost.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+    const bracketed = authority.match(/^\[([^\]]+)\](:\d+)?$/);
+    const host = bracketed
+        ? bracketed[1]
+        : (authority.includes(':') && authority.indexOf(':') !== authority.lastIndexOf(':')
+            ? authority
+            : authority.split(':')[0]);
+    if (!host) return false;
+    if (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host === '::1' ||
+        host === '0.0.0.0' ||
+        host.startsWith('fe80:') ||
+        host === 'metadata.google.internal' ||
+        host === 'metadata.azure.internal' ||
+        host === '169.254.169.254'
+    ) {
+        return true;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!ipv4) return false;
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+}
+
+function createBadRequestError(msg, status = 400) {
+    const err = new Error(msg);
+    err.status = status;
+    return err;
 }
 
 function validateSafeHost(rawHost) {
@@ -1031,28 +1079,34 @@ function validateAndNormalizeNasPayload(payload, existing = null) {
     const notas = payload.notas !== undefined ? String(payload.notas || '').trim().slice(0, 1000) : '';
 
     if (!nombre || nombre.length > 120) {
-        throw new Error('El nombre del servidor NAS es obligatorio (máximo 120 caracteres).');
+        throw createBadRequestError('El nombre del servidor NAS es obligatorio (máximo 120 caracteres).');
     }
     if (!usuario || !validateSafeUsername(usuario)) {
-        throw new Error('El usuario del NAS es obligatorio y solo debe contener letras, números, puntos, guiones o @.');
+        throw createBadRequestError('El usuario del NAS es obligatorio y solo debe contener letras, números, puntos, guiones o @.');
     }
     if (host_lan && !validateSafeHost(host_lan)) {
-        throw new Error('La dirección IP LAN del NAS contiene caracteres inválidos.');
+        throw createBadRequestError('La dirección IP LAN del NAS contiene caracteres inválidos.');
     }
     if (host_remoto && !validateSafeHost(host_remoto)) {
-        throw new Error('El host remoto / Tailscale / DDNS contiene caracteres inválidos.');
+        throw createBadRequestError('El host remoto / Tailscale / DDNS contiene caracteres inválidos.');
+    }
+    if (modo_conexion !== 'local_mount' && (isBlockedSsrfHost(host_lan) || isBlockedSsrfHost(host_remoto))) {
+        throw createBadRequestError('Host bloqueado por política anti-SSRF (loopback o metadatos no permitidos).');
     }
     if (!host_lan && !host_remoto && modo_conexion !== 'local_mount') {
-        throw new Error('Debe especificar al menos la IP LAN (ej. 192.168.31.222) o el Host Remoto del NAS.');
+        throw createBadRequestError('Debe especificar al menos la IP LAN (ej. 192.168.31.222) o el Host Remoto del NAS.');
     }
     if (!validateSafeRemotePath(ruta_destino)) {
-        throw new Error('La ruta de destino en el NAS debe iniciar con "/" y no contener ".." ni caracteres especiales peligrosos.');
+        throw createBadRequestError('La ruta de destino en el NAS debe iniciar con "/" y no contener ".." ni caracteres especiales peligrosos.');
+    }
+    if (modo_conexion === 'local_mount' && !validateSafeLocalMountPath(ruta_destino)) {
+        throw createBadRequestError('En modo montaje local, la ruta debe residir dentro de un punto de montaje permitido (/mnt, /media, /volume1 o /var/backups/sipe-nas).');
     }
     if (modo_conexion !== 'local_mount' && (Number.isNaN(rawPort) || rawPort < 1 || rawPort > 65535)) {
-        throw new Error('El puerto debe ser un número entre 1 y 65535.');
+        throw createBadRequestError('El puerto debe ser un número entre 1 y 65535.');
     }
     if (programacion_activa && cron_expresion && !cron.validate(cron_expresion)) {
-        throw new Error(`La expresión cron "${cron_expresion}" no es válida.`);
+        throw createBadRequestError(`La expresión cron "${cron_expresion}" no es válida.`);
     }
 
     const password_enc = (payload.password !== undefined && payload.password !== null && String(payload.password) !== '')
@@ -1485,6 +1539,9 @@ async function testNasConnection(id) {
     const isPrivate = isPrivateIpAddress(effectiveHost);
 
     try {
+        if (['synology_dsm', 'webdav', 'sftp'].includes(nas.modo_conexion) && isBlockedSsrfHost(effectiveHost)) {
+            throw createBadRequestError('Host bloqueado por política anti-SSRF.');
+        }
         if (nas.modo_conexion === 'synology_pull') {
             const discovery = await discoverSourceDatabases();
             const targetDbs = await resolveTargetDatabasesForNas(nas);
@@ -1634,6 +1691,9 @@ async function testNasConnection(id) {
         }
 
         if (nas.modo_conexion === 'local_mount') {
+            if (!validateSafeLocalMountPath(nas.ruta_destino)) {
+                throw createBadRequestError('Ruta local_mount fuera de directorios permitidos.');
+            }
             if (!fs.existsSync(nas.ruta_destino)) {
                 fs.mkdirSync(nas.ruta_destino, { recursive: true });
             }
@@ -1706,6 +1766,9 @@ async function listNasRemoteFiles(id) {
     }
 
     let files = [];
+    if (['synology_dsm', 'webdav', 'sftp'].includes(nas.modo_conexion) && isBlockedSsrfHost(resolveEffectiveHost(nas))) {
+        throw createBadRequestError('Host bloqueado por política anti-SSRF.');
+    }
     if (nas.modo_conexion === 'synology_dsm') {
         let session = null;
         try {
@@ -1732,6 +1795,9 @@ async function listNasRemoteFiles(id) {
             return { name, path: `${nas.ruta_destino.replace(/\/$/, '')}/${name}`, sizeBytes, modifiedAt };
         }).filter((f) => f.name);
     } else if (nas.modo_conexion === 'local_mount') {
+        if (!validateSafeLocalMountPath(nas.ruta_destino)) {
+            throw createBadRequestError('Ruta local_mount fuera de directorios permitidos.');
+        }
         if (fs.existsSync(nas.ruta_destino)) {
             files = fs.readdirSync(nas.ruta_destino)
                 .filter((f) => f.endsWith('.sql.gz') || f.endsWith('.sql'))
@@ -1759,10 +1825,15 @@ async function listNasRemoteFiles(id) {
 function emitNasUpdate(payload) {
     if (!globalIo) return;
     try {
-        globalIo.emit('nas_backup_updated', {
+        const msg = {
             timestamp: new Date().toISOString(),
             ...payload
-        });
+        };
+        if (typeof globalIo.to === 'function') {
+            globalIo.to('role_admin').to('perm_nas').emit('nas_backup_updated', msg);
+        } else if (typeof globalIo.emit === 'function') {
+            globalIo.emit('nas_backup_updated', msg);
+        }
     } catch (_) {
         // non-fatal
     }
@@ -1821,6 +1892,9 @@ async function runBackupToNas(id, { tipoEjecucion = 'manual', actor = 'Sistema' 
         // para garantizar que 5.252.55.29 genera los .sql.gz sin errores antes de que Synology los descargue.
         const isPullVerification = nas.modo_conexion === 'synology_pull';
 
+        if (['synology_dsm', 'webdav', 'sftp'].includes(nas.modo_conexion) && isBlockedSsrfHost(resolveEffectiveHost(nas))) {
+            throw createBadRequestError('Host bloqueado por política anti-SSRF.');
+        }
         if (nas.modo_conexion === 'synology_dsm') {
             dsmSession = await dsmLogin(nas);
         } else if (nas.modo_conexion === 'webdav') {
@@ -1828,6 +1902,9 @@ async function runBackupToNas(id, { tipoEjecucion = 'manual', actor = 'Sistema' 
         } else if (nas.modo_conexion === 'sftp') {
             await runSshExec(nas, `mkdir -p '${nas.ruta_destino}'`);
         } else if (nas.modo_conexion === 'local_mount') {
+            if (!validateSafeLocalMountPath(nas.ruta_destino)) {
+                throw createBadRequestError('Ruta local_mount fuera de directorios permitidos.');
+            }
             fs.mkdirSync(nas.ruta_destino, { recursive: true });
         }
 
@@ -2410,6 +2487,8 @@ module.exports = {
     isPrivateIpAddress,
     validateSafeDatabaseName,
     validateSafeRemotePath,
+    validateSafeLocalMountPath,
+    isBlockedSsrfHost,
     validateSafeHost,
     validateSafeUsername,
     normalizeDsmSharePath,

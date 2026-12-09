@@ -34,7 +34,17 @@ const BANCOS_UPLOAD_VIEW_PERMS = [
 
 const PROTECTED_DIR_PERMISSIONS = {
     movimientos: BANCOS_UPLOAD_VIEW_PERMS,
-    bancos: BANCOS_UPLOAD_VIEW_PERMS
+    bancos: BANCOS_UPLOAD_VIEW_PERMS,
+    pagos: [
+        '/dashboard/operaciones/recordatorios',
+        'manage_recordatorios',
+        'manage_finanzas_pagos',
+        ...BANCOS_UPLOAD_VIEW_PERMS
+    ],
+    tareas: [
+        '/dashboard/operaciones/tareas',
+        'manage_tasks'
+    ]
 };
 
 /**
@@ -197,6 +207,31 @@ function guardProtectedUploadsMiddleware(req, res, next) {
     return next();
 }
 
+function requireSignedOrAuthenticatedRootUpload(req, res, next) {
+    const rawPath = (req.baseUrl || req.path)
+        ? `${req.baseUrl || ''}${req.path || ''}`
+        : (req.originalUrl || '');
+    const normalized = normalizeUploadSubpath(rawPath);
+    if (!normalized) {
+        return res.status(400).json({ message: 'Ruta de archivo inválida' });
+    }
+    const exp = req.query?.exp;
+    const sig = req.query?.sig;
+    if (exp && sig && verifySignedUploadUrl(normalized, exp, sig)) {
+        applyProtectedNoCacheHeaders(res);
+        return next();
+    }
+    if (req.headers && req.headers.authorization) {
+        return authenticateToken(req, res, () => {
+            applyProtectedNoCacheHeaders(res);
+            return next();
+        });
+    }
+    return res.status(401).json({
+        message: 'Archivo protegido: enlace expirado, firma inválida o autenticación requerida'
+    });
+}
+
 module.exports = {
     DEFAULT_SIGN_TTL_SECONDS,
     PROTECTED_UPLOAD_DIRS,
@@ -204,5 +239,6 @@ module.exports = {
     verifySignedUploadUrl,
     normalizeUploadSubpath,
     requireSignedOrAuthenticatedUpload,
+    requireSignedOrAuthenticatedRootUpload,
     guardProtectedUploadsMiddleware
 };

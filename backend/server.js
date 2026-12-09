@@ -4,7 +4,11 @@ const http = require('http');
 const crypto = require('crypto');
 const dotenv = require('dotenv');
 const { initDB, getDbIfReady, closeAllPools } = require('./db');
-const { guardProtectedUploadsMiddleware, PROTECTED_UPLOAD_DIRS } = require('./utils/uploadSigner');
+const {
+    guardProtectedUploadsMiddleware,
+    requireSignedOrAuthenticatedRootUpload,
+    PROTECTED_UPLOAD_DIRS
+} = require('./utils/uploadSigner');
 
 dotenv.config();
 
@@ -157,12 +161,20 @@ io.on("connection", (socket) => {
             socket.join('perm_support_tickets');
             socket.join('perm_finanzas_crecimiento');
             socket.join('perm_bancos');
+            socket.join('perm_nas');
+            socket.join('perm_tasks');
         } else {
             if (perms.includes('manage_support_tickets')) {
                 socket.join('perm_support_tickets');
             }
             if (perms.includes('manage_finanzas_crecimiento') || perms.includes('/dashboard/finanzas/crecimiento')) {
                 socket.join('perm_finanzas_crecimiento');
+            }
+            if (perms.includes('manage_nas_backups') || perms.includes('/dashboard/seguridad/nas')) {
+                socket.join('perm_nas');
+            }
+            if (perms.includes('manage_tasks') || perms.includes('/dashboard/operaciones/tareas')) {
+                socket.join('perm_tasks');
             }
             if (perms.some(p =>
                 String(p).startsWith('/dashboard/bancos/') ||
@@ -301,7 +313,7 @@ app.use('/api', bitacoraRoutes);
 app.use('/api/check-designer', checkDesignerRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/tickets', ticketsRoutes);
-app.use('/api/uploads', guardProtectedUploadsMiddleware);
+app.use('/api/uploads', guardProtectedUploadsMiddleware, requireSignedOrAuthenticatedRootUpload);
 app.use('/api/uploads', express.static(UPLOADS_DIR, {
     dotfiles: 'deny',
     index: false,
@@ -315,7 +327,7 @@ app.use('/api/uploads', express.static(UPLOADS_DIR, {
         }
     }
 }));
-app.get('/api/uploads/:filename', (req, res) => {
+app.get('/api/uploads/:filename', requireSignedOrAuthenticatedRootUpload, (req, res) => {
     const safeName = path.basename(req.params.filename || '');
     if (!safeName || !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
         return res.status(400).json({ message: 'Nombre de archivo inválido' });

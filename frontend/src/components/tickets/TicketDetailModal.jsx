@@ -100,7 +100,9 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
             try { list = JSON.parse(list); } catch { list = []; }
         }
         if (Array.isArray(list) && list.length > 0) return list;
-        return ticket.screenshot_url ? [{ url: ticket.screenshot_url, caption: '', annotated: false }] : [];
+        return ticket.screenshot_url
+            ? [{ url: ticket.screenshot_url, signed_url: ticket.signed_screenshot_url || ticket.screenshot_url, caption: '', annotated: false }]
+            : [];
     }, [ticket]);
 
     const parsedDiagnostics = useMemo(() => {
@@ -202,6 +204,8 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
 
     return (
         <div
+            role="dialog"
+            aria-modal="true"
             style={{
                 position: 'fixed',
                 inset: 0,
@@ -355,10 +359,10 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
                                             <div key={idx} style={{ background: '#020617', border: '1px solid #1e293b', borderRadius: '8px', padding: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
                                                 <button
                                                     type="button"
-                                                    onClick={() => setPreviewImageUrl(att.url)}
+                                                    onClick={() => setPreviewImageUrl(att.signed_url || att.url)}
                                                     style={{ position: 'relative', background: 'transparent', border: 'none', cursor: 'zoom-in', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', maxHeight: '165px', overflow: 'hidden' }}
                                                 >
-                                                    <img src={att.url} alt={`Captura ${idx + 1}`} style={{ maxHeight: '165px', width: 'auto', objectFit: 'contain' }} />
+                                                    <img src={att.signed_url || att.url} alt={`Captura ${idx + 1}`} style={{ maxHeight: '165px', width: 'auto', objectFit: 'contain' }} />
                                                     {att.annotated && (
                                                         <span style={{ position: 'absolute', top: '4px', left: '4px', padding: '0.1rem 0.4rem', borderRadius: '4px', background: '#4f46e5', color: '#fff', fontSize: '0.62rem', fontWeight: 700 }}>
                                                             Con trazos
@@ -592,6 +596,8 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
 
             {previewImageUrl && (
                 <div
+                    role="dialog"
+                    aria-modal="true"
                     style={{ position: 'fixed', inset: 0, zIndex: 10030, background: 'rgba(2,6,23,0.92)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
                     onClick={(e) => { e.stopPropagation(); setPreviewImageUrl(null); }}
                 >

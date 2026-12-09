@@ -9,6 +9,8 @@ const TicketResolvedModal = ({ ticket, onAcknowledge, onViewDetail }) => {
 
     return (
         <div
+            role="dialog"
+            aria-modal="true"
             style={{
                 position: 'fixed',
                 inset: 0,
@@ -108,7 +110,7 @@ const TicketResolvedModal = ({ ticket, onAcknowledge, onViewDetail }) => {
                     {ticket.screenshot_url && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', background: 'var(--bg)', padding: '0.5rem 0.65rem', borderRadius: '10px', border: '1px solid var(--border)' }}>
                             <img
-                                src={ticket.screenshot_url}
+                                src={ticket.signed_screenshot_url || ticket.screenshot_url}
                                 alt="Captura"
                                 style={{ width: '56px', height: '40px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border)' }}
                             />

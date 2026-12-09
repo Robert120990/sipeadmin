@@ -3,21 +3,40 @@ const fs = require('fs');
 const router = express.Router();
 const { authenticateToken, requirePermission } = require('../middleware/auth');
 const { sendSafeError } = require('../utils/errorHandler');
+const { getElSalvadorTodayYMD } = require('../utils/dateSv');
 const nasService = require('../services/nasBackupService');
 
 const NAS_PERMS = ['manage_nas_backups', '/dashboard/seguridad/nas'];
 const guardNas = [authenticateToken, requirePermission(NAS_PERMS)];
 
+const ALLOWED_PUBLIC_HOSTS = String(process.env.ALLOWED_PUBLIC_HOSTS || 'admin.sipesv.com')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+
 function resolvePublicBaseUrl(req) {
     if (process.env.PUBLIC_APP_URL) {
         return process.env.PUBLIC_APP_URL.replace(/\/+$/, '');
     }
-    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').trim();
-    if (rawHost && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost)) {
-        const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
-        return `${proto}://${rawHost}`;
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    const rawProto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+    const proto = rawProto === 'http' ? 'http' : 'https';
+    if (rawHost && /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost)) {
+        const hostnameOnly = rawHost.split(':')[0].toLowerCase();
+        const isAllowed = ALLOWED_PUBLIC_HOSTS.some((h) => hostnameOnly === h || hostnameOnly.endsWith('.sipesv.com'));
+        if (isAllowed && !/^(localhost|127\.0\.0\.1)$/i.test(hostnameOnly)) {
+            return `${proto}://${rawHost}`;
+        }
     }
     return 'https://admin.sipesv.com';
+}
+
+function sendSafeNasError(res, err, fallbackMsg) {
+    const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600
+        ? err.status
+        : 500;
+    const isClientError = status >= 400 && status < 500;
+    return sendSafeError(res, err, isClientError && err?.message ? err.message : fallbackMsg, status);
 }
 
 async function authenticateAgentRequest(req, res, next) {
@@ -64,8 +83,7 @@ router.post('/servers', ...guardNas, async (req, res) => {
             server: created
         });
     } catch (err) {
-        const status = err.status || (err.message ? 400 : 500);
-        return sendSafeError(res, err, err.message || 'Error al agregar servidor NAS', status);
+        return sendSafeNasError(res, err, 'Error al agregar servidor NAS');
     }
 });
 
@@ -77,8 +95,7 @@ router.put('/servers/:id', ...guardNas, async (req, res) => {
             server: updated
         });
     } catch (err) {
-        const status = err.status || (err.message ? 400 : 500);
-        return sendSafeError(res, err, err.message || 'Error al actualizar servidor NAS', status);
+        return sendSafeNasError(res, err, 'Error al actualizar servidor NAS');
     }
 });
 
@@ -90,7 +107,7 @@ router.delete('/servers/:id', ...guardNas, async (req, res) => {
             ...result
         });
     } catch (err) {
-        return sendSafeError(res, err, err.message || 'Error al eliminar servidor NAS', err.status || 500);
+        return sendSafeNasError(res, err, 'Error al eliminar servidor NAS');
     }
 });
 
@@ -99,7 +116,7 @@ router.post('/servers/:id/test', ...guardNas, async (req, res) => {
         const result = await nasService.testNasConnection(req.params.id);
         return res.json(result);
     } catch (err) {
-        return sendSafeError(res, err, err.message || 'Error al probar conexión con el NAS', err.status || 500);
+        return sendSafeNasError(res, err, 'Error al probar conexión con el NAS');
     }
 });
 
@@ -112,7 +129,7 @@ router.post('/servers/:id/backup-now', ...guardNas, async (req, res) => {
         });
         return res.json(result);
     } catch (err) {
-        return sendSafeError(res, err, err.message || 'Error al ejecutar respaldo hacia el NAS', err.status || 500);
+        return sendSafeNasError(res, err, 'Error al ejecutar respaldo hacia el NAS');
     }
 });
 
@@ -124,7 +141,7 @@ router.post('/servers/:id/rotate-token', ...guardNas, async (req, res) => {
             ...result
         });
     } catch (err) {
-        return sendSafeError(res, err, err.message || 'Error al rotar token del agente NAS', err.status || 500);
+        return sendSafeNasError(res, err, 'Error al rotar token del agente NAS');
     }
 });
 
@@ -139,7 +156,7 @@ router.get('/servers/:id/synology-script', ...guardNas, async (req, res) => {
         }
         return res.json(pkg);
     } catch (err) {
-        return sendSafeError(res, err, err.message || 'Error al generar script para Synology DSM', err.status || 500);
+        return sendSafeNasError(res, err, 'Error al generar script para Synology DSM');
     }
 });
 
@@ -148,7 +165,7 @@ router.get('/servers/:id/files', ...guardNas, async (req, res) => {
         const result = await nasService.listNasRemoteFiles(req.params.id);
         return res.json(result);
     } catch (err) {
-        return sendSafeError(res, err, err.message || 'Error al consultar archivos en el NAS', err.status || 400);
+        return sendSafeNasError(res, err, 'Error al consultar archivos en el NAS');
     }
 });
 
@@ -212,7 +229,7 @@ router.get('/download-db/:dbName', ...guardNas, async (req, res) => {
 router.get('/reporte-pdf', ...guardNas, async (req, res) => {
     try {
         const pdfBuffer = await nasService.generateNasAuditPdfBuffer();
-        const today = new Date().toISOString().slice(0, 10);
+        const today = getElSalvadorTodayYMD();
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="Auditoria_NAS_Backups_${today}.pdf"`);
         return res.send(pdfBuffer);

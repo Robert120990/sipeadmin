@@ -78,7 +78,12 @@ export default function DashboardLayout() {
         return () => window.removeEventListener('toggle-command-palette', handleTogglePalette);
     }, []);
 
-    const user = getStoredUser();
+    const [user, setUser] = useState(() => getStoredUser());
+    useEffect(() => {
+        const syncUserFromStorage = () => setUser(getStoredUser());
+        window.addEventListener('storage', syncUserFromStorage);
+        return () => window.removeEventListener('storage', syncUserFromStorage);
+    }, []);
     const storageKey = useMemo(
         () => `sipe_admin_workspace_tabs_v1:${user?.id || user?.username || 'anon'}`,
         [user?.id, user?.username]
@@ -176,6 +181,7 @@ export default function DashboardLayout() {
     splitRef.current = split;
     const mruOrderRef = useRef(['/dashboard']);
     const skipNextUrlSyncRef = useRef(null);
+    const lastSyncedPathnameRef = useRef(null);
 
     const pushMru = useCallback((path) => {
         if (!path) return;
@@ -267,11 +273,12 @@ export default function DashboardLayout() {
         return { path, name: path, icon: FileText };
     }, [navMetaByPath]);
 
-    const ensureTabEntry = useCallback((path, fallbackMeta = null) => {
+    const ensureTabEntry = useCallback((path, fallbackMeta = null, { bumpActivation = true } = {}) => {
         const meta = resolveTabMeta(path, fallbackMeta);
         setTabs((prev) => {
             const existing = prev.find((t) => t.path === meta.path);
             if (existing) {
+                if (!bumpActivation) return prev;
                 return prev.map((t) => (t.path === meta.path
                     ? { ...t, activationCount: (t.activationCount || 1) + 1 }
                     : t));
@@ -332,15 +339,20 @@ export default function DashboardLayout() {
             return;
         }
 
+        const pathnameChanged = lastSyncedPathnameRef.current !== resolvedPathname;
+        lastSyncedPathnameRef.current = resolvedPathname;
+
         if (skipNextUrlSyncRef.current === targetPath) {
             skipNextUrlSyncRef.current = null;
             return;
         }
 
-        ensureTabEntry(targetPath, item);
+        ensureTabEntry(targetPath, item, { bumpActivation: pathnameChanged });
         setActiveTabPath(targetPath);
         pushMru(targetPath);
-        setDrawerOpen(false);
+        if (pathnameChanged) {
+            setDrawerOpen(false);
+        }
 
         const curSplit = splitRef.current;
         if (curSplit.enabled && !isMobile) {
@@ -764,20 +776,18 @@ export default function DashboardLayout() {
         if (window.history.state?.overlay) window.history.back();
     };
 
-    // Filtered Menus
-    const getFiltered = (menu) => menu.filter(item => hasPermission(item.path));
-    
-    const filteredEstrategia = getFiltered(estrategiaMenu);
-    const filteredCatalogs = getFiltered(catalogItems);
-    const filteredOperaciones = getFiltered(operacionesMenu);
-    const filteredBancosMenu = getFiltered(bancosMenu);
-    const filteredBancosReportes = getFiltered(bancosReportes);
-    const filteredFinanzasMenu = getFiltered(finanzasMenu);
-    const filteredRrhhMenu = getFiltered(rrhhMenu);
-    const filteredEstaciones = getFiltered(consultasEstaciones);
-    const filteredOtras = getFiltered(consultasOtras);
-    const filteredSecurity = getFiltered(securityItems);
-    const filteredConfiguracionMenu = getFiltered(configuracionMenu);
+    // Filtered Menus (memoized to avoid invalidating CommandPalette items on every render)
+    const filteredEstrategia = useMemo(() => estrategiaMenu.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredCatalogs = useMemo(() => catalogItems.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredOperaciones = useMemo(() => operacionesMenu.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredBancosMenu = useMemo(() => bancosMenu.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredBancosReportes = useMemo(() => bancosReportes.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredFinanzasMenu = useMemo(() => finanzasMenu.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredRrhhMenu = useMemo(() => rrhhMenu.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredEstaciones = useMemo(() => consultasEstaciones.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredOtras = useMemo(() => consultasOtras.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredSecurity = useMemo(() => securityItems.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredConfiguracionMenu = useMemo(() => configuracionMenu.filter(item => hasPermission(item.path)), [hasPermission]);
 
     const commandPaletteItems = useMemo(() => {
         const groups = [
