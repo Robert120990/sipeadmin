@@ -390,9 +390,9 @@
     "semantic_hash": ""
   },
   "deploy.sh": {
-    "mtime": 1796788964.8557346,
-    "seen": 1796789782.1875355,
-    "ast_hash": "a7d945c1a27a6e9e87191a56b65868fe",
+    "mtime": 1796834789.1223903,
+    "seen": 1796835965.0373552,
+    "ast_hash": "e095697238c4ec0c9513c413a2e36952",
     "semantic_hash": ""
   },
   "ecosystem.config.cjs": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1796793561.838756,
-    "seen": 1796834465.7492821,
-    "ast_hash": "355279bfde62e23c93ca9cf8bfe838a2",
+    "mtime": 1796834810.8008628,
+    "seen": 1796835965.0373552,
+    "ast_hash": "02a6c94184312d2fa6a1026058f0f7bd",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/DashboardLayout.jsx": {
-    "mtime": 1796788861.553588,
-    "seen": 1796789782.1875355,
-    "ast_hash": "34b58f0e38de8cd9b62439699df2a223",
+    "mtime": 1796835907.4634736,
+    "seen": 1796835965.0373552,
+    "ast_hash": "bb85eaadd8a5def86585c73acce51306",
     "semantic_hash": ""
   },
   "frontend/src/pages/DiferenciasCombustible.jsx": {
@@ -2618,6 +2618,36 @@
   "backend/uploads/pagos/pago_501_1796834421034_023db88722e2.webp": {
     "mtime": 1796834421.0351405,
     "seen": 1796834465.7492821,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/workspace/SidebarCollapsedFlyout.jsx": {
+    "mtime": 1796835880.6799998,
+    "seen": 1796835965.0373552,
+    "ast_hash": "dbe8460938337cb4781d2ea9bd5d8156",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796835927811_262c77a64ef8.pdf": {
+    "mtime": 1796835927.811793,
+    "seen": 1796835965.0373552,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796835927811_cbf3e4574ec7.pdf": {
+    "mtime": 1796835927.812904,
+    "seen": 1796835965.0373552,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796835927813_e07aa6936e52.pdf": {
+    "mtime": 1796835927.8139064,
+    "seen": 1796835965.0373552,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1796835927813_77be92c387d7.webp": {
+    "mtime": 1796835927.814904,
+    "seen": 1796835965.0373552,
     "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   }
