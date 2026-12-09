@@ -131,10 +131,6 @@ export const configuracionMenu = [
     { name: 'Configuración Correo', path: '/dashboard/settings/email', icon: createColorIcon('flat-color-icons:feedback') },
 ];
 
-export const systemNavItems = [
-    { name: 'Configuración', path: '/dashboard/settings', icon: createColorIcon('fluent-color:settings-24') },
-];
-
 export const specialActionPermissions = [
     { name: 'Autorizar Reapertura de Períodos de Conciliación', path: 'approve_reapertura_conciliacion', icon: createColorIcon('fluent-emoji-flat:balance-scale') },
     { name: 'Cerrar Períodos de Conciliación Bancaria', path: 'close_conciliacion_periodo', icon: createColorIcon('flat-color-icons:privacy') },
@@ -159,6 +155,14 @@ export const specialActionPermissions = [
     { name: 'Administrar Usuarios (Crear / Editar / Baja)', path: 'manage_users', icon: createColorIcon('flat-color-icons:businessman') },
     { name: 'Administrar Roles y Permisos', path: 'manage_roles', icon: createColorIcon('flat-color-icons:privacy') },
     { name: 'Consultar Bitácora de Auditoría', path: 'view_bitacora', icon: createColorIcon('flat-color-icons:timeline') },
+    { name: 'Gestionar y Ver Tareas de Todo el Equipo', path: 'manage_tasks', icon: createColorIcon('flat-color-icons:todo-list') },
+    { name: 'Gestionar Pedidos de Combustible', path: 'manage_pedidos', icon: createColorIcon('fluent-emoji-flat:delivery-truck') },
+    { name: 'Gestionar Recordatorios y Control de Pagos', path: 'manage_recordatorios', icon: createColorIcon('fluent-emoji-flat:bell') },
+    { name: 'Gestionar Préstamos Bancarios', path: 'manage_finanzas_prestamos', icon: createColorIcon('flat-color-icons:debt') },
+    { name: 'Gestionar Proyectos de Inversión', path: 'manage_finanzas_inversiones', icon: createColorIcon('flat-color-icons:bullish') },
+    { name: 'Gestionar Planes de Mantenimiento', path: 'manage_finanzas_mantenimiento', icon: createColorIcon('flat-color-icons:services') },
+    { name: 'Consultar Todos los Tickets de Soporte', path: 'view_support_tickets', icon: createColorIcon('flat-color-icons:online-support') },
+    { name: 'Consultar Historial de Cambios GitHub', path: 'view_github_changes', icon: createColorIcon('flat-color-icons:workflow') },
 ];
 
 export const allNavCategories = [

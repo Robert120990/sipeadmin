@@ -44,10 +44,14 @@ export default function UpdateNotifier() {
 
             const remote = await res.json();
             const local = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : null;
+            const localBuildId = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : null;
             if (!local || !remote?.version) return;
 
-            // Si ya estamos en la misma versión que el servidor, limpiar flags de actualización
-            if (remote.version === local) {
+            const versionMatches = remote.version === local;
+            const buildMatches = !localBuildId || !remote.buildId || remote.buildId === localBuildId;
+
+            // Si ya estamos en la misma versión y buildId que el servidor, limpiar flags de actualización
+            if (versionMatches && buildMatches) {
                 try {
                     sessionStorage.removeItem(SESSION_UPDATING_KEY);
                     sessionStorage.removeItem(SESSION_MINIMIZED_KEY);
@@ -58,17 +62,19 @@ export default function UpdateNotifier() {
                 return;
             }
 
-            // Si el usuario ya pulsó "Actualizar ahora" para esta versión específica en esta sesión,
+            const releaseKey = remote.buildId ? `${remote.version}:${remote.buildId}` : remote.version;
+
+            // Si el usuario ya pulsó "Actualizar ahora" para esta versión+build específica en esta sesión,
             // evitar re-mostrar la alerta si el navegador aún tiene recursos en caché
             try {
-                if (sessionStorage.getItem(SESSION_UPDATING_KEY) === remote.version) {
+                if (sessionStorage.getItem(SESSION_UPDATING_KEY) === releaseKey) {
                     return;
                 }
             } catch {
                 // ignorar
             }
 
-            // Detecta si la versión del servidor es diferente a la instalada actualmente
+            // Detecta si la versión o buildId del servidor difiere de la instalada actualmente
             setUpdateInfo({
                 available: true,
                 newVersion: remote.version,
@@ -85,25 +91,28 @@ export default function UpdateNotifier() {
     useEffect(() => {
         if (isDev) return;
 
+        let cancelled = false;
+        let activeReg = null;
+        const onUpdateFound = () => {
+            const newWorker = activeReg?.installing;
+            if (newWorker) {
+                newWorker.addEventListener('statechange', () => {
+                    if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                        checkVersion();
+                    }
+                });
+            }
+        };
+
         // Escucha si un nuevo Service Worker entra en estado 'waiting'
         if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
             navigator.serviceWorker.getRegistration().then(reg => {
-                if (!reg) return;
-
+                if (cancelled || !reg) return;
+                activeReg = reg;
                 if (reg.waiting) {
                     checkVersion();
                 }
-
-                reg.addEventListener('updatefound', () => {
-                    const newWorker = reg.installing;
-                    if (newWorker) {
-                        newWorker.addEventListener('statechange', () => {
-                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                checkVersion();
-                            }
-                        });
-                    }
-                });
+                reg.addEventListener('updatefound', onUpdateFound);
             }).catch(() => {});
         }
 
@@ -125,6 +134,10 @@ export default function UpdateNotifier() {
         window.addEventListener('online', checkVersion);
 
         return () => {
+            cancelled = true;
+            if (activeReg) {
+                activeReg.removeEventListener('updatefound', onUpdateFound);
+            }
             clearTimeout(initialTimer);
             clearInterval(interval);
             document.removeEventListener('visibilitychange', onVisibility);
@@ -146,7 +159,8 @@ export default function UpdateNotifier() {
         setIsUpdating(true);
         try {
             if (updateInfo.newVersion) {
-                sessionStorage.setItem(SESSION_UPDATING_KEY, updateInfo.newVersion);
+                const releaseKey = updateInfo.buildId ? `${updateInfo.newVersion}:${updateInfo.buildId}` : updateInfo.newVersion;
+                sessionStorage.setItem(SESSION_UPDATING_KEY, releaseKey);
             }
             if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
                 const reg = await navigator.serviceWorker.getRegistration();

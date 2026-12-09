@@ -12,7 +12,10 @@ allowBuilds:
 
 overrides:
   follow-redirects: '>=1.16.2'
-  dompurify: '>=3.4.17'
+  dompurify: '>=3.5.0'
+  engine.io: '>=6.6.13'
+  ws: '>=8.23.0'
+  cross-spawn: '>=7.1.1'
   source-map-js: '>=1.2.2'
   body-parser: '>=2.4.0'
   ip-address: '>=10.7.4'

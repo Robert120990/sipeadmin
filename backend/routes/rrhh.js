@@ -148,8 +148,9 @@ router.get('/export/pdf', authenticateToken, requirePermission(PERMISSION_REQUIR
             deptoIds: parseList(departamento_ids)
         });
 
+        const safeSeg = (v) => String(v || '').replace(/[^a-zA-Z0-9_-]/g, '');
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="Planilla_${anio}_${mes}_${quincena}.pdf"`);
+        res.setHeader('Content-Disposition', `inline; filename="Planilla_${safeSeg(anio)}_${safeSeg(mes)}_${safeSeg(quincena)}.pdf"`);
         res.send(pdfBuffer);
     } catch (error) {
         sendSafeError(res, error, 'Error al generar PDF de planilla oficial');
@@ -181,8 +182,9 @@ router.get('/export/recibos', authenticateToken, requirePermission(PERMISSION_RE
             deptoIds: parseList(departamento_ids)
         });
 
+        const safeSeg = (v) => String(v || '').replace(/[^a-zA-Z0-9_-]/g, '');
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="Recibos_Masivos_${anio}_${mes}_${quincena}.pdf"`);
+        res.setHeader('Content-Disposition', `inline; filename="Recibos_Masivos_${safeSeg(anio)}_${safeSeg(mes)}_${safeSeg(quincena)}.pdf"`);
         res.send(pdfBuffer);
     } catch (error) {
         sendSafeError(res, error, 'Error al generar recibos masivos');
@@ -205,8 +207,9 @@ router.get('/export/recibo/:id', authenticateToken, requirePermission(PERMISSION
             planillaId: id
         });
 
+        const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="Recibo_Planilla_${id}.pdf"`);
+        res.setHeader('Content-Disposition', `inline; filename="Recibo_Planilla_${safeId}.pdf"`);
         res.send(pdfBuffer);
     } catch (error) {
         sendSafeError(res, error, 'Error al generar recibo individual');
@@ -284,7 +287,8 @@ router.post('/planillas/pagar', authenticateToken, requirePermission(['pay_rrhh_
             io: req.io
         }).catch(err => console.warn('[RRHH][TgApproval]:', err.message));
     } catch (error) {
-        sendSafeError(res, error, error.message || 'Error al registrar el pago de la planilla');
+        const isClientErr = Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+        sendSafeError(res, error, isClientErr && error.message ? error.message : 'Error al registrar el pago de la planilla', isClientErr ? error.status : 500);
     }
 });
 
@@ -302,7 +306,8 @@ router.delete('/planillas/pagos/:id', authenticateToken, requirePermission(['pay
 
         res.json(resultado);
     } catch (error) {
-        sendSafeError(res, error, error.message || 'Error al anular el pago de la planilla');
+        const isClientErr = Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+        sendSafeError(res, error, isClientErr && error.message ? error.message : 'Error al anular el pago de la planilla', isClientErr ? error.status : 500);
     }
 });
 

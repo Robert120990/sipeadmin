@@ -34,10 +34,31 @@ const taskPerms = ['manage_tasks', '/dashboard/operaciones/tareas'];
 /**
  * Helper to emit real-time socket events for task changes
  */
-function emitTaskEvent(req, eventName, payload) {
+function safeParseChecklist(val) {
+    if (Array.isArray(val)) return val;
+    if (typeof val !== 'string' || !val.trim()) return [];
+    try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function emitTaskEvent(req, eventName, payload, targetTask = null) {
     try {
         const io = req.app?.get('io') || req.io;
-        if (io) {
+        if (!io) return;
+        if (typeof io.to === 'function') {
+            const rooms = new Set(['role_admin', 'perm_tasks']);
+            const t = targetTask || payload?.task || payload;
+            if (req.user?.id) rooms.add(`user_${Number(req.user.id)}`);
+            if (t?.assigned_to) rooms.add(`user_${Number(t.assigned_to)}`);
+            if (t?.created_by) rooms.add(`user_${Number(t.created_by)}`);
+            io.to([...rooms]).emit(eventName, payload);
+            return;
+        }
+        if (typeof io.emit === 'function') {
             io.emit(eventName, payload);
         }
     } catch (err) {
@@ -227,6 +248,20 @@ router.get('/collaborators', authenticateToken, async (req, res) => {
             WHERE u.status = 'active' OR u.status IS NULL
             ORDER BY COALESCE(NULLIF(u.nombre, ''), u.username) ASC
         `);
+        const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+        const canSeeDirectoryDetails = isAdminUser(req.user)
+            || perms.includes('manage_tasks')
+            || perms.includes('manage_users')
+            || perms.includes('/dashboard/operaciones/tareas');
+        if (!canSeeDirectoryDetails) {
+            return res.json(rows.map((u) => ({
+                id: u.id,
+                username: u.username,
+                nombre: u.nombre,
+                status: u.status,
+                role_name: u.role_name
+            })));
+        }
         res.json(rows);
     } catch (error) {
         sendSafeError(res, error, 'Error al obtener colaboradores para asignación de tareas');
@@ -348,7 +383,7 @@ router.get('/', authenticateToken, async (req, res) => {
             attachments_count: attCountMap.has(Number(t.id))
                 ? attCountMap.get(Number(t.id))
                 : Number(t.attachments_count || 0),
-            checklist: typeof t.checklist === 'string' ? JSON.parse(t.checklist) : (t.checklist || []),
+            checklist: safeParseChecklist(t.checklist),
             mibot_summary: mibotMap.get(Number(t.id)) || null
         }));
 
@@ -644,7 +679,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
             return res.status(403).json({ message: 'No tiene permisos para ver esta tarea.' });
         }
 
-        task.checklist = typeof task.checklist === 'string' ? JSON.parse(task.checklist) : (task.checklist || []);
+        task.checklist = safeParseChecklist(task.checklist);
 
         // Fetch comments, attachments & MiBot schedules
         const [commentsResult, attachments, mibotMap, mibotProgramaciones] = await Promise.all([
@@ -1207,7 +1242,7 @@ router.put('/:id', authenticateToken, requirePermission(taskPerms), async (req, 
         const existingAttachments = await fetchTaskAttachmentsByTaskId(db, taskId);
         let updatedTask = {
             ...rows[0],
-            checklist: typeof rows[0]?.checklist === 'string' ? JSON.parse(rows[0].checklist) : (rows[0]?.checklist || []),
+            checklist: safeParseChecklist(rows[0]?.checklist),
             attachments: existingAttachments,
             attachments_count: existingAttachments.length
         };
@@ -1361,7 +1396,7 @@ router.patch('/:id/status', authenticateToken, async (req, res) => {
 
         const updatedTask = {
             ...rows[0],
-            checklist: typeof rows[0]?.checklist === 'string' ? JSON.parse(rows[0].checklist) : (rows[0]?.checklist || [])
+            checklist: safeParseChecklist(rows[0]?.checklist)
         };
 
         emitTaskEvent(req, 'tasks:changed', { action: 'status_changed', task: updatedTask });

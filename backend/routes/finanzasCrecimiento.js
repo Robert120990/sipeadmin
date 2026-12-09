@@ -67,6 +67,12 @@ router.post('/simular', authenticateToken, requirePermission(crecimientoViewPerm
         let savedNode = null;
 
         if (req.body?.guardar_conocimiento) {
+            const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+            const canSaveKnowledge = isAdminUser(req.user)
+                || crecimientoManagePerms.some((p) => perms.includes(p));
+            if (!canSaveKnowledge) {
+                return res.status(403).json({ message: 'No cuenta con permisos para guardar escenarios en la base de conocimiento.' });
+            }
             const db = growthService.resolveDb();
             await growthService.ensureCrecimientoSchema(db);
             const p = result.parametros;

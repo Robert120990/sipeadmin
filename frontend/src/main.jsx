@@ -32,7 +32,7 @@ window.addEventListener('vite:preloadError', () => {
     window.location.reload();
 });
 
-if ('serviceWorker' in navigator) {
+if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js').catch(err => {
             console.warn('Service Worker registration failed:', err);

@@ -348,7 +348,9 @@ router.put('/config', authenticateToken, requirePermission(telegramPerms), async
                 verifiedBot = await testTelegramConnection(cleanBotToken);
             } catch (connErr) {
                 return res.status(400).json({
-                    message: `El token fue rechazado por la API de Telegram: ${connErr.message || 'Error de autenticación'}`
+                    message: process.env.NODE_ENV === 'production'
+                        ? 'El token fue rechazado por la API de Telegram.'
+                        : `El token fue rechazado por la API de Telegram: ${connErr.message || 'Error de autenticación'}`
                 });
             }
 
@@ -511,7 +513,9 @@ router.post('/test-gemini', authenticateToken, requirePermission(telegramPerms),
         res.status(400).json({
             ok: false,
             latencyMs: Date.now() - startTime,
-            message: `Error al probar Gemini API: ${error.message || 'Clave inválida o sin cuota'}`
+            message: process.env.NODE_ENV === 'production'
+                ? 'Error al probar Gemini API: clave inválida o sin cuota.'
+                : `Error al probar Gemini API: ${error.message || 'Clave inválida o sin cuota'}`
         });
     }
 });

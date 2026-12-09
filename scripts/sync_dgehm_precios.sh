@@ -13,7 +13,11 @@ set -a
 set +a
 LOG_FILE="$TASK_DIR/sync_dgehm.log"
 LOCK_FILE="/tmp/sipe_sync_dgehm.lock"
-export SYNC_API_KEY="${SYNC_API_KEY:-${PORTAL_SYNC_API_KEY:-sipe_orchestrator_2026_secure_token}}"
+export SYNC_API_KEY="${SYNC_API_KEY:-${PORTAL_SYNC_API_KEY:-}}"
+if [ -z "$SYNC_API_KEY" ]; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [ERROR] SYNC_API_KEY / PORTAL_SYNC_API_KEY no configurada en $TASK_DIR/.env" >> "$LOG_FILE"
+    exit 1
+fi
 export SIPE_ADMIN_URL="${SIPE_ADMIN_URL:-https://admin.sipesv.com}"
 
 # Evitar traslape de ejecuciones concurrentes

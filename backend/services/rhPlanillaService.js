@@ -81,8 +81,8 @@ const getFiltros = async (companyId) => {
  */
 const getPlanillasGrupos = async ({ companyId, anio, mes, quincena, page = 1, limit = 20 }) => {
     const db = await getAccountingDb();
-    const p = parseInt(page, 10) || 1;
-    const l = parseInt(limit, 10) || 20;
+    const p = Math.max(1, parseInt(page, 10) || 1);
+    const l = Math.min(200, Math.max(1, parseInt(limit, 10) || 20));
     const offset = (p - 1) * l;
 
     let where = 'WHERE p.company_id = ?';
@@ -1529,17 +1529,12 @@ const registrarPagoPlanilla = async ({ companyId, anio, mes, quincena, pagos, us
         }
     });
 
-    // 3. En Sipe Web SaaS: verificar si ya estaba pagada (evita doble descuento de cuotas en pagos parciales/repetidos)
-    const [estadoPrevRows] = await withRetry(() => saasDb.query(
-        'SELECT COUNT(*) AS ya_pagadas FROM rh_planillas WHERE company_id = ? AND periodo_anio = ? AND periodo_mes = ? AND quincena = ? AND estado = "pagada"',
+    // 3. En Sipe Web SaaS: transición atómica pendiente -> pagada (evita doble descuento de cuotas ante concurrencia)
+    const [estadoUpdateRes] = await withRetry(() => saasDb.query(
+        'UPDATE rh_planillas SET estado = "pagada" WHERE company_id = ? AND periodo_anio = ? AND periodo_mes = ? AND quincena = ? AND (estado IS NULL OR estado != "pagada")',
         [companyId, anio, mes, quincena]
     ));
-    const estabaPagada = Number(estadoPrevRows[0]?.ya_pagadas || 0) > 0;
-
-    await withRetry(() => saasDb.query(
-        'UPDATE rh_planillas SET estado = "pagada" WHERE company_id = ? AND periodo_anio = ? AND periodo_mes = ? AND quincena = ?',
-        [companyId, anio, mes, quincena]
-    ));
+    const estabaPagada = Number(estadoUpdateRes?.affectedRows || 0) === 0;
 
     // Si existe la tabla rh_empleado_descuentos en SaaS, descontar cuotas activas SOLO en la transición pendiente -> pagada
     if (!estabaPagada) {

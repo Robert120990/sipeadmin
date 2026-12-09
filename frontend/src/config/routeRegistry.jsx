@@ -81,10 +81,10 @@ export const LEGACY_ROUTE_REDIRECTS = {
  * Evaluador único de permisos por ruta en el frontend (usado por PermissionRoute y DashboardLayout).
  */
 export function hasRoutePermission(user, path) {
+    if (!user) return false;
     if (!path || path === '/dashboard' || path === '/dashboard/tutoriales' || path === '/dashboard/settings/theme' || path === '/dashboard/seguridad/tickets') {
         return true;
     }
-    if (!user) return false;
     const roleLabel = String(user.role || user.role_name || '').trim().toLowerCase();
     if (Number(user.role_id) === 1 || ADMIN_ROLE_NAMES.has(roleLabel)) {
         return true;
@@ -97,7 +97,46 @@ export function hasRoutePermission(user, path) {
     if (path === '/dashboard/configuracion/agentes-ia' && (perms.includes('manage_telegram') || perms.includes('view_direccion_estrategica'))) {
         return true;
     }
+    if (path === '/dashboard/users' && perms.includes('manage_users')) {
+        return true;
+    }
+    if (path === '/dashboard/permissions' && perms.includes('manage_roles')) {
+        return true;
+    }
+    if (path === '/dashboard/bitacora' && perms.includes('view_bitacora')) {
+        return true;
+    }
+    if (path === '/dashboard/seguridad/telegram' && perms.includes('manage_telegram')) {
+        return true;
+    }
+    if (path === '/dashboard/seguridad/cambios' && perms.includes('view_github_changes')) {
+        return true;
+    }
     if (path === '/dashboard/seguridad/nas' && perms.includes('manage_nas_backups')) {
+        return true;
+    }
+    if (path === '/dashboard/operaciones/tareas' && perms.includes('manage_tasks')) {
+        return true;
+    }
+    if (path === '/dashboard/operaciones/pedidos' && perms.includes('manage_pedidos')) {
+        return true;
+    }
+    if (path === '/dashboard/operaciones/recordatorios' && perms.includes('manage_recordatorios')) {
+        return true;
+    }
+    if (path === '/dashboard/rrhh/planillas' && (perms.includes('view_rrhh_planillas') || perms.includes('pay_rrhh_planillas'))) {
+        return true;
+    }
+    if (path === '/dashboard/finanzas/prestamos' && (perms.includes('manage_finanzas_prestamos') || perms.includes('manage_finanzas_pagos'))) {
+        return true;
+    }
+    if (path === '/dashboard/finanzas/inversiones' && perms.includes('manage_finanzas_inversiones')) {
+        return true;
+    }
+    if (path === '/dashboard/finanzas/planes-mantenimiento' && perms.includes('manage_finanzas_mantenimiento')) {
+        return true;
+    }
+    if (path === '/dashboard/finanzas/crecimiento' && perms.includes('manage_finanzas_crecimiento')) {
         return true;
     }
     if (path === '/dashboard/bancos/reportes/saldos-bancos' && perms.includes('/dashboard/consultas/saldos-bancos')) {
@@ -150,9 +189,6 @@ export const DASHBOARD_ROUTES = [
     defineRoute('users', () => <Users />),
     defineRoute('carriers', () => <Carriers />),
     defineRoute('tankers', () => <Tankers />),
-    defineRoute('consultas/estaciones', () => (
-        <div className="card glass"><h1>Estaciones</h1><p>Módulo de estaciones (Próximamente).</p></div>
-    ), { requiresPermission: false }),
     defineRoute('consultas/estaciones/ventas', () => <VentasEstaciones />),
     defineRoute('consultas/estaciones/lubricantes', () => <Lubricantes />),
     defineRoute('consultas/estaciones/resumen-cierre', () => <ResumenPista />),

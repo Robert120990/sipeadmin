@@ -7,6 +7,7 @@ const dbModule = require('../db');
 const getDb = (...args) => dbModule.getDb(...args);
 const { authenticateToken, requirePermission, isAdminUser } = require('../middleware/auth');
 const { sendSafeError } = require('../utils/errorHandler');
+const { getElSalvadorTodayYMD, addDaysYMD } = require('../utils/dateSv');
 const { generateWithGeminiFallback } = require('../services/telegramGeminiService');
 const {
     getGeminiApiKey,
@@ -170,12 +171,8 @@ const stripHtmlToText = (html = '') => {
  * Obtiene la fecha en formato YYYY-MM-DD con desplazamiento opcional en días
  */
 const getIsoDate = (offsetDays = 0) => {
-    const d = new Date();
-    d.setDate(d.getDate() + offsetDays);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    const today = getElSalvadorTodayYMD();
+    return offsetDays ? addDaysYMD(today, offsetDays) : today;
 };
 
 /**
@@ -230,7 +227,18 @@ const getConsolidadoVentasSafe = async (dateStr) => {
             return data;
         }
     } catch (_err) {
-        // Fallback analítico
+        // Fallback analítico solo fuera de producción estricta
+    }
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SYNTHETIC_FALLBACK !== 'true') {
+        return {
+            fecha: dateStr,
+            estaciones: [],
+            tiendas: [],
+            resumen_cierre: [],
+            cortes_tienda: [],
+            auditoria: { total_alertas: 0 },
+            data_unavailable: true
+        };
     }
     return buildFallbackConsolidadoVentas(dateStr);
 };
@@ -246,7 +254,11 @@ const getPreciosCompetenciaSafe = async () => {
             return data;
         }
     } catch (_err) {
-        // Fallback analítico
+        // Fallback analítico solo fuera de producción estricta
+    }
+
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SYNTHETIC_FALLBACK !== 'true') {
+        return { rows: [], data_unavailable: true };
     }
 
     const fallbackRows = [
@@ -868,6 +880,27 @@ router.post('/query', authenticateAiRequest, handleAiQuery);
  * Handler de GET /api/ai/schema-context
  * Diccionario de entidades operativas de SIPE Admin, Energía Solar y Nova SaaS (Andelsa).
  */
+const AI_SCHEMA_PERMS = [
+    '/dashboard/configuracion/agentes-ia',
+    '/dashboard/consultas/ia-asistente',
+    'manage_telegram',
+    'view_direccion_estrategica'
+];
+
+const requireSchemaContextPerm = (req, res, next) => {
+    if (!req.user) {
+        return res.status(401).json({ message: 'No autenticado.' });
+    }
+    if (req.user.isApiKey || isAdminUser(req.user)) {
+        return next();
+    }
+    const perms = Array.isArray(req.user.permissions) ? req.user.permissions : [];
+    if (!AI_SCHEMA_PERMS.some((p) => perms.includes(p))) {
+        return res.status(403).json({ message: 'Permisos insuficientes para consultar el esquema e infraestructura IA.' });
+    }
+    return next();
+};
+
 const handleSchemaContext = async (req, res) => {
     try {
         const [solarInstallations, healthDiagnostics] = await Promise.all([
@@ -912,7 +945,7 @@ const handleSchemaContext = async (req, res) => {
     }
 };
 
-router.get('/schema-context', authenticateAiRequest, handleSchemaContext);
+router.get('/schema-context', authenticateAiRequest, requireSchemaContextPerm, handleSchemaContext);
 
 /**
  * Handler de POST /api/ai/webhooks/trigger

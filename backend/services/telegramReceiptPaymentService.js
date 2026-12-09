@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const dbModule = require('../db');
 const recordatoriosPagosService = require('./recordatoriosPagosService');
 const {
     escapeHtml,
@@ -460,52 +461,132 @@ async function applyReceiptDraftToVencimiento({ db, externalDb, draft, vencimien
         }
         const ven = venRows[0];
 
-        const [abonosPrevios] = await db.query(
-            `SELECT COALESCE(SUM(monto), 0) AS total_pagado FROM recordatorios_pagos_abonos WHERE vencimiento_id = ?`,
-            [venId]
-        );
-        const yaPagado = Number(abonosPrevios?.[0]?.total_pagado || 0);
-        const saldoActual = Math.max(0, Math.round((Number(ven.monto || 0) - yaPagado) * 100) / 100);
-        if (saldoActual <= 0.009) {
-            draft.applied = true;
-            pendingReceiptPayments.delete(draft.draftId);
-            return { ok: false, status: 'already_paid', message: '✅ Este compromiso ya se encuentra liquidado al 100%.' };
-        }
+        const runAtomic = async (fn) => {
+            if (typeof db?.withTransaction === 'function') {
+                return db.withTransaction(fn);
+            }
+            if (typeof dbModule.withTransaction === 'function' && dbModule.getDbIfReady?.() === db) {
+                return dbModule.withTransaction(fn);
+            }
+            return fn(db);
+        };
 
-        const analysis = draft.analysis || {};
-        const matchObj = (draft.matches || []).find(m => Number(m.id) === venId) || { id: venId, ubicacion: ven.ubicacion, saldo_pendiente: saldoActual, monto_total: ven.monto };
-        const accountInfo = await resolveBankAccountForReceipt({ db, analysis, selectedMatch: matchObj });
+        const txResult = await runAtomic(async (conn) => {
+            const useRowLock = conn !== db;
+            const [abonosPrevios] = await conn.query(
+                `SELECT monto FROM recordatorios_pagos_abonos WHERE vencimiento_id = ?${useRowLock ? ' FOR UPDATE' : ''}`,
+                [venId]
+            );
+            const yaPagado = (abonosPrevios || []).reduce((acc, row) => acc + Number(row?.monto || 0), 0);
+            const saldoActual = Math.max(0, Math.round((Number(ven.monto || 0) - yaPagado) * 100) / 100);
+            if (saldoActual <= 0.009) {
+                return { earlyResult: { ok: false, status: 'already_paid', message: '✅ Este compromiso ya se encuentra liquidado al 100%.' } };
+            }
 
-        const rawAmount = Number(analysis.monto_usd || analysis.monto || saldoActual);
-        const montoAplicado = Math.round(Math.min(rawAmount > 0 ? rawAmount : saldoActual, saldoActual) * 100) / 100;
-        const cleanFecha = recordatoriosPagosService.sanitizeIsoDate(analysis.fecha) || getDateStr(0);
+            const analysis = draft.analysis || {};
+            const matchObj = (draft.matches || []).find(m => Number(m.id) === venId) || { id: venId, ubicacion: ven.ubicacion, saldo_pendiente: saldoActual, monto_total: ven.monto };
+            const accountInfo = await resolveBankAccountForReceipt({ db: conn, analysis, selectedMatch: matchObj });
 
-        const normOp = recordatoriosPagosService.normalizeTipoOperacion(matchObj.tipo_operacion || 'CXP');
-        const normMetodo = recordatoriosPagosService.normalizeMetodoPago(accountInfo.metodo_pago || inferPaymentMethod(analysis));
-        const parsedCuentaId = accountInfo.cuenta_bancaria_id ? parseInt(accountInfo.cuenta_bancaria_id, 10) || null : null;
-        const safeCuentaLabel = accountInfo.cuenta_label ? String(accountInfo.cuenta_label).trim().slice(0, 150) : null;
-        const safeTarjeta = accountInfo.tarjeta_ref ? String(accountInfo.tarjeta_ref).trim().slice(0, 100) : null;
-        const safeBeneficiario = analysis.beneficiario ? String(analysis.beneficiario).trim().slice(0, 150) : null;
-        const safeRef = (analysis.referencia && analysis.referencia !== 'S/N') ? String(analysis.referencia).trim().slice(0, 120) : null;
-        const safeNotas = `Aplicado desde Telegram (${analysis.tipo_documento || 'Comprobante'})`
-            + (draft.caption ? ` · ${String(draft.caption).slice(0, 200)}` : '');
+            const rawAmount = Number(analysis.monto_usd || analysis.monto || saldoActual);
+            const montoAplicado = Math.round(Math.min(rawAmount > 0 ? rawAmount : saldoActual, saldoActual) * 100) / 100;
+            const cleanFecha = recordatoriosPagosService.sanitizeIsoDate(analysis.fecha) || getDateStr(0);
 
-        const actor = effPerms?.linkedUser?.username || tgUser?.telegram_username || tgUser?.first_name || 'telegram_bot';
-        const estadoConciliacion = (parsedCuentaId && recordatoriosPagosService.BANK_RECONCILIABLE_METHODS.has(normMetodo))
-            ? 'PENDIENTE'
-            : 'NO_APLICA';
+            const normOp = recordatoriosPagosService.normalizeTipoOperacion(matchObj.tipo_operacion || 'CXP');
+            const normMetodo = recordatoriosPagosService.normalizeMetodoPago(accountInfo.metodo_pago || inferPaymentMethod(analysis));
+            const parsedCuentaId = accountInfo.cuenta_bancaria_id ? parseInt(accountInfo.cuenta_bancaria_id, 10) || null : null;
+            const safeCuentaLabel = accountInfo.cuenta_label ? String(accountInfo.cuenta_label).trim().slice(0, 150) : null;
+            const safeTarjeta = accountInfo.tarjeta_ref ? String(accountInfo.tarjeta_ref).trim().slice(0, 100) : null;
+            const safeBeneficiario = analysis.beneficiario ? String(analysis.beneficiario).trim().slice(0, 150) : null;
+            const safeRef = (analysis.referencia && analysis.referencia !== 'S/N') ? String(analysis.referencia).trim().slice(0, 120) : null;
+            const safeNotas = `Aplicado desde Telegram (${analysis.tipo_documento || 'Comprobante'})`
+                + (draft.caption ? ` · ${String(draft.caption).slice(0, 200)}` : '');
 
-        const [ins] = await db.query(
-            `INSERT INTO recordatorios_pagos_abonos
-                (vencimiento_id, recordatorio_id, ubicacion, descripcion_ref, tipo_operacion, metodo_pago,
-                 cuenta_bancaria_id, cuenta_label, tarjeta_ref, beneficiario, referencia_doc, fecha_pago, monto, notas,
-                 estado_conciliacion, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                venId,
-                ven.id_recordatorio,
-                String(ven.ubicacion || '').slice(0, 120),
-                String(ven.descripcion || '').slice(0, 150),
+            const actor = effPerms?.linkedUser?.username || tgUser?.telegram_username || tgUser?.first_name || 'telegram_bot';
+            const estadoConciliacion = (parsedCuentaId && recordatoriosPagosService.BANK_RECONCILIABLE_METHODS.has(normMetodo))
+                ? 'PENDIENTE'
+                : 'NO_APLICA';
+
+            const [ins] = await conn.query(
+                `INSERT INTO recordatorios_pagos_abonos
+                    (vencimiento_id, recordatorio_id, ubicacion, descripcion_ref, tipo_operacion, metodo_pago,
+                     cuenta_bancaria_id, cuenta_label, tarjeta_ref, beneficiario, referencia_doc, fecha_pago, monto, notas,
+                     estado_conciliacion, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    venId,
+                    ven.id_recordatorio,
+                    String(ven.ubicacion || '').slice(0, 120),
+                    String(ven.descripcion || '').slice(0, 150),
+                    normOp,
+                    normMetodo,
+                    parsedCuentaId,
+                    safeCuentaLabel,
+                    safeTarjeta,
+                    safeBeneficiario,
+                    safeRef,
+                    cleanFecha,
+                    montoAplicado,
+                    safeNotas.slice(0, 1000),
+                    estadoConciliacion,
+                    String(actor).slice(0, 100)
+                ]
+            );
+            const abonoId = ins.insertId;
+
+            await conn.query(
+                `INSERT INTO recordatorios_vencimientos_meta
+                    (vencimiento_id, recordatorio_id, tipo_operacion, metodo_pago_preferido, cuenta_bancaria_id, cuenta_label, tarjeta_ref, updated_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    tipo_operacion = VALUES(tipo_operacion),
+                    metodo_pago_preferido = VALUES(metodo_pago_preferido),
+                    cuenta_bancaria_id = COALESCE(VALUES(cuenta_bancaria_id), cuenta_bancaria_id),
+                    cuenta_label = COALESCE(VALUES(cuenta_label), cuenta_label),
+                    tarjeta_ref = COALESCE(VALUES(tarjeta_ref), tarjeta_ref),
+                    updated_by = VALUES(updated_by)`,
+                [venId, ven.id_recordatorio, normOp, normMetodo, parsedCuentaId, safeCuentaLabel, safeTarjeta, String(actor).slice(0, 100)]
+            );
+
+            let savedComprobante = null;
+            if (Buffer.isBuffer(draft.fileBuffer) && draft.fileBuffer.length > 0) {
+                try {
+                    const mimeClean = (draft.mimeType === 'image/jpg' ? 'image/jpeg' : draft.mimeType) || 'image/jpeg';
+                    const dataUrl = `data:${mimeClean};base64,${draft.fileBuffer.toString('base64')}`;
+                    const saved = recordatoriosPagosService.saveReceiptBase64({
+                        dataUrl,
+                        nombreOriginal: draft.fileName || 'comprobante_telegram.jpg',
+                        vencimientoId: venId
+                    });
+                    savedComprobante = saved;
+                    await conn.query(
+                        `INSERT INTO recordatorios_pagos_comprobantes
+                            (vencimiento_id, abono_id, nombre_original, archivo_url, mime_type, tamano_bytes, nota, uploaded_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            venId,
+                            abonoId,
+                            saved.nombre_original,
+                            saved.archivo_url,
+                            saved.mime_type,
+                            saved.tamano_bytes,
+                            'Adjuntado vía Telegram Bot',
+                            String(actor).slice(0, 100)
+                        ]
+                    );
+                } catch (compErr) {
+                    console.warn('[TelegramReceiptPayment] Aviso guardando archivo de comprobante:', compErr.message);
+                }
+            }
+
+            const synced = await recordatoriosPagosService.syncVencimientoWithAbonos({ db: conn, externalDb, vencimientoId: venId });
+            return {
+                abonoId,
+                saldoActual,
+                analysis,
+                matchObj,
+                accountInfo,
+                montoAplicado,
+                cleanFecha,
                 normOp,
                 normMetodo,
                 parsedCuentaId,
@@ -513,61 +594,30 @@ async function applyReceiptDraftToVencimiento({ db, externalDb, draft, vencimien
                 safeTarjeta,
                 safeBeneficiario,
                 safeRef,
-                cleanFecha,
-                montoAplicado,
-                safeNotas.slice(0, 1000),
-                estadoConciliacion,
-                String(actor).slice(0, 100)
-            ]
-        );
-        const abonoId = ins.insertId;
+                safeNotas,
+                actor,
+                savedComprobante,
+                synced
+            };
+        });
 
-        await db.query(
-            `INSERT INTO recordatorios_vencimientos_meta
-                (vencimiento_id, recordatorio_id, tipo_operacion, metodo_pago_preferido, cuenta_bancaria_id, cuenta_label, tarjeta_ref, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-                tipo_operacion = VALUES(tipo_operacion),
-                metodo_pago_preferido = VALUES(metodo_pago_preferido),
-                cuenta_bancaria_id = COALESCE(VALUES(cuenta_bancaria_id), cuenta_bancaria_id),
-                cuenta_label = COALESCE(VALUES(cuenta_label), cuenta_label),
-                tarjeta_ref = COALESCE(VALUES(tarjeta_ref), tarjeta_ref),
-                updated_by = VALUES(updated_by)`,
-            [venId, ven.id_recordatorio, normOp, normMetodo, parsedCuentaId, safeCuentaLabel, safeTarjeta, String(actor).slice(0, 100)]
-        );
-
-        let savedComprobante = null;
-        if (Buffer.isBuffer(draft.fileBuffer) && draft.fileBuffer.length > 0) {
-            try {
-                const mimeClean = (draft.mimeType === 'image/jpg' ? 'image/jpeg' : draft.mimeType) || 'image/jpeg';
-                const dataUrl = `data:${mimeClean};base64,${draft.fileBuffer.toString('base64')}`;
-                const saved = recordatoriosPagosService.saveReceiptBase64({
-                    dataUrl,
-                    nombreOriginal: draft.fileName || 'comprobante_telegram.jpg',
-                    vencimientoId: venId
-                });
-                savedComprobante = saved;
-                await db.query(
-                    `INSERT INTO recordatorios_pagos_comprobantes
-                        (vencimiento_id, abono_id, nombre_original, archivo_url, mime_type, tamano_bytes, nota, uploaded_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [
-                        venId,
-                        abonoId,
-                        saved.nombre_original,
-                        saved.archivo_url,
-                        saved.mime_type,
-                        saved.tamano_bytes,
-                        'Adjuntado vía Telegram Bot',
-                        String(actor).slice(0, 100)
-                    ]
-                );
-            } catch (compErr) {
-                console.warn('[TelegramReceiptPayment] Aviso guardando archivo de comprobante:', compErr.message);
-            }
+        if (txResult.earlyResult) {
+            draft.applied = true;
+            pendingReceiptPayments.delete(draft.draftId);
+            return txResult.earlyResult;
         }
 
-        const synced = await recordatoriosPagosService.syncVencimientoWithAbonos({ db, externalDb, vencimientoId: venId });
+        const {
+            abonoId,
+            montoAplicado,
+            normMetodo,
+            safeCuentaLabel,
+            safeRef,
+            cleanFecha,
+            actor,
+            savedComprobante,
+            synced
+        } = txResult;
 
         try {
             await db.query(

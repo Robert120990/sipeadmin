@@ -1,7 +1,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const path = require('path');
 
 function loadEnvFileIfPresent(filePath) {
@@ -41,6 +41,45 @@ if (!SECRET) {
 
 const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 const DEPLOY_TIMEOUT_MS = 10 * 60 * 1000;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX_REQ = 20;
+const DELIVERY_TTL_MS = 10 * 60 * 1000;
+const MAX_DELIVERY_CACHE = 200;
+
+const ipHits = new Map();
+const seenDeliveries = new Map();
+
+function isRateLimited(ip) {
+    const now = Date.now();
+    const entry = ipHits.get(ip);
+    if (!entry || now > entry.resetAt) {
+        ipHits.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+        if (ipHits.size > 500) {
+            for (const [k, v] of ipHits.entries()) {
+                if (now > v.resetAt) ipHits.delete(k);
+            }
+        }
+        return false;
+    }
+    entry.count += 1;
+    return entry.count > RATE_LIMIT_MAX_REQ;
+}
+
+function isDuplicateDelivery(deliveryId) {
+    if (!deliveryId) return false;
+    const now = Date.now();
+    for (const [k, exp] of seenDeliveries.entries()) {
+        if (now > exp) seenDeliveries.delete(k);
+    }
+    if (seenDeliveries.has(deliveryId)) return true;
+    seenDeliveries.set(deliveryId, now + DELIVERY_TTL_MS);
+    while (seenDeliveries.size > MAX_DELIVERY_CACHE) {
+        const oldest = seenDeliveries.keys().next().value;
+        if (!oldest) break;
+        seenDeliveries.delete(oldest);
+    }
+    return false;
+}
 
 let isDeploying = false;
 let pendingDeploy = false;
@@ -57,8 +96,9 @@ function runDeploy() {
         PATH: `/home/sistemas/.local/share/pnpm:/home/sistemas/.pnpm-global/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${process.env.PATH || ''}`
     };
 
-    exec(
-        `bash "${path.join(PROJECT_DIR, 'deploy.sh')}"`,
+    execFile(
+        'bash',
+        [path.join(PROJECT_DIR, 'deploy.sh')],
         {
             env: deployEnv,
             cwd: PROJECT_DIR,
@@ -100,6 +140,12 @@ const server = http.createServer((req, res) => {
     if (req.method !== 'POST') {
         res.writeHead(405, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+    }
+
+    const clientIp = req.socket?.remoteAddress || 'unknown';
+    if (isRateLimited(clientIp)) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Too Many Requests' }));
     }
 
     const chunks = [];
@@ -153,9 +199,15 @@ const server = http.createServer((req, res) => {
             return res.end(JSON.stringify({ error: 'Signature verification failed' }));
         }
 
-        if (ghEvent && ghEvent !== 'push') {
+        if (ghEvent !== 'push') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ message: `Ignored GitHub event '${ghEvent}'. Only 'push' triggers deploy.` }));
+            return res.end(JSON.stringify({ message: `Ignored GitHub event '${ghEvent || 'missing'}'. Only 'push' triggers deploy.` }));
+        }
+
+        const deliveryId = String(req.headers['x-github-delivery'] || '').trim();
+        if (deliveryId && isDuplicateDelivery(deliveryId)) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ message: 'Duplicate delivery ignored' }));
         }
 
         try {
@@ -199,6 +251,9 @@ const shutdownWebhook = (signal) => {
 
 process.on('SIGTERM', () => shutdownWebhook('SIGTERM'));
 process.on('SIGINT', () => shutdownWebhook('SIGINT'));
+
+server.requestTimeout = 15000;
+server.headersTimeout = 10000;
 
 server.listen(PORT, '127.0.0.1', () => {
     console.log(`SIPE Admin Webhook listening on 127.0.0.1:${PORT}`);

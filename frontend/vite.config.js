@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url'
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8'));
 const APP_VERSION = pkg.version;
+const APP_BUILD_ID = new Date().toISOString().replace(/[:.]/g, '-');
 
 // Emite dist/version.json con la versión y un buildId único por build.
 // El Service Worker y el UpdateNotifier lo usan para detectar releases nuevos.
@@ -17,7 +18,7 @@ function versionJsonPlugin() {
         closeBundle() {
             const payload = {
                 version: pkg.version,
-                buildId: new Date().toISOString().replace(/[:.]/g, '-')
+                buildId: APP_BUILD_ID
             };
             const distDir = resolve(__dirname, 'dist');
             mkdirSync(distDir, { recursive: true });
@@ -34,7 +35,8 @@ function versionJsonPlugin() {
 export default defineConfig({
   plugins: [react(), versionJsonPlugin()],
   define: {
-    __APP_VERSION__: JSON.stringify(APP_VERSION)
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
+    __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID)
   },
   resolve: {
     dedupe: ['react', 'react-dom'],
@@ -68,6 +70,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: (id) => {
+          if (id.includes('vite/preload-helper') || id.includes('preload-helper')) {
+            return 'vendor-react';
+          }
           if (id.includes('node_modules')) {
             if (id.includes('lucide-react')) {
               return 'vendor-ui';

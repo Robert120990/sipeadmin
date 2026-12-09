@@ -10,7 +10,7 @@ const { sendSafeError } = require('../utils/errorHandler');
 let cachedResult = null;
 let cacheTimestamp = 0;
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-let fetchInProgress = false;
+let inFlightFetchPromise = null;
 
 const getShareLink = () => process.env.ONEDRIVE_SHARE_LINK || '';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -269,134 +269,145 @@ const findLatestFile = (files) => {
 // ── Route ────────────────────────────────────────────────────────────────────
 
 router.get('/onedrive/estado', authenticateToken, requirePermission(['manage_backup_db', '/dashboard/consultas/otras/backup-db-check']), async (req, res) => {
-    // Check cache first (unless force refresh)
     const forceRefresh = req.query.force === '1';
     if (!forceRefresh && cachedResult && (Date.now() - cacheTimestamp) < CACHE_TTL_MS) {
         console.log('[OneDrive] Serving from cache');
         return res.json(cachedResult);
     }
 
-    // If a fetch is already in progress, return cache or wait
-    if (fetchInProgress) {
-        if (cachedResult) {
+    const shareLink = getShareLink();
+    if (!shareLink) {
+        return res.status(400).json({ message: 'ONEDRIVE_SHARE_LINK no configurado en .env' });
+    }
+
+    // Serializar llamadas concurrentes (tanto cache caliente como cache frío)
+    if (inFlightFetchPromise) {
+        if (cachedResult && !forceRefresh) {
             console.log('[OneDrive] Fetch in progress, returning stale cache');
             return res.json(cachedResult);
         }
+        try {
+            const shared = await inFlightFetchPromise;
+            return res.json(shared);
+        } catch (sharedErr) {
+            if (cachedResult) return res.json(cachedResult);
+            return sendSafeError(res, sharedErr, 'Error al consultar OneDrive');
+        }
     }
 
-    let browser = null;
-    fetchInProgress = true;
+    const runScrape = async () => {
+        let browser = null;
+        try {
+            console.time('[OneDrive] Total scrape time');
 
-    try {
-        const shareLink = getShareLink();
-        if (!shareLink) {
-            fetchInProgress = false;
-            return res.status(400).json({ message: 'ONEDRIVE_SHARE_LINK no configurado en .env' });
-        }
-
-        console.time('[OneDrive] Total scrape time');
-
-        const pup = await getPuppeteer();
-        const launchOpts = {
-            headless: 'new',
-            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
-                '--disable-gpu', '--disable-extensions', '--disable-images']
-        };
-        if (process.env.VERCEL) {
-            launchOpts.executablePath = await pup.chromium.executablePath();
-            launchOpts.args = [...launchOpts.args, ...pup.chromium.args];
-            browser = await pup.puppeteer.launch(launchOpts);
-        } else {
-            browser = await pup.launch(launchOpts);
-        }
-        const page = await browser.newPage();
-
-        // Block images and fonts to speed up loading
-        await page.setRequestInterception(true);
-        page.on('request', (req) => {
-            const type = req.resourceType();
-            if (['image', 'font', 'media'].includes(type)) {
-                req.abort();
+            const pup = await getPuppeteer();
+            const launchOpts = {
+                headless: 'new',
+                args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+                    '--disable-gpu', '--disable-extensions', '--disable-images']
+            };
+            if (process.env.VERCEL) {
+                launchOpts.executablePath = await pup.chromium.executablePath();
+                launchOpts.args = [...launchOpts.args, ...pup.chromium.args];
+                browser = await pup.puppeteer.launch(launchOpts);
             } else {
-                req.continue();
+                browser = await pup.launch(launchOpts);
             }
-        });
+            const page = await browser.newPage();
 
-        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36');
-        await page.setExtraHTTPHeaders({ 'Accept-Language': 'es-MX,es;q=0.9,en;q=0.5' });
-
-        // Also set locale via page content
-        await page.evaluateOnNewDocument(() => {
-            Object.defineProperty(navigator, 'language', { get: () => 'es-MX' });
-            Object.defineProperty(navigator, 'languages', { get: () => ['es-MX', 'es', 'en'] });
-        });
-
-        await page.goto(shareLink, { waitUntil: 'networkidle2', timeout: 30000 });
-        await waitForRows(page, 10000);
-
-        const rootItems = await scrapeItems(page);
-        const folders = rootItems.filter(i => i.isFolder);
-        console.log(`[OneDrive] Found ${folders.length} folders`);
-
-        const carpetas = [];
-
-        for (const folder of folders) {
-            try {
-                const cleanFolderName = folder.name.replace(/\n/g, ' ').replace(/[\uE000-\uF8FF]/g, '').trim();
-                console.log(`[OneDrive] Checking folder: ${cleanFolderName}`);
-                const navigated = await navigateIntoFolder(page, cleanFolderName);
-
-                if (navigated) {
-                    const subItems = await scrapeItems(page);
-                    const files = subItems.filter(i => !i.isFolder);
-
-                    if (files.length > 0) {
-                        const latest = findLatestFile(files);
-                        carpetas.push({
-                            carpeta: cleanFolderName,
-                            archivo: latest.name.replace(/[\uE000-\uF8FF]/g, '').trim(),
-                            fecha: latest.fecha ? latest.fecha.toISOString() : null,
-                            antiguedad: latest.antiguedad
-                        });
-                    } else {
-                        carpetas.push({ carpeta: cleanFolderName, archivo: '(vacia)', fecha: null, antiguedad: null });
-                    }
-
-                    await page.goBack({ waitUntil: 'networkidle2', timeout: 10000 }).catch(() => {});
-                    await waitForRows(page, 8000);
+            await page.setRequestInterception(true);
+            page.on('request', (r) => {
+                const type = r.resourceType();
+                if (['image', 'font', 'media'].includes(type)) {
+                    r.abort();
                 } else {
-                    carpetas.push({ carpeta: cleanFolderName, archivo: '(sin acceso)', fecha: null, antiguedad: null });
+                    r.continue();
                 }
-            } catch (e) {
-                console.log('[OneDrive] Error in folder', folder.name, ':', e.message);
-                carpetas.push({ carpeta: folder.name, archivo: '(error)', fecha: null, antiguedad: null });
+            });
+
+            await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36');
+            await page.setExtraHTTPHeaders({ 'Accept-Language': 'es-MX,es;q=0.9,en;q=0.5' });
+
+            await page.evaluateOnNewDocument(() => {
+                Object.defineProperty(navigator, 'language', { get: () => 'es-MX' });
+                Object.defineProperty(navigator, 'languages', { get: () => ['es-MX', 'es', 'en'] });
+            });
+
+            await page.goto(shareLink, { waitUntil: 'networkidle2', timeout: 30000 });
+            await waitForRows(page, 10000);
+
+            const rootItems = await scrapeItems(page);
+            const folders = rootItems.filter(i => i.isFolder);
+            console.log(`[OneDrive] Found ${folders.length} folders`);
+
+            const carpetas = [];
+
+            for (const folder of folders) {
                 try {
-                    await page.goBack({ waitUntil: 'networkidle2', timeout: 8000 }).catch(() => {});
-                    await waitForRows(page, 5000);
-                } catch { /* folder navigation failure is non-fatal */ }
+                    const cleanFolderName = folder.name.replace(/\n/g, ' ').replace(/[\uE000-\uF8FF]/g, '').trim();
+                    console.log(`[OneDrive] Checking folder: ${cleanFolderName}`);
+                    const navigated = await navigateIntoFolder(page, cleanFolderName);
+
+                    if (navigated) {
+                        const subItems = await scrapeItems(page);
+                        const files = subItems.filter(i => !i.isFolder);
+
+                        if (files.length > 0) {
+                            const latest = findLatestFile(files);
+                            carpetas.push({
+                                carpeta: cleanFolderName,
+                                archivo: latest.name.replace(/[\uE000-\uF8FF]/g, '').trim(),
+                                fecha: latest.fecha ? latest.fecha.toISOString() : null,
+                                antiguedad: latest.antiguedad
+                            });
+                        } else {
+                            carpetas.push({ carpeta: cleanFolderName, archivo: '(vacia)', fecha: null, antiguedad: null });
+                        }
+
+                        await page.goBack({ waitUntil: 'networkidle2', timeout: 10000 }).catch(() => {});
+                        await waitForRows(page, 8000);
+                    } else {
+                        carpetas.push({ carpeta: cleanFolderName, archivo: '(sin acceso)', fecha: null, antiguedad: null });
+                    }
+                } catch (e) {
+                    console.log('[OneDrive] Error in folder', folder.name, ':', e.message);
+                    carpetas.push({ carpeta: folder.name, archivo: '(error)', fecha: null, antiguedad: null });
+                    try {
+                        await page.goBack({ waitUntil: 'networkidle2', timeout: 8000 }).catch(() => {});
+                        await waitForRows(page, 5000);
+                    } catch { /* folder navigation failure is non-fatal */ }
+                }
+            }
+
+            console.timeEnd('[OneDrive] Total scrape time');
+
+            cachedResult = carpetas;
+            cacheTimestamp = Date.now();
+            return carpetas;
+        } finally {
+            if (browser) {
+                try {
+                    await browser.close();
+                } catch (_) {
+                    // non-fatal browser close failure
+                }
             }
         }
+    };
 
-        console.timeEnd('[OneDrive] Total scrape time');
-
-        // Update cache
-        cachedResult = carpetas;
-        cacheTimestamp = Date.now();
-
-        res.json(carpetas);
+    inFlightFetchPromise = runScrape();
+    try {
+        const carpetas = await inFlightFetchPromise;
+        return res.json(carpetas);
     } catch (error) {
         console.error('[OneDrive] Error:', error.message);
-
-        // If we have stale cache, return it
         if (cachedResult) {
             console.log('[OneDrive] Returning stale cache due to error');
             return res.json(cachedResult);
         }
-
-        sendSafeError(res, error, 'Error al consultar OneDrive');
+        return sendSafeError(res, error, 'Error al consultar OneDrive');
     } finally {
-        fetchInProgress = false;
-        if (browser) await browser.close();
+        inFlightFetchPromise = null;
     }
 });
 

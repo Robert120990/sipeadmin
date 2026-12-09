@@ -9,6 +9,33 @@ const { sendSafeError } = require('../utils/errorHandler');
 // Las tablas se inicializan centralmente en initDB() al arrancar el servidor
 const ensureFinanzasTables = async () => {};
 
+const safeJsonParseArray = (val) => {
+    if (Array.isArray(val)) return val;
+    if (typeof val !== 'string' || !val.trim()) return [];
+    try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+};
+
+const parseStrictDateYmd = (val) => {
+    const s = String(val || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+    const [y, m, d] = s.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return null;
+    return s;
+};
+
+const parseNonNegAmount = (val, fallback = 0) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.round(n * 100) / 100;
+};
+
 const calculatePMT = (principal, annualRate, termMonths, frequency = 'mensual') => {
     const P = parseFloat(principal);
     const rate = parseFloat(annualRate);
@@ -472,19 +499,26 @@ router.put('/prestamos/:id', authenticateToken, requirePermission(['manage_finan
 
 // --- DELETE /prestamos/:id ---
 router.delete('/prestamos/:id', authenticateToken, requirePermission(['manage_finanzas_prestamos', '/dashboard/finanzas/prestamos']), async (req, res) => {
-    const { id } = req.params;
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ message: 'ID de préstamo inválido' });
+    }
     try {
-        const db = getDb();
-        // Check if has payments
-        const [pagos] = await db.query('SELECT id FROM prestamos_pagos WHERE prestamo_id = ?', [id]);
-        if (pagos.length > 0) {
-            // Update state to cancelado rather than hard delete if has history
-            await db.query('UPDATE prestamos SET estado = "cancelado" WHERE id = ?', [id]);
-            return res.json({ message: 'Préstamo marcado como cancelado debido a pagos registrados' });
-        }
+        const txResult = await withTransaction(async (conn) => {
+            const [[existing]] = await conn.query('SELECT id FROM prestamos WHERE id = ? FOR UPDATE', [id]);
+            if (!existing) {
+                return { status: 404, message: 'Préstamo no encontrado' };
+            }
+            const [pagos] = await conn.query('SELECT id FROM prestamos_pagos WHERE prestamo_id = ? FOR UPDATE', [id]);
+            if (pagos.length > 0) {
+                await conn.query('UPDATE prestamos SET estado = "cancelado" WHERE id = ?', [id]);
+                return { status: 200, message: 'Préstamo marcado como cancelado debido a pagos registrados' };
+            }
 
-        await db.query('DELETE FROM prestamos WHERE id = ?', [id]);
-        res.json({ message: 'Préstamo eliminado exitosamente' });
+            await conn.query('DELETE FROM prestamos WHERE id = ?', [id]);
+            return { status: 200, message: 'Préstamo eliminado exitosamente' };
+        });
+        res.status(txResult.status).json({ message: txResult.message });
     } catch (error) {
         sendSafeError(res, error, 'Error al eliminar préstamo');
     }
@@ -508,8 +542,21 @@ router.post('/prestamos/:id/pagos', authenticateToken, requirePermission(['manag
         notas
     } = req.body;
 
-    if (!fecha_pago || !monto_total || !monto_capital) {
-        return res.status(400).json({ message: 'Debe ingresar fecha y montos válidos de pago y capital' });
+    const cleanFechaPago = parseStrictDateYmd(fecha_pago);
+    const totalNum = parseNonNegAmount(monto_total, null);
+    const capitalNum = parseNonNegAmount(monto_capital, null);
+    const interesNum = parseNonNegAmount(monto_interes, 0);
+    const seguroNum = parseNonNegAmount(monto_seguro, 0);
+    const ahorroNum = parseNonNegAmount(monto_ahorro, 0);
+    const otrosNum = parseNonNegAmount(monto_otros, 0);
+
+    if (
+        !cleanFechaPago ||
+        totalNum === null || totalNum <= 0 ||
+        capitalNum === null ||
+        interesNum === null || seguroNum === null || ahorroNum === null || otrosNum === null
+    ) {
+        return res.status(400).json({ message: 'Debe ingresar fecha YYYY-MM-DD válida y montos positivos o no negativos válidos para pago y capital' });
     }
 
     try {
@@ -527,7 +574,7 @@ router.post('/prestamos/:id/pagos', authenticateToken, requirePermission(['manag
             const capitalPagadoAnterior = parseFloat(sumRows[0].pagado || 0);
             const saldoAnterior = Math.max(0, parseFloat(prestamo.monto_original) - capitalPagadoAnterior);
 
-            const capitalAbonado = parseFloat(monto_capital);
+            const capitalAbonado = capitalNum;
             const nuevoSaldo = Math.max(0, Math.round((saldoAnterior - capitalAbonado) * 100) / 100);
 
             const [result] = await connection.query(`
@@ -540,14 +587,14 @@ router.post('/prestamos/:id/pagos', authenticateToken, requirePermission(['manag
             `, [
                 id,
                 numero_cuota || null,
-                fecha_pago,
+                cleanFechaPago,
                 tipo_pago,
-                parseFloat(monto_total),
+                totalNum,
                 capitalAbonado,
-                parseFloat(monto_interes || 0),
-                parseFloat(monto_seguro || 0),
-                parseFloat(monto_ahorro || 0),
-                parseFloat(monto_otros || 0),
+                interesNum,
+                seguroNum,
+                ahorroNum,
+                otrosNum,
                 nuevoSaldo,
                 numero_comprobante ? numero_comprobante.trim().toUpperCase() : null,
                 cuenta_origen_id || null,
@@ -784,7 +831,7 @@ router.get('/proyectos', authenticateToken, requirePermission(proyectosViewPerms
             payback_meses: parseFloat(r.payback_meses || 0),
             payback_descontado_meses: parseFloat(r.payback_descontado_meses || 0),
             relacion_bc: parseFloat(r.relacion_bc || 0),
-            flujos_json: typeof r.flujos_json === 'string' ? JSON.parse(r.flujos_json) : (r.flujos_json || [])
+            flujos_json: safeJsonParseArray(r.flujos_json)
         })));
     } catch (error) {
         sendSafeError(res, error, 'Error al obtener proyectos de inversión');
@@ -821,7 +868,7 @@ router.get('/proyectos/:id', authenticateToken, requirePermission(proyectosViewP
             payback_meses: parseFloat(r.payback_meses || 0),
             payback_descontado_meses: parseFloat(r.payback_descontado_meses || 0),
             relacion_bc: parseFloat(r.relacion_bc || 0),
-            flujos_json: typeof r.flujos_json === 'string' ? JSON.parse(r.flujos_json) : (r.flujos_json || [])
+            flujos_json: safeJsonParseArray(r.flujos_json)
         });
     } catch (error) {
         sendSafeError(res, error, 'Error al obtener detalle del proyecto');

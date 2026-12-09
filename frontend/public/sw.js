@@ -12,7 +12,10 @@ const VERSION_URL = '/version.json';
 
 async function getActiveCacheName() {
     const keys = await caches.keys();
-    const found = keys.find((k) => k.startsWith('sipeadmin-') && k !== 'sipeadmin-unknown');
+    const found = keys
+        .filter((k) => k.startsWith('sipeadmin-') && k !== 'sipeadmin-unknown')
+        .sort()
+        .pop();
     return found || 'sipeadmin-shell';
 }
 
@@ -43,7 +46,9 @@ self.addEventListener('install', (event) => {
                 '/icons/icon-maskable-512.png',
                 '/icons/apple-touch-icon.png',
             ]);
-            self.skipWaiting();
+            if (!self.registration.active) {
+                self.skipWaiting();
+            }
         })()
     );
 });
@@ -75,11 +80,22 @@ self.addEventListener('activate', (event) => {
     );
 });
 
-async function cacheFirstWithRevalidate(request) {
+async function cacheFirstWithRevalidate(request, { revalidate = false } = {}) {
     const cacheName = await getActiveCacheName();
     const cache = await caches.open(cacheName);
     const cached = await cache.match(request);
-    if (cached) return cached;
+    if (cached) {
+        if (revalidate) {
+            fetch(request)
+                .then((res) => {
+                    if (res && res.ok) {
+                        cache.put(request, res.clone());
+                    }
+                })
+                .catch(() => {});
+        }
+        return cached;
+    }
 
     try {
         const res = await fetch(request);
@@ -138,14 +154,14 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // 3. Assets JS/CSS con hash inmutable: Cache-First
+    // 3. Assets JS/CSS con hash inmutable: Cache-First sin revalidación innecesaria
     if (url.pathname.startsWith('/assets/')) {
-        event.respondWith(cacheFirstWithRevalidate(event.request));
+        event.respondWith(cacheFirstWithRevalidate(event.request, { revalidate: false }));
         return;
     }
 
-    // 4. Recursos estáticos generales (iconos, favicon, manifest): Cache-First
-    event.respondWith(cacheFirstWithRevalidate(event.request));
+    // 4. Recursos estáticos generales (iconos, favicon, manifest): stale-while-revalidate
+    event.respondWith(cacheFirstWithRevalidate(event.request, { revalidate: true }));
 });
 
 // Mensajes de la app (actualización forzada de versión)
