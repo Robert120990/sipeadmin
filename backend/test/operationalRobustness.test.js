@@ -107,8 +107,12 @@ describe('Operational Robustness & Bloque 1/2 Contracts', () => {
         );
         assert.strictEqual(nextCalledSigned, true);
 
-        // 3. Bearer JWT válido sin query firmado -> next()
-        const bearer = jwt.sign({ id: 999999, username: 'tester', status: 'active', tv: 1 }, JWT_SECRET, { expiresIn: '5m' });
+        // 3. Bearer JWT válido CON permiso de recordatorios/pagos -> next()
+        const bearer = jwt.sign(
+            { id: 999999, username: 'tester', status: 'active', tv: 1, permissions: ['manage_recordatorios'] },
+            JWT_SECRET,
+            { expiresIn: '5m' }
+        );
         const resJwt = makeMockRes();
         let nextCalledJwt = false;
         await new Promise((resolve) => {
@@ -128,6 +132,33 @@ describe('Operational Robustness & Bloque 1/2 Contracts', () => {
             setImmediate(resolve);
         });
         assert.strictEqual(nextCalledJwt, true);
+
+        // 4. Bearer JWT autenticado pero SIN permisos de pagos -> 403
+        const unprivBearer = jwt.sign(
+            { id: 999998, username: 'unpriv', status: 'active', tv: 1, permissions: [] },
+            JWT_SECRET,
+            { expiresIn: '5m' }
+        );
+        const resUnpriv = makeMockRes();
+        let nextCalledUnpriv = false;
+        await new Promise((resolve) => {
+            requireSignedOrAuthenticatedUpload(
+                {
+                    baseUrl: '/api/uploads/pagos',
+                    path: '/pago_202_demo.webp',
+                    query: {},
+                    headers: { authorization: `Bearer ${unprivBearer}` }
+                },
+                resUnpriv,
+                () => {
+                    nextCalledUnpriv = true;
+                    resolve();
+                }
+            );
+            setImmediate(resolve);
+        });
+        assert.strictEqual(nextCalledUnpriv, false);
+        assert.strictEqual(resUnpriv.statusCode, 403);
     });
 
     it('recordatoriosPagosService limpia query params firmados antes de validar archivos en disco', () => {

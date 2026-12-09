@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const FRONTEND_PAGES_DIR = path.resolve(__dirname, '../../frontend/src/pages');
 const FRONTEND_UTILS_DIR = path.resolve(__dirname, '../../frontend/src/utils');
-const PRINT_ENGINE_PATH = path.resolve(__dirname, '../../frontend/src/modules/check-designer/services/PrintEngine.js');
+const CHECK_PDF_SERVICE_PATH = path.resolve(__dirname, '../../frontend/src/modules/check-designer/services/CheckPdfService.js');
 
 function createBrowserMock() {
     const store = new Map();
@@ -316,7 +316,7 @@ describe('M2 Frontend — Contratos ConciliacionBancaria.jsx (M2C) y Regresión 
         assert.match(src, /flex:\s*['"]1 1 240px['"],\s*minWidth:\s*0/);
     });
 
-    it('Todas las pantallas M2 de Bancos cumplen estándares de AGENTS.md y calibración PrintEngine', () => {
+    it('Todas las pantallas M2 de Bancos cumplen estándares de AGENTS.md y calibración CheckPdfService', () => {
         const m2Pages = [
             'Cheques.jsx',
             'ChequesContado.jsx',
@@ -355,8 +355,9 @@ describe('M2 Frontend — Contratos ConciliacionBancaria.jsx (M2C) y Regresión 
             assert.match(src, /bancosNavStorage/, `${page} debe integrar bancosNavStorage`);
         }
 
-        const printEngineSrc = fs.readFileSync(PRINT_ENGINE_PATH, 'utf8');
-        assert.match(printEngineSrc, /translate\([^)]+\)\s+scale\(/, 'PrintEngine.js debe aplicar translate() antes de scale()');
+        const checkPdfSrc = fs.readFileSync(CHECK_PDF_SERVICE_PATH, 'utf8');
+        assert.match(checkPdfSrc, /format:\s*['"]letter['"]/, 'CheckPdfService.js debe generar PDF tamaño Carta');
+        assert.match(checkPdfSrc, /\(origXMm \* scale\) \+ offsetX/, 'CheckPdfService.js debe aplicar calibración de escala y offset');
         assert.ok(fs.existsSync(path.join(FRONTEND_UTILS_DIR, 'bancosNavStorage.js')));
     });
 
