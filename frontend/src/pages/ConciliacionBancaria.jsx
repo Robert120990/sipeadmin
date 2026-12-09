@@ -404,6 +404,8 @@ export default function ConciliacionBancaria() {
         documento: '',
         concepto: '',
         fecha: '',
+        fecha_aplicado: '',
+        originalFechaAplicado: '',
         monto: 0,
         tipo_remesa_id: '',
         tipo_remesa_codigo: '',
@@ -2470,10 +2472,13 @@ export default function ConciliacionBancaria() {
             (item.tipo_remesa_id && String(tr.id) === String(item.tipo_remesa_id)) ||
             (itemCod && String(tr.codigo || '').trim().toUpperCase() === itemCod)
         );
+        const initialFechaAplicado = item.fecha_aplicado_ymd || (item.fecha_aplicado ? String(item.fecha_aplicado).split('T')[0] : '');
         setEditFormData({
             documento: item.documento || '',
             concepto: item.concepto || '',
             fecha: item.fecha_ymd || (item.fecha ? String(item.fecha).split('T')[0] : ''),
+            fecha_aplicado: initialFechaAplicado,
+            originalFechaAplicado: initialFechaAplicado,
             monto: item.monto_display || item.monto || 0,
             tipo_remesa_id: item.tipo_remesa_id ? String(item.tipo_remesa_id) : (matchedTr?.id ? String(matchedTr.id) : ''),
             tipo_remesa_codigo: matchedTr?.codigo || itemCod || (itemDirection === 'CARGO' ? 'NC' : 'RM'),
@@ -2505,6 +2510,9 @@ export default function ConciliacionBancaria() {
                 version: editFormData.version,
                 origen_tipo: selectedItem.origen_tipo
             };
+            if (!selectedItem.cruce_id && editFormData.fecha_aplicado !== editFormData.originalFechaAplicado) {
+                payload.fecha_aplicado = editFormData.fecha_aplicado ? editFormData.fecha_aplicado : null;
+            }
             if (isMov) {
                 payload.tipo_remesa_id = editFormData.tipo_remesa_id ? Number(editFormData.tipo_remesa_id) : null;
                 payload.tipo_remesa_codigo = editFormData.tipo_remesa_codigo || null;
@@ -4228,7 +4236,7 @@ export default function ConciliacionBancaria() {
                                                         <button
                                                             onClick={() => handleOpenEdit(row)}
                                                             className="icon-btn"
-                                                            title="Editar documento / concepto"
+                                                            title="Editar documento, concepto o fechas"
                                                             style={{ padding: '4px' }}
                                                         >
                                                             <Edit2 size={15} />
@@ -5216,7 +5224,7 @@ export default function ConciliacionBancaria() {
 
                     <div className="form-grid form-grid-2">
                         <div>
-                            <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Fecha:</label>
+                            <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Fecha de Ingreso:</label>
                             <input
                                 type="date"
                                 value={editFormData.fecha}
@@ -5225,6 +5233,58 @@ export default function ConciliacionBancaria() {
                             />
                         </div>
 
+                        {(() => {
+                            const isBlockedByCruce = Boolean(selectedItem?.cruce_id);
+                            const isBlockedCheckState = selectedItem?.origen_tipo === 'CK' && Boolean(selectedItem?.cheque_anulado || selectedItem?.es_reservado || selectedItem?.fue_noemitido);
+                            const disableFechaAplicado = isBlockedByCruce || isBlockedCheckState;
+                            return (
+                                <div>
+                                    <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+                                        <span>Fecha de Conciliación / Aplicación:</span>
+                                        {!disableFechaAplicado && editFormData.fecha_aplicado && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditFormData(prev => ({ ...prev, fecha_aplicado: '' }))}
+                                                style={{
+                                                    background: 'transparent',
+                                                    border: 'none',
+                                                    color: '#f59e0b',
+                                                    fontSize: '0.72rem',
+                                                    fontWeight: 600,
+                                                    cursor: 'pointer',
+                                                    padding: 0
+                                                }}
+                                            >
+                                                Limpiar
+                                            </button>
+                                        )}
+                                    </label>
+                                    <input
+                                        type="date"
+                                        disabled={disableFechaAplicado}
+                                        value={editFormData.fecha_aplicado}
+                                        onChange={e => setEditFormData({ ...editFormData, fecha_aplicado: e.target.value })}
+                                        style={{
+                                            width: '100%',
+                                            height: '38px',
+                                            opacity: disableFechaAplicado ? 0.6 : 1
+                                        }}
+                                    />
+                                    <div style={{ fontSize: '0.7rem', color: isBlockedByCruce ? '#fbbf24' : (!editFormData.fecha_aplicado && editFormData.originalFechaAplicado ? '#f59e0b' : 'var(--text-muted)'), marginTop: '0.2rem' }}>
+                                        {isBlockedByCruce
+                                            ? `Cruce agrupado #${selectedItem.cruce_id}: desconcilie el cruce para cambiarla.`
+                                            : isBlockedCheckState
+                                                ? 'No aplica para cheques anulados, reservados o no emitidos.'
+                                                : (!editFormData.fecha_aplicado && editFormData.originalFechaAplicado
+                                                    ? 'Al guardar vacío pasará a Pendientes (en tránsito).'
+                                                    : 'Vacío = Pendiente (en tránsito).')}
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                    </div>
+
+                    <div className="form-grid form-grid-2">
                         <div>
                             <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'flex', justifyContent: 'space-between' }}>
                                 <span>Monto ($):</span>
@@ -5247,9 +5307,7 @@ export default function ConciliacionBancaria() {
                                 }}
                             />
                         </div>
-                    </div>
 
-                    <div className="form-grid form-grid-2">
                         <div>
                             <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>No. Partida (opcional):</label>
                             <input
@@ -5257,26 +5315,27 @@ export default function ConciliacionBancaria() {
                                 value={editFormData.num_partida}
                                 onChange={e => setEditFormData({ ...editFormData, num_partida: e.target.value })}
                                 placeholder="Ej: PD-120"
+                                style={{ width: '100%', height: '38px', fontSize: '0.825rem' }}
+                            />
+                        </div>
+                    </div>
+
+                    {selectedItem?.origen_tipo !== 'CK' && (
+                        <div>
+                            <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Cód. Cuenta Contable (opcional):</label>
+                            <input
+                                type="text"
+                                value={editFormData.cod_cta}
+                                onChange={e => setEditFormData({ ...editFormData, cod_cta: e.target.value })}
+                                placeholder="Ej: 1101-01"
                                 style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
                             />
                         </div>
-                        {selectedItem?.origen_tipo !== 'CK' && (
-                            <div>
-                                <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Cód. Cuenta Contable (opcional):</label>
-                                <input
-                                    type="text"
-                                    value={editFormData.cod_cta}
-                                    onChange={e => setEditFormData({ ...editFormData, cod_cta: e.target.value })}
-                                    placeholder="Ej: 1101-01"
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                />
-                            </div>
-                        )}
-                    </div>
+                    )}
 
                     {!permFlags.can_edit_monto && (
                         <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                            Solo el monto o el cambio de signo requiere el permiso <code>edit_monto_conciliacion</code>; tipo dentro del mismo signo, documento, concepto, fecha y partida sí pueden guardarse.
+                            Solo el monto o el cambio de signo requiere el permiso <code>edit_monto_conciliacion</code>; tipo dentro del mismo signo, documento, concepto, fechas y partida sí pueden guardarse.
                         </div>
                     )}
 

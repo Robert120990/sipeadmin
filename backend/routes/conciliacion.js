@@ -2545,6 +2545,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
         concepto,
         documento,
         fecha,
+        fecha_aplicado,
         monto,
         origen_tipo,
         version,
@@ -2557,6 +2558,15 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
     } = req.body || {};
     const isCheque = String(origen_tipo || '').toUpperCase() === 'CK';
     const tienePermisoMonto = canEditMontoConciliacion(req.user);
+
+    const hasFechaAplicadoInput = fecha_aplicado !== undefined;
+    let parsedFechaAplicado = null;
+    if (hasFechaAplicadoInput && fecha_aplicado !== null && String(fecha_aplicado).trim() !== '') {
+        parsedFechaAplicado = parseStrictDBDate(fecha_aplicado);
+        if (!parsedFechaAplicado) {
+            return res.status(400).json({ message: 'Fecha de conciliación / aplicación inválida (use YYYY-MM-DD).' });
+        }
+    }
 
     try {
         const txResult = await withTransaction(async (conn) => {
@@ -2592,7 +2602,14 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                 }
                 const fechaChanged = fecha !== undefined && dbFecha !== prevFecha;
 
-                const lockCheck = await isDateInClosedPeriod(conn, chk.cuenta_bancaria_id, [chk.fecha, dbFecha, chk.fecha_aplicado]);
+                const prevFechaAplicado = chk.fecha_aplicado ? parseStrictDBDate(chk.fecha_aplicado) : null;
+                const dbFechaAplicado = hasFechaAplicadoInput ? parsedFechaAplicado : prevFechaAplicado;
+                const fechaAplicadoChanged = hasFechaAplicadoInput && dbFechaAplicado !== prevFechaAplicado;
+                if (fechaAplicadoChanged && dbFechaAplicado !== null && (chk.cheque_anulado || chk.es_reservado || chk.fue_noemitido)) {
+                    return { errorStatus: 400, errorBody: { message: 'No se puede asignar fecha de conciliación a un cheque anulado, reservado o no emitido.' } };
+                }
+
+                const lockCheck = await isDateInClosedPeriod(conn, chk.cuenta_bancaria_id, [chk.fecha, dbFecha, chk.fecha_aplicado, dbFechaAplicado]);
                 if (lockCheck.closed) {
                     return {
                         errorStatus: 423,
@@ -2600,7 +2617,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     };
                 }
 
-                if (montoChanged || fechaChanged) {
+                if (montoChanged || fechaChanged || fechaAplicadoChanged) {
                     const activeCruceId = await findActiveCruceForDocument(conn, chk.cuenta_bancaria_id, 'CK', id);
                     if (activeCruceId) {
                         return {
@@ -2631,10 +2648,28 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     ? (String(num_partida || '').trim().slice(0, 50) || null)
                     : chk.num_partida;
 
-                await conn.query(
-                    'UPDATE cheques SET concepto = ?, cheque = ?, fecha = ?, valor = ?, num_partida = ?, updated_by = ?, version = version + 1 WHERE id = ?',
-                    [newConcepto, newDoc, dbFecha, nuevoMonto, newNumPartida, req.user?.id || null, id]
-                );
+                if (fechaAplicadoChanged && dbFechaAplicado !== null) {
+                    await conn.query(
+                        'UPDATE cheques SET concepto = ?, cheque = ?, fecha = ?, valor = ?, num_partida = ?, fecha_aplicado = ?, conciliado_by = ?, conciliado_at = NOW(), updated_by = ?, version = version + 1 WHERE id = ?',
+                        [newConcepto, newDoc, dbFecha, nuevoMonto, newNumPartida, dbFechaAplicado, req.user?.id || null, req.user?.id || null, id]
+                    );
+                } else if (fechaAplicadoChanged && dbFechaAplicado === null) {
+                    await conn.query(
+                        'UPDATE cheques SET concepto = ?, cheque = ?, fecha = ?, valor = ?, num_partida = ?, fecha_aplicado = NULL, conciliado_by = NULL, conciliado_at = NULL, updated_by = ?, version = version + 1 WHERE id = ?',
+                        [newConcepto, newDoc, dbFecha, nuevoMonto, newNumPartida, req.user?.id || null, id]
+                    );
+                    try {
+                        await conn.query(
+                            'UPDATE recordatorios_pagos_abonos SET estado_conciliacion = "PENDIENTE", cheque_id = NULL WHERE cheque_id = ? AND estado_conciliacion = "CONCILIADO"',
+                            [id]
+                        );
+                    } catch (_) { /* tabla opcional */ }
+                } else {
+                    await conn.query(
+                        'UPDATE cheques SET concepto = ?, cheque = ?, fecha = ?, valor = ?, num_partida = ?, updated_by = ?, version = version + 1 WHERE id = ?',
+                        [newConcepto, newDoc, dbFecha, nuevoMonto, newNumPartida, req.user?.id || null, id]
+                    );
+                }
 
                 await recordBankAudit(conn, {
                     cuentaBancariaId: chk.cuenta_bancaria_id,
@@ -2643,11 +2678,11 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     accion: 'UPDATE_CONCILIACION',
                     user: req.user,
                     ipAddress: req.ip,
-                    before: { concepto: chk.concepto, cheque: chk.cheque, fecha: prevFecha, valor: Number(chk.valor), num_partida: chk.num_partida },
-                    after: { concepto: newConcepto, cheque: newDoc, fecha: dbFecha, valor: nuevoMonto, num_partida: newNumPartida }
+                    before: { concepto: chk.concepto, cheque: chk.cheque, fecha: prevFecha, fecha_aplicado: prevFechaAplicado, valor: Number(chk.valor), num_partida: chk.num_partida },
+                    after: { concepto: newConcepto, cheque: newDoc, fecha: dbFecha, fecha_aplicado: dbFechaAplicado, valor: nuevoMonto, num_partida: newNumPartida }
                 });
 
-                return { cuentaId: chk.cuenta_bancaria_id, isCheque: true };
+                return { cuentaId: chk.cuenta_bancaria_id, isCheque: true, fecha_aplicado: dbFechaAplicado };
             }
 
             const [[mov]] = await conn.query('SELECT * FROM movimientos_bancarios WHERE id = ? FOR UPDATE', [id]);
@@ -2683,7 +2718,11 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
             }
             const fechaChanged = fecha !== undefined && dbFecha !== prevFecha;
 
-            const lockCheck = await isDateInClosedPeriod(conn, mov.cuenta_bancaria_id, [mov.fecha, dbFecha, mov.fecha_aplicado]);
+            const prevFechaAplicado = mov.fecha_aplicado ? parseStrictDBDate(mov.fecha_aplicado) : null;
+            const dbFechaAplicado = hasFechaAplicadoInput ? parsedFechaAplicado : prevFechaAplicado;
+            const fechaAplicadoChanged = hasFechaAplicadoInput && dbFechaAplicado !== prevFechaAplicado;
+
+            const lockCheck = await isDateInClosedPeriod(conn, mov.cuenta_bancaria_id, [mov.fecha, dbFecha, mov.fecha_aplicado, dbFechaAplicado]);
             if (lockCheck.closed) {
                 return {
                     errorStatus: 423,
@@ -2781,7 +2820,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     };
                 }
             }
-            if (montoChanged || fechaChanged || directionChanged) {
+            if (montoChanged || fechaChanged || directionChanged || fechaAplicadoChanged) {
                 const activeCruceId = await findActiveCruceForDocument(conn, mov.cuenta_bancaria_id, 'MOV', id);
                 if (activeCruceId) {
                     return {
@@ -2814,10 +2853,28 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                 concepto: newConcepto
             });
 
-            await conn.query(
-                'UPDATE movimientos_bancarios SET concepto = ?, documento = ?, fecha = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?, num_partida = ?, cod_cta = ?, fingerprint = ?, updated_by = ?, version = version + 1 WHERE id = ?',
-                [newConcepto, newDoc, dbFecha, nuevoMonto, nuevoCargo, nuevoAbono, nextTipoRemesaId, newNumPartida, newCodCta, newFp, req.user?.id || null, id]
-            );
+            if (fechaAplicadoChanged && dbFechaAplicado !== null) {
+                await conn.query(
+                    'UPDATE movimientos_bancarios SET concepto = ?, documento = ?, fecha = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?, num_partida = ?, cod_cta = ?, fingerprint = ?, fecha_aplicado = ?, conciliado_by = ?, conciliado_at = NOW(), updated_by = ?, version = version + 1 WHERE id = ?',
+                    [newConcepto, newDoc, dbFecha, nuevoMonto, nuevoCargo, nuevoAbono, nextTipoRemesaId, newNumPartida, newCodCta, newFp, dbFechaAplicado, req.user?.id || null, req.user?.id || null, id]
+                );
+            } else if (fechaAplicadoChanged && dbFechaAplicado === null) {
+                await conn.query(
+                    'UPDATE movimientos_bancarios SET concepto = ?, documento = ?, fecha = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?, num_partida = ?, cod_cta = ?, fingerprint = ?, fecha_aplicado = NULL, conciliado_by = NULL, conciliado_at = NULL, updated_by = ?, version = version + 1 WHERE id = ?',
+                    [newConcepto, newDoc, dbFecha, nuevoMonto, nuevoCargo, nuevoAbono, nextTipoRemesaId, newNumPartida, newCodCta, newFp, req.user?.id || null, id]
+                );
+                try {
+                    await conn.query(
+                        'UPDATE recordatorios_pagos_abonos SET estado_conciliacion = "PENDIENTE", movimiento_bancario_id = NULL WHERE movimiento_bancario_id = ? AND estado_conciliacion = "CONCILIADO"',
+                        [id]
+                    );
+                } catch (_) { /* tabla opcional */ }
+            } else {
+                await conn.query(
+                    'UPDATE movimientos_bancarios SET concepto = ?, documento = ?, fecha = ?, monto = ?, cargo = ?, abono = ?, tipo_remesa_id = ?, num_partida = ?, cod_cta = ?, fingerprint = ?, updated_by = ?, version = version + 1 WHERE id = ?',
+                    [newConcepto, newDoc, dbFecha, nuevoMonto, nuevoCargo, nuevoAbono, nextTipoRemesaId, newNumPartida, newCodCta, newFp, req.user?.id || null, id]
+                );
+            }
 
             await recordBankAudit(conn, {
                 cuentaBancariaId: mov.cuenta_bancaria_id,
@@ -2830,6 +2887,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     concepto: mov.concepto,
                     documento: mov.documento,
                     fecha: prevFecha,
+                    fecha_aplicado: prevFechaAplicado,
                     monto: Number(mov.monto),
                     cargo: Number(mov.cargo),
                     abono: Number(mov.abono),
@@ -2842,6 +2900,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                     concepto: newConcepto,
                     documento: newDoc,
                     fecha: dbFecha,
+                    fecha_aplicado: dbFechaAplicado,
                     monto: nuevoMonto,
                     cargo: nuevoCargo,
                     abono: nuevoAbono,
@@ -2852,7 +2911,7 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
                 }
             });
 
-            return { cuentaId: mov.cuenta_bancaria_id, isCheque: false };
+            return { cuentaId: mov.cuenta_bancaria_id, isCheque: false, fecha_aplicado: dbFechaAplicado };
         });
 
         if (txResult.errorStatus) {
@@ -2870,7 +2929,10 @@ router.put('/movimiento/:id', authenticateToken, requirePermission(conciliacionM
             id
         });
 
-        res.json({ message: 'Registro actualizado correctamente' });
+        res.json({
+            message: 'Registro actualizado correctamente',
+            fecha_aplicado: txResult.fecha_aplicado ?? null
+        });
     } catch (error) {
         sendSafeError(res, error, 'Error al actualizar registro');
     }

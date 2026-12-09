@@ -350,7 +350,10 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
                 return [targetState.tipos_remesas];
             }
             if (upper.includes('FROM CONCILIACION_PERIODOS')) {
-                return [[]];
+                return [targetState.conciliacion_periodos.filter(p =>
+                    (!params[0] || Number(p.cuenta_bancaria_id) === Number(params[0])) &&
+                    (!upper.includes("ESTADO = 'CERRADO'") || p.estado === 'CERRADO')
+                )];
             }
             if (upper.includes('FROM CONCILIACION_REAPERTURA_SOLICITUDES')) {
                 return [[]];
@@ -460,6 +463,28 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
                 }
                 return [[]];
             }
+            if (upper.startsWith('UPDATE CHEQUES SET')) {
+                if (upper.includes('CONCEPTO = ?, CHEQUE = ?, FECHA = ?, VALOR = ?, NUM_PARTIDA = ?')) {
+                    const c = targetState.cheques.find(x => Number(x.id) === Number(params[params.length - 1]));
+                    if (c) {
+                        c.concepto = params[0];
+                        c.cheque = params[1];
+                        c.fecha = params[2];
+                        c.valor = params[3];
+                        c.num_partida = params[4];
+                        if (upper.includes('FECHA_APLICADO = ?')) {
+                            c.fecha_aplicado = params[5];
+                            c.conciliado_by = params[6];
+                        } else if (upper.includes('FECHA_APLICADO = NULL')) {
+                            c.fecha_aplicado = null;
+                            c.conciliado_by = null;
+                        }
+                        c.version = (c.version || 1) + 1;
+                    }
+                    return [{ affectedRows: c ? 1 : 0 }];
+                }
+                return [{ affectedRows: 1 }];
+            }
             if (upper.startsWith('UPDATE MOVIMIENTOS_BANCARIOS SET')) {
                 if (upper.includes('COMPROBANTE_URL = ? WHERE ID = ?')) {
                     const m = targetState.movimientos_bancarios.find(x => Number(x.id) === Number(params[1]));
@@ -479,6 +504,13 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
                         m.num_partida = params[7];
                         m.cod_cta = params[8];
                         m.fingerprint = params[9];
+                        if (upper.includes('FECHA_APLICADO = ?')) {
+                            m.fecha_aplicado = params[10];
+                            m.conciliado_by = params[11];
+                        } else if (upper.includes('FECHA_APLICADO = NULL')) {
+                            m.fecha_aplicado = null;
+                            m.conciliado_by = null;
+                        }
                         m.version = (m.version || 1) + 1;
                     }
                     return [{ affectedRows: m ? 1 : 0 }];
@@ -861,5 +893,91 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
         const designerViewCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/modules/check-designer/components/layout/DesignerView.jsx'), 'utf8');
         assert.ok(designerViewCode.includes('ReportPreviewModal'));
         assert.ok(!designerViewCode.includes('window.print('));
+    });
+
+    it('ADM-0029: permite editar y limpiar fecha_aplicado en Conciliación (movimientos, cheques y transferencias) respetando período cerrado y cruce activo', async () => {
+        // 1) Usuario sin permiso edit_monto_conciliacion SÍ puede editar fecha de conciliación en movimiento
+        const movUpd = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/1527659', {
+            token: sinPermMontoToken,
+            body: {
+                concepto: 'REMESA SHELL CHALCHUAPA',
+                documento: '551100',
+                fecha: '2026-12-05',
+                fecha_aplicado: '2026-12-07',
+                version: 1
+            }
+        });
+        assert.equal(movUpd.status, 200);
+        assert.equal(movUpd.body.fecha_aplicado, '2026-12-07');
+        const updatedMov = state.current.movimientos_bancarios.find(m => m.id === 1527659);
+        assert.equal(updatedMov.fecha_aplicado, '2026-12-07');
+        assert.equal(updatedMov.conciliado_by, 9);
+
+        // 2) Permite limpiar fecha_aplicado (null) para devolver movimiento a pendientes
+        const movClear = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/1527659', {
+            token: daniaToken,
+            body: {
+                concepto: 'REMESA SHELL CHALCHUAPA',
+                fecha_aplicado: null,
+                version: 2
+            }
+        });
+        assert.equal(movClear.status, 200);
+        assert.equal(movClear.body.fecha_aplicado, null);
+        assert.equal(state.current.movimientos_bancarios.find(m => m.id === 1527659).fecha_aplicado, null);
+
+        // 3) Permite editar y limpiar fecha_aplicado en cheque emitido (#300)
+        const chkSet = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/300', {
+            token: sinPermMontoToken,
+            body: { origen_tipo: 'CK', fecha_aplicado: '2026-12-08', version: 1 }
+        });
+        assert.equal(chkSet.status, 200);
+        assert.equal(state.current.cheques.find(c => c.id === 300).fecha_aplicado, '2026-12-08');
+
+        const chkClear = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/300', {
+            token: sinPermMontoToken,
+            body: { origen_tipo: 'CK', fecha_aplicado: '', version: 2 }
+        });
+        assert.equal(chkClear.status, 200);
+        assert.equal(state.current.cheques.find(c => c.id === 300).fecha_aplicado, null);
+
+        // 4) Permite editar fecha_aplicado en pata de transferencia interna (cada cuenta concilia por separado)
+        const trUpd = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/80', {
+            token: daniaToken,
+            body: { fecha_aplicado: '2026-12-06', version: 1 }
+        });
+        assert.equal(trUpd.status, 200);
+        assert.equal(state.current.movimientos_bancarios.find(m => m.id === 80).fecha_aplicado, '2026-12-06');
+
+        // 5) Rechaza fecha_aplicado inválida con 400
+        const badDate = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/70', {
+            token: daniaToken,
+            body: { fecha_aplicado: '2026-02-31', version: 1 }
+        });
+        assert.equal(badDate.status, 400);
+
+        // 6) Rechaza con 409 si pertenece a un cruce agrupado ACTIVO
+        state.current.conciliacion_cruces.push({ id: 44, cuenta_bancaria_id: 536, estado: 'ACTIVO' });
+        state.current.conciliacion_cruce_items.push({ id: 500, cruce_id: 44, origen_tipo: 'MOV', entidad_id: 70 });
+        const blockedCruce = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/70', {
+            token: daniaToken,
+            body: { fecha_aplicado: '2026-12-08', version: 1 }
+        });
+        assert.equal(blockedCruce.status, 409);
+
+        // 7) Rechaza con 423 si la fecha_aplicado cae en un período CERRADO
+        state.current.conciliacion_periodos.push({ id: 12, cuenta_bancaria_id: 536, fecha_corte: '2026-11-30', estado: 'CERRADO' });
+        const blockedPeriod = await makeJsonReq(baseUrl, 'PUT', '/api/bancos/conciliacion/movimiento/1527659', {
+            token: daniaToken,
+            body: { fecha_aplicado: '2026-11-25', version: 3 }
+        });
+        assert.equal(blockedPeriod.status, 423);
+
+        // 8) Contrato UI Frontend ConciliacionBancaria.jsx (Fecha de Ingreso + Fecha de Conciliación / Aplicación + grid responsivo)
+        const concilCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/pages/ConciliacionBancaria.jsx'), 'utf8');
+        assert.ok(concilCode.includes('Fecha de Ingreso:'), 'Modal debe etiquetar explícitamente Fecha de Ingreso');
+        assert.ok(concilCode.includes('Fecha de Conciliación / Aplicación:'), 'Modal debe incluir Fecha de Conciliación / Aplicación');
+        assert.ok(concilCode.includes('originalFechaAplicado'), 'handleSaveEdit debe rastrear cambios en fecha_aplicado');
+        assert.doesNotMatch(concilCode, /gridTemplateColumns/, 'ConciliacionBancaria no debe usar gridTemplateColumns inline');
     });
 });
