@@ -181,18 +181,18 @@ if [ -n "$PM2_BIN" ]; then
     $PM2_BIN save >> "$DEBUG_FILE" 2>&1 || true
 fi
 
-# Esperar y verificar salud del backend contra /api/health (hasta 10 intentos x 2s = 20s)
+# Esperar y verificar salud del backend contra /api/health (hasta 30 intentos x 2s = 60s)
 echo "--- Verificando salud del backend en http://127.0.0.1:5001/api/health ---" >> "$DEBUG_FILE"
 HEALTH_OK=0
 HEALTH_STATUS="000"
 ATTEMPT=1
-while [ $ATTEMPT -le 10 ]; do
+while [ $ATTEMPT -le 30 ]; do
     HEALTH_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:5001/api/health 2>/dev/null || echo "000")
     if [ "$HEALTH_STATUS" = "200" ]; then
         HEALTH_OK=1
         break
     fi
-    echo "Intento $ATTEMPT/10: /api/health devolvió HTTP $HEALTH_STATUS; esperando 2s..." >> "$DEBUG_FILE"
+    echo "Intento $ATTEMPT/30: /api/health devolvió HTTP $HEALTH_STATUS; esperando 2s..." >> "$DEBUG_FILE"
     sleep 2
     ATTEMPT=$((ATTEMPT + 1))
 done
