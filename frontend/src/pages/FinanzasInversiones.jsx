@@ -28,6 +28,7 @@ export default function FinanzasInversiones() {
     const [proyectos, setProyectos] = useState([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [editingProjectId, setEditingProjectId] = useState(null);
 
     // Filtros de cartera
     const [filtroEmpresa, setFiltroEmpresa] = useState('');
@@ -36,7 +37,6 @@ export default function FinanzasInversiones() {
     // Report preview state
     const [previewModalOpen, setPreviewModalOpen] = useState(false);
     const [pdfSource, setPdfSource] = useState(null);
-    const [previewPdfDoc, setPreviewPdfDoc] = useState(null);
     const [totalPages, setTotalPages] = useState(1);
     const [previewFileName, setPreviewFileName] = useState('');
 
@@ -219,8 +219,8 @@ export default function FinanzasInversiones() {
 
         const npv = calculateNPV(rate, i0, flujos, salvage);
         const irr = calculateIRR(i0, flujos, salvage);
-        const payback = calculatePayback(i0, flujos);
-        const discountedPayback = calculateDiscountedPayback(rate, i0, flujos);
+        const payback = calculatePayback(i0, flujos, salvage);
+        const discountedPayback = calculateDiscountedPayback(rate, i0, flujos, salvage);
         const roi = calculateROI(i0, flujos, salvage);
         const bcRatio = calculateBCRatio(rate, i0, flujos, salvage);
 
@@ -300,8 +300,14 @@ export default function FinanzasInversiones() {
                 estado: form.estado
             };
 
-            await api.post('/finanzas/proyectos', payload);
-            addToast('Proyecto guardado en la cartera exitosamente', 'success');
+            if (editingProjectId) {
+                await api.put(`/finanzas/proyectos/${editingProjectId}`, payload);
+                addToast('Proyecto actualizado en la cartera exitosamente', 'success');
+                setEditingProjectId(null);
+            } else {
+                await api.post('/finanzas/proyectos', payload);
+                addToast('Proyecto guardado en la cartera exitosamente', 'success');
+            }
             fetchData();
             setActiveTab('cartera');
         } catch (error) {
@@ -314,6 +320,7 @@ export default function FinanzasInversiones() {
 
     // Cargar proyecto existente en el simulador
     const handleCargarEnSimulador = (p) => {
+        setEditingProjectId(p.id);
         setForm({
             empresa_id: p.empresa_id,
             nombre_proyecto: p.nombre_proyecto,
@@ -464,7 +471,6 @@ export default function FinanzasInversiones() {
 
         const blob = doc.output('blob');
         setPdfSource(blob);
-        setPreviewPdfDoc(doc);
         setTotalPages(pagesCount);
         setPreviewFileName(`Cartera_Inversiones_${todayStr()}.pdf`);
         setPreviewModalOpen(true);
@@ -496,15 +502,15 @@ export default function FinanzasInversiones() {
     const points = timelineData.map(d => `${getX(d.anio)},${getY(d.saldo)}`).join(' ');
 
     return (
-        <div style={{ paddingBottom: '3rem' }}>
+        <div style={{ paddingBottom: '2rem' }}>
             {/* Page Header */}
-            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.5rem' }}>
+            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
                 <div>
-                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '1.6rem', fontWeight: 700, margin: 0 }}>
-                        <TrendingUp size={28} className="text-primary" />
+                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.25rem', fontWeight: 700, margin: 0 }}>
+                        <TrendingUp size={22} className="text-primary" />
                         Evaluador de Inversiones y ROI
                     </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: '0.3rem 0 0 0', fontSize: '0.92rem' }}>
+                    <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0', fontSize: '0.8rem' }}>
                         Evaluación financiera de proyectos de capital: VAN / VPN, TIR (Newton-Raphson), Payback simple y descontado, y escenarios de sensibilidad.
                     </p>
                 </div>
@@ -722,14 +728,27 @@ export default function FinanzasInversiones() {
                         </div>
 
                         {/* Botón Guardar */}
-                        <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
+                        <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', flexWrap: 'wrap' }}>
+                            {editingProjectId && (
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    onClick={() => {
+                                        setEditingProjectId(null);
+                                        addToast('Modo creación: se guardará como nuevo proyecto', 'info');
+                                    }}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.6rem 1.1rem' }}
+                                >
+                                    <Plus size={16} /> Guardar como Nuevo
+                                </button>
+                            )}
                             <button 
                                 className="btn btn-primary"
                                 onClick={handleGuardarProyecto}
                                 disabled={saving}
                                 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.6rem 1.4rem' }}
                             >
-                                <Save size={18} /> {saving ? 'Guardando...' : 'Guardar Proyecto en Cartera'}
+                                <Save size={18} /> {saving ? 'Guardando...' : (editingProjectId ? 'Actualizar Proyecto' : 'Guardar Proyecto en Cartera')}
                             </button>
                         </div>
                     </div>
@@ -1135,7 +1154,13 @@ export default function FinanzasInversiones() {
                                             </td>
                                             <td>{p.roi_estimado}%</td>
                                             <td>
-                                                {Math.floor(p.payback_meses / 12)}a {Math.round(p.payback_meses % 12)}m
+                                                {(() => {
+                                                    const tot = Math.max(0, Number(p.payback_meses) || 0);
+                                                    let a = Math.floor(tot / 12);
+                                                    let m = Math.round(tot % 12);
+                                                    if (m === 12) { a += 1; m = 0; }
+                                                    return `${a}a ${m}m`;
+                                                })()}
                                             </td>
                                             <td>
                                                 <select 
@@ -1189,7 +1214,6 @@ export default function FinanzasInversiones() {
                 isOpen={previewModalOpen}
                 onClose={() => setPreviewModalOpen(false)}
                 pdfSource={pdfSource}
-                pdfDoc={previewPdfDoc}
                 title="Cartera de Proyectos de Inversión"
                 subtitle={`Total Proyectos Registrados: ${proyectos.length}`}
                 badge="INVERSIONES"

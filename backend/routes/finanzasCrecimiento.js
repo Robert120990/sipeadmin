@@ -260,13 +260,18 @@ router.get('/conversaciones', authenticateToken, requirePermission(crecimientoVi
     try {
         const db = growthService.resolveDb();
         await growthService.ensureCrecimientoSchema(db);
-        const [rows] = await db.query(`
-            SELECT c.*,
-                   (SELECT COUNT(*) FROM finanzas_conversacion_mensajes m WHERE m.conversacion_id = c.id) AS total_mensajes
-            FROM finanzas_conversaciones c
-            ORDER BY c.updated_at DESC
-            LIMIT 60
-        `);
+        const isAdmin = isAdminUser(req.user);
+        const sql = isAdmin
+            ? `SELECT c.*, (SELECT COUNT(*) FROM finanzas_conversacion_mensajes m WHERE m.conversacion_id = c.id) AS total_mensajes
+               FROM finanzas_conversaciones c
+               ORDER BY c.updated_at DESC
+               LIMIT 60`
+            : `SELECT c.*, (SELECT COUNT(*) FROM finanzas_conversacion_mensajes m WHERE m.conversacion_id = c.id) AS total_mensajes
+               FROM finanzas_conversaciones c
+               WHERE c.created_by = ? OR c.created_by IS NULL
+               ORDER BY c.updated_at DESC
+               LIMIT 60`;
+        const [rows] = await db.query(sql, isAdmin ? [] : [Number(req.user?.id || 0)]);
         res.json({ success: true, data: rows || [] });
     } catch (error) {
         sendSafeError(res, error, 'Error al listar conversaciones');
@@ -282,13 +287,17 @@ router.get('/conversaciones/:id', authenticateToken, requirePermission(crecimien
         if (!convRows || convRows.length === 0) {
             return res.status(404).json({ message: 'Conversación no encontrada' });
         }
+        const conv = convRows[0];
+        if (!isAdminUser(req.user) && conv.created_by !== null && conv.created_by !== undefined && Number(conv.created_by) !== Number(req.user?.id)) {
+            return res.status(403).json({ message: 'No tienes permiso para acceder a esta conversación.' });
+        }
         const [msgs] = await db.query(
             'SELECT * FROM finanzas_conversacion_mensajes WHERE conversacion_id = ? ORDER BY id ASC',
             [req.params.id]
         );
         res.json({
             success: true,
-            conversacion: convRows[0],
+            conversacion: conv,
             mensajes: msgs || []
         });
     } catch (error) {
@@ -326,6 +335,14 @@ router.delete('/conversaciones/:id', authenticateToken, requirePermission(crecim
     try {
         const db = growthService.resolveDb();
         await growthService.ensureCrecimientoSchema(db);
+        const [convRows] = await db.query('SELECT id, created_by FROM finanzas_conversaciones WHERE id = ? LIMIT 1', [req.params.id]);
+        if (!convRows || convRows.length === 0) {
+            return res.status(404).json({ message: 'Conversación no encontrada' });
+        }
+        const conv = convRows[0];
+        if (!isAdminUser(req.user) && conv.created_by !== null && conv.created_by !== undefined && Number(conv.created_by) !== Number(req.user?.id)) {
+            return res.status(403).json({ message: 'No tienes permiso para eliminar conversaciones de otro usuario.' });
+        }
         await db.query('DELETE FROM finanzas_conversaciones WHERE id = ?', [req.params.id]);
         res.json({ success: true, message: 'Conversación eliminada correctamente' });
     } catch (error) {
@@ -390,6 +407,9 @@ router.post('/conversaciones/:id/agy-execute', authenticateToken, async (req, re
 // POST /api/finanzas/crecimiento/conversaciones/:id/agy-reject
 router.post('/conversaciones/:id/agy-reject', authenticateToken, requirePermission(crecimientoManagePerms), async (req, res) => {
     try {
+        if (!isAdminUser(req.user) && !(req.user?.permissions || []).includes('manage_finanzas_crecimiento')) {
+            return res.status(403).json({ message: 'Permisos insuficientes para rechazar planes en Consola AGY' });
+        }
         const db = growthService.resolveDb();
         const result = await growthService.rejectAgyServerPlan(db, req.params.id, {
             reason: req.body?.reason || '',

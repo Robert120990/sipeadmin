@@ -33,7 +33,6 @@ export default function FinanzasPlanesMantenimiento() {
     // Report preview state
     const [previewModalOpen, setPreviewModalOpen] = useState(false);
     const [pdfSource, setPdfSource] = useState(null);
-    const [previewPdfDoc, setPreviewPdfDoc] = useState(null);
     const [totalPages, setTotalPages] = useState(1);
     const [previewFileName, setPreviewFileName] = useState('');
 
@@ -181,13 +180,14 @@ export default function FinanzasPlanesMantenimiento() {
             const hoyLocal = todayStr();
             await api.put(`/finanzas/mantenimiento/${item.id}`, {
                 ...item,
+                fecha_programada: item.fecha_programada ? String(item.fecha_programada).split('T')[0] : hoyLocal,
                 estado: 'ejecutado',
                 fecha_ejecutada: hoyLocal
             });
             addToast(`Mantenimiento para "${item.nombre_activo}" marcado como ejecutado`, 'success');
             setMantenimientos(prev => prev.map(m => m.id === item.id ? { ...m, estado: 'ejecutado', fecha_ejecutada: hoyLocal } : m));
         } catch (error) {
-            addToast('Error al actualizar estado', 'error');
+            addToast(error.response?.data?.message || 'Error al actualizar estado', 'error');
         }
     };
 
@@ -317,7 +317,6 @@ export default function FinanzasPlanesMantenimiento() {
 
         const blob = doc.output('blob');
         setPdfSource(blob);
-        setPreviewPdfDoc(doc);
         setTotalPages(pagesCount);
         setPreviewFileName(`Planes_Mantenimiento_${todayStr()}.pdf`);
         setPreviewModalOpen(true);
@@ -340,15 +339,15 @@ export default function FinanzasPlanesMantenimiento() {
     };
 
     return (
-        <div style={{ paddingBottom: '3rem' }}>
+        <div style={{ paddingBottom: '2rem' }}>
             {/* Header */}
-            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.5rem' }}>
+            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
                 <div>
-                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '1.6rem', fontWeight: 700, margin: 0 }}>
-                        <Wrench size={28} className="text-primary" />
+                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.25rem', fontWeight: 700, margin: 0 }}>
+                        <Wrench size={22} className="text-primary" />
                         Planes de Mantenimiento y Presupuesto
                     </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: '0.3rem 0 0 0', fontSize: '0.92rem' }}>
+                    <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0', fontSize: '0.8rem' }}>
                         Control de desembolsos preventivos y correctivos para tanques, dispensadores, bombas y flota de transporte. Matriz de decisión TCO.
                     </p>
                 </div>
@@ -692,7 +691,10 @@ export default function FinanzasPlanesMantenimiento() {
                                         type="number" 
                                         className="form-control"
                                         value={tcoParams.garantiaAnios}
-                                        onChange={e => setTcoParams({ ...tcoParams, garantiaAnios: parseInt(e.target.value, 10) || 1 })}
+                                        onChange={e => {
+                                            const parsed = parseInt(e.target.value, 10);
+                                            setTcoParams({ ...tcoParams, garantiaAnios: Number.isNaN(parsed) ? 0 : Math.max(0, parsed) });
+                                        }}
                                         min="0"
                                         max="5"
                                     />
@@ -982,7 +984,6 @@ export default function FinanzasPlanesMantenimiento() {
                 isOpen={previewModalOpen}
                 onClose={() => setPreviewModalOpen(false)}
                 pdfSource={pdfSource}
-                pdfDoc={previewPdfDoc}
                 title="Planes de Mantenimiento y CapEx"
                 subtitle={`Presupuesto Total: ${formatCurrency(kpis.totalPresupuesto)}`}
                 badge="MANTENIMIENTO"

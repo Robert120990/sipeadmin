@@ -30,7 +30,6 @@ export default function FinanzasPrestamos() {
     // Report preview state
     const [previewModalOpen, setPreviewModalOpen] = useState(false);
     const [pdfSource, setPdfSource] = useState(null);
-    const [previewPdfDoc, setPreviewPdfDoc] = useState(null);
     const [totalPages, setTotalPages] = useState(1);
     const [previewFileName, setPreviewFileName] = useState('');
 
@@ -79,6 +78,7 @@ export default function FinanzasPrestamos() {
         monto_otros: 0,
         numero_comprobante: '',
         cuenta_origen_id: '',
+        registrar_en_bancos: false,
         notas: ''
     });
 
@@ -126,14 +126,28 @@ export default function FinanzasPrestamos() {
         const totalContratado = activos.reduce((acc, p) => acc + (p.monto_original || 0), 0);
         const totalAmortizado = activos.reduce((acc, p) => acc + (p.total_capital_pagado || 0), 0);
         const saldoTotal = activos.reduce((acc, p) => acc + (p.saldo_actual || 0), 0);
-        const cuotaMensual = activos.reduce((acc, p) => acc + (p.cuota_calculada || 0), 0);
+        const factorMensual = {
+            semanal: 52 / 12,
+            catorcenal: 26 / 12,
+            quincenal: 2,
+            mensual: 1,
+            bimestral: 1 / 2,
+            trimestral: 1 / 3,
+            semestral: 1 / 6,
+            anual: 1 / 12
+        };
+        const cuotaMensual = activos.reduce((acc, p) => {
+            const base = parseFloat(p.cuota_total) || parseFloat(p.cuota_calculada) || 0;
+            const mult = factorMensual[p.frecuencia_pago] || 1;
+            return acc + (base * mult);
+        }, 0);
 
-        return { totalContratado, totalAmortizado, saldoTotal, cuotaMensual, activosCount: activos.length };
+        return { totalContratado, totalAmortizado, saldoTotal, cuotaMensual: Math.round(cuotaMensual * 100) / 100, activosCount: activos.length };
     }, [prestamos]);
 
     // Handle Cuota auto-calculation in form
     const autoCuota = useMemo(() => {
-        if (!formData.monto_original || !formData.tasa_interes_anual || !formData.plazo_meses) return 0;
+        if (!formData.monto_original || formData.tasa_interes_anual === '' || formData.tasa_interes_anual === null || formData.tasa_interes_anual === undefined || !formData.plazo_meses) return 0;
         return calculatePMT(formData.monto_original, formData.tasa_interes_anual, formData.plazo_meses, formData.frecuencia_pago);
     }, [formData.monto_original, formData.tasa_interes_anual, formData.plazo_meses, formData.frecuencia_pago]);
 
@@ -189,6 +203,7 @@ export default function FinanzasPrestamos() {
     };
 
     const handleOpenEdit = (p) => {
+        const normOpt = (v) => (!v || v === 'ninguno') ? 'none' : v;
         setEditingLoan(p);
         setFormData({
             empresa_id: p.empresa_id || '',
@@ -196,20 +211,21 @@ export default function FinanzasPrestamos() {
             cuenta_bancaria_id: p.cuenta_bancaria_id || '',
             numero_prestamo: p.numero_prestamo || '',
             descripcion: p.descripcion || '',
-            monto_original: p.monto_original || '',
-            tasa_interes_anual: p.tasa_interes_anual || '',
+            monto_original: p.monto_original ?? '',
+            tasa_interes_anual: p.tasa_interes_anual ?? '',
             plazo_meses: p.plazo_meses || 60,
             frecuencia_pago: p.frecuencia_pago || 'mensual',
             fecha_inicio: (p.fecha_inicio || '').split('T')[0],
             fecha_primer_pago: (p.fecha_primer_pago || '').split('T')[0],
-            cuota_calculada: p.cuota_calculada || '',
-            seguro_tipo: p.seguro_tipo || 'none',
+            cuota_calculada: p.cuota_calculada ?? '',
+            seguro_tipo: normOpt(p.seguro_tipo),
             seguro_valor: p.seguro_valor || 0,
-            ahorro_tipo: p.ahorro_tipo || 'none',
+            ahorro_tipo: normOpt(p.ahorro_tipo),
             ahorro_valor: p.ahorro_valor || 0,
-            comision_tipo: p.comision_tipo || 'none',
+            comision_tipo: normOpt(p.comision_tipo),
             comision_valor: p.comision_valor || 0,
             dias_gracia: p.dias_gracia || 0,
+            estado: p.estado || 'activo',
             notas: p.notas || ''
         });
         setShowFormModal(true);
@@ -310,6 +326,7 @@ export default function FinanzasPrestamos() {
             monto_otros: 0,
             numero_comprobante: '',
             cuenta_origen_id: selectedLoan.cuenta_bancaria_id || '',
+            registrar_en_bancos: Boolean(selectedLoan.cuenta_bancaria_id),
             notas: ''
         });
         setShowPaymentModal(true);
@@ -479,7 +496,6 @@ export default function FinanzasPrestamos() {
 
         const blob = doc.output('blob');
         setPdfSource(blob);
-        setPreviewPdfDoc(doc);
         setTotalPages(pagesCount);
         setPreviewFileName(`Prestamos_${todayStr()}.pdf`);
         setPreviewModalOpen(true);
@@ -1135,7 +1151,14 @@ export default function FinanzasPrestamos() {
                                                                 {pago.tipo_pago === 'abono_extraordinario' ? 'Abono Capital' : 'Cuota Regular'}
                                                             </span>
                                                         </td>
-                                                        <td style={{ padding: '0.5rem', fontWeight: 600 }}>{pago.numero_comprobante || '-'}</td>
+                                                        <td style={{ padding: '0.5rem', fontWeight: 600 }}>
+                                                            {pago.numero_comprobante || '-'}
+                                                            {pago.movimiento_bancario_id && (
+                                                                <span style={{ display: 'block', fontSize: '0.68rem', color: '#10b981', fontWeight: 600 }}>
+                                                                    Enlazado a Banco
+                                                                </span>
+                                                            )}
+                                                        </td>
                                                         <td style={{ padding: '0.5rem', fontWeight: 600, color: 'var(--accent, #10b981)' }}>{formatCurrency(pago.monto_capital)}</td>
                                                         <td style={{ padding: '0.5rem', color: '#f87171' }}>{formatCurrency(pago.monto_interes)}</td>
                                                         <td style={{ padding: '0.5rem', color: '#60a5fa' }}>{pago.monto_seguro > 0 ? formatCurrency(pago.monto_seguro) : '-'}</td>
@@ -1173,13 +1196,13 @@ export default function FinanzasPrestamos() {
                                                 <th style={{ padding: '0.5rem' }}>Cuota Base</th>
                                                 <th style={{ padding: '0.5rem' }}>Capital</th>
                                                 <th style={{ padding: '0.5rem' }}>Interés</th>
-                                                {selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none' && (
+                                                {selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none' && selectedLoan.seguro_tipo !== 'ninguno' && (
                                                     <th style={{ padding: '0.5rem', color: '#60a5fa' }}>Seguro</th>
                                                 )}
-                                                {selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none' && (
+                                                {selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none' && selectedLoan.ahorro_tipo !== 'ninguno' && (
                                                     <th style={{ padding: '0.5rem', color: '#34d399' }}>Ahorro</th>
                                                 )}
-                                                {((selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none') || (selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none')) && (
+                                                {((selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none' && selectedLoan.seguro_tipo !== 'ninguno') || (selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none' && selectedLoan.ahorro_tipo !== 'ninguno')) && (
                                                     <th style={{ padding: '0.5rem', fontWeight: 700, color: 'var(--primary)' }}>Cuota Total</th>
                                                 )}
                                                 <th style={{ padding: '0.5rem' }}>Saldo Restante</th>
@@ -1193,13 +1216,13 @@ export default function FinanzasPrestamos() {
                                                     <td style={{ padding: '0.5rem', fontWeight: 600 }}>{formatCurrency(row.payment)}</td>
                                                     <td style={{ padding: '0.5rem' }}>{formatCurrency(row.principal)}</td>
                                                     <td style={{ padding: '0.5rem', color: '#f87171' }}>{formatCurrency(row.interest)}</td>
-                                                    {selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none' && (
+                                                    {selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none' && selectedLoan.seguro_tipo !== 'ninguno' && (
                                                         <td style={{ padding: '0.5rem', color: '#60a5fa' }}>{formatCurrency(row.insurance)}</td>
                                                     )}
-                                                    {selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none' && (
+                                                    {selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none' && selectedLoan.ahorro_tipo !== 'ninguno' && (
                                                         <td style={{ padding: '0.5rem', color: '#34d399' }}>{formatCurrency(row.savings)}</td>
                                                     )}
-                                                    {((selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none') || (selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none')) && (
+                                                    {((selectedLoan.seguro_tipo && selectedLoan.seguro_tipo !== 'none' && selectedLoan.seguro_tipo !== 'ninguno') || (selectedLoan.ahorro_tipo && selectedLoan.ahorro_tipo !== 'none' && selectedLoan.ahorro_tipo !== 'ninguno')) && (
                                                         <td style={{ padding: '0.5rem', fontWeight: 700, color: 'var(--primary)' }}>{formatCurrency(row.totalWithCharges)}</td>
                                                     )}
                                                     <td style={{ padding: '0.5rem', fontWeight: 700 }}>{formatCurrency(row.balance)}</td>
@@ -1467,7 +1490,14 @@ export default function FinanzasPrestamos() {
                             <label style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>Cuenta Bancaria Origen de los Fondos</label>
                             <select
                                 value={paymentForm.cuenta_origen_id}
-                                onChange={e => setPaymentForm({ ...paymentForm, cuenta_origen_id: e.target.value })}
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setPaymentForm(prev => ({
+                                        ...prev,
+                                        cuenta_origen_id: val,
+                                        registrar_en_bancos: val ? prev.registrar_en_bancos : false
+                                    }));
+                                }}
                                 style={{ width: '100%', height: '42px' }}
                             >
                                 <option value="">(Opcional) Seleccione cuenta...</option>
@@ -1475,6 +1505,25 @@ export default function FinanzasPrestamos() {
                                     <option key={c.id} value={c.id}>{formatCuentaLabel(c)}</option>
                                 ))}
                             </select>
+                            <label style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.45rem',
+                                fontSize: '0.8rem',
+                                userSelect: 'none',
+                                cursor: paymentForm.cuenta_origen_id ? 'pointer' : 'not-allowed',
+                                opacity: paymentForm.cuenta_origen_id ? 1 : 0.55,
+                                marginTop: '0.55rem'
+                            }}>
+                                <input
+                                    type="checkbox"
+                                    disabled={!paymentForm.cuenta_origen_id}
+                                    checked={Boolean(paymentForm.registrar_en_bancos && paymentForm.cuenta_origen_id)}
+                                    onChange={e => setPaymentForm(prev => ({ ...prev, registrar_en_bancos: e.target.checked }))}
+                                    style={{ width: '16px', height: '16px' }}
+                                />
+                                Registrar cargo automáticamente en Bancos
+                            </label>
                         </div>
 
                         <div className="span-2">
@@ -1502,7 +1551,6 @@ export default function FinanzasPrestamos() {
                 isOpen={previewModalOpen}
                 onClose={() => setPreviewModalOpen(false)}
                 pdfSource={pdfSource}
-                pdfDoc={previewPdfDoc}
                 title="Control de Préstamos y Deuda Financiera"
                 subtitle={`Saldo Deudor Total: ${formatCurrency(kpis.saldoTotal)}`}
                 badge="PRÉSTAMOS"

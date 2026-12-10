@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
+import SafeMarkdownView from '../components/SafeMarkdownView';
 import { formatCurrency } from '../utils/loanCalculations';
 
 export default function FinanzasAsesor() {
@@ -117,23 +118,23 @@ export default function FinanzasAsesor() {
     const sBadge = saludBadgeConfig[diag?.salud_financiera] || saludBadgeConfig.Buena;
 
     return (
-        <div style={{ paddingBottom: '3rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', paddingBottom: '2rem' }}>
             {/* Header */}
-            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.5rem' }}>
+            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
                 <div>
-                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '1.6rem', fontWeight: 700, margin: 0 }}>
-                        <Sparkles size={28} style={{ color: '#f59e0b' }} />
+                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.25rem', fontWeight: 700, margin: 0 }}>
+                        <Sparkles size={22} style={{ color: '#f59e0b' }} />
                         Asesor Financiero y Proyecciones IA
                     </h1>
-                    <p style={{ color: 'var(--text-muted)', margin: '0.3rem 0 0 0', fontSize: '0.92rem' }}>
-                        Diagnóstico estratégico con Inteligencia Artificial (Gemini 2.0 Flash). Arbitraje de deuda vs inversión, alertas de liquidez y proyecciones.
+                    <p style={{ color: 'var(--text-muted)', margin: '0.2rem 0 0 0', fontSize: '0.8rem' }}>
+                        Diagnóstico estratégico con Inteligencia Artificial (Gemini + Fallback Local). Arbitraje de deuda vs inversión, liquidez y proyecciones.
                     </p>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                     <select 
                         className="form-control"
-                        style={{ maxWidth: '240px', fontWeight: 600 }}
+                        style={{ maxWidth: '240px', height: '36px', fontSize: '0.825rem', fontWeight: 600 }}
                         value={empresaId}
                         onChange={e => handleEmpresaChange(e.target.value)}
                     >
@@ -147,9 +148,9 @@ export default function FinanzasAsesor() {
                         className="btn btn-primary"
                         onClick={() => handleEjecutarDiagnostico()}
                         disabled={loading}
-                        style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+                        style={{ height: '36px', padding: '0 1rem', fontSize: '0.825rem', display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
                     >
-                        <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+                        <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
                         {loading ? 'Analizando...' : 'Actualizar Diagnóstico'}
                     </button>
                 </div>
@@ -211,17 +212,48 @@ export default function FinanzasAsesor() {
                     </div>
 
                     {/* Mantenimiento Programado */}
-                    <div className="card glass" style={{ padding: '1.25rem', borderLeft: '4px solid #8b5cf6' }}>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
+                    <div className="card glass" style={{ padding: '1rem 1.1rem', borderLeft: '4px solid #8b5cf6' }}>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
                             Mantenimiento Comprometido
                         </div>
-                        <div style={{ fontSize: '1.6rem', fontWeight: 700, margin: '0.3rem 0', color: '#8b5cf6' }}>
+                        <div style={{ fontSize: '1.45rem', fontWeight: 700, margin: '0.25rem 0', color: '#8b5cf6' }}>
                             {formatCurrency(ctx.mantenimiento_proximo?.total_comprometido || 0)}
                         </div>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
                             {ctx.mantenimiento_proximo?.cantidad_eventos || 0} eventos programados
                         </div>
                     </div>
+
+                    {/* Liquidez Bancaria Nativos */}
+                    {ctx.liquidez_bancos && (
+                        <div className="card glass" style={{ padding: '1rem 1.1rem', borderLeft: '4px solid #06b6d4' }}>
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
+                                Liquidez en Bancos
+                            </div>
+                            <div style={{ fontSize: '1.45rem', fontWeight: 700, margin: '0.25rem 0', color: (ctx.liquidez_bancos.saldo_bancos_usd || 0) < 0 ? '#ef4444' : '#06b6d4' }}>
+                                {formatCurrency(ctx.liquidez_bancos.saldo_bancos_usd || 0)}
+                            </div>
+                            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                                Tránsito: {formatCurrency(ctx.liquidez_bancos.cheques_en_transito_usd || 0)}
+                                {(ctx.liquidez_bancos.cheques_vencidos_180d_count || 0) > 0 && ` • ${ctx.liquidez_bancos.cheques_vencidos_180d_count} chq >180d`}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Control de Pagos 30d */}
+                    {ctx.control_pagos_30d && (
+                        <div className="card glass" style={{ padding: '1rem 1.1rem', borderLeft: '4px solid #ec4899' }}>
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
+                                Control de Pagos (30d)
+                            </div>
+                            <div style={{ fontSize: '1.45rem', fontWeight: 700, margin: '0.25rem 0', color: '#ec4899' }}>
+                                {formatCurrency(ctx.control_pagos_30d.total_pendiente_usd || 0)}
+                            </div>
+                            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                                {ctx.control_pagos_30d.pendientes_count || 0} compromiso(s) pendiente(s)
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -344,7 +376,7 @@ export default function FinanzasAsesor() {
                 </div>
             )}
 
-            {/* CHAT Y CONSEJERO FINANCIERO INTERACTIVO (GEMINI 2.0 FLASH) */}
+            {/* CHAT Y CONSEJERO FINANCIERO INTERACTIVO */}
             <div className="card glass" style={{ padding: '1.5rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.8rem' }}>
                     <Bot size={24} className="text-primary" />
@@ -392,13 +424,31 @@ export default function FinanzasAsesor() {
                                     lineHeight: '1.5'
                                 }}
                             >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem', fontSize: '0.74rem', opacity: 0.8 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem', fontSize: '0.74rem', opacity: 0.85 }}>
                                     <span>{msg.role === 'user' ? 'Tú (Gerencia)' : 'Asesor Financiero IA'}</span>
-                                    <span>{msg.time}</span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                        {msg.role === 'bot' && msg.fuente && (
+                                            <span style={{
+                                                fontSize: '0.68rem',
+                                                fontWeight: 600,
+                                                padding: '0.1rem 0.4rem',
+                                                borderRadius: '999px',
+                                                background: 'rgba(99, 102, 241, 0.16)',
+                                                color: 'var(--primary)'
+                                            }}>
+                                                {msg.fuente === 'gemini' ? 'Gemini' : (msg.fuente === 'local_llm' ? 'LLM Local' : 'Motor Local')}
+                                            </span>
+                                        )}
+                                        <span>{msg.time}</span>
+                                    </div>
                                 </div>
-                                <div style={{ whiteSpace: 'pre-line' }}>
-                                    {msg.content}
-                                </div>
+                                {msg.role === 'bot' ? (
+                                    <SafeMarkdownView text={msg.content} />
+                                ) : (
+                                    <div style={{ whiteSpace: 'pre-line' }}>
+                                        {msg.content}
+                                    </div>
+                                )}
                             </div>
                         ))}
                     </div>

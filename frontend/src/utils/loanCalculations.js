@@ -1,4 +1,4 @@
-import { formatLocalYMD, todayStr } from './date';
+import { formatLocalYMD, todayStr } from './date.js';
 
 /**
  * Financial Calculation Utilities for SIPEOFI Loans and Amortization
@@ -37,7 +37,7 @@ export const COMMISSION_TYPES = {
 export const calculateDisbursementCommission = (type, value, principal) => {
     const val = Math.max(0, parseFloat(value) || 0);
     const P = Math.max(0, parseFloat(principal) || 0);
-    if (!type || type === 'none' || val <= 0 || P <= 0) return 0;
+    if (!type || type === 'none' || type === 'ninguno' || val <= 0 || P <= 0) return 0;
     if (type === 'percent') {
         return Math.round((P * (val / 100)) * 100) / 100;
     }
@@ -55,11 +55,15 @@ export const calculatePMT = (principal, annualRate, termMonths, frequency = 'men
     const rate = parseFloat(annualRate);
     const nMonths = parseFloat(termMonths);
 
-    if (!P || P <= 0 || !rate || rate <= 0 || !nMonths || nMonths <= 0) return 0;
+    if (!Number.isFinite(P) || P <= 0 || !Number.isFinite(rate) || rate < 0 || !Number.isFinite(nMonths) || nMonths <= 0) return 0;
 
     const freqConfig = FREQUENCIES[frequency] || FREQUENCIES.mensual;
     const periodsPerYear = freqConfig.periodsPerYear;
-    const totalPeriods = Math.round(nMonths * (periodsPerYear / 12));
+    const totalPeriods = Math.max(1, Math.round(nMonths * (periodsPerYear / 12)));
+
+    if (rate === 0) {
+        return Math.round((P / totalPeriods) * 100) / 100;
+    }
 
     const r = (rate / 100) / periodsPerYear;
     const factor = Math.pow(1 + r, totalPeriods);
@@ -76,11 +80,15 @@ export const calculatePV = (pmt, annualRate, termMonths, frequency = 'mensual') 
     const rate = parseFloat(annualRate);
     const nMonths = parseFloat(termMonths);
 
-    if (!payment || payment <= 0 || !rate || rate <= 0 || !nMonths || nMonths <= 0) return 0;
+    if (!Number.isFinite(payment) || payment <= 0 || !Number.isFinite(rate) || rate < 0 || !Number.isFinite(nMonths) || nMonths <= 0) return 0;
 
     const freqConfig = FREQUENCIES[frequency] || FREQUENCIES.mensual;
     const periodsPerYear = freqConfig.periodsPerYear;
-    const totalPeriods = Math.round(nMonths * (periodsPerYear / 12));
+    const totalPeriods = Math.max(1, Math.round(nMonths * (periodsPerYear / 12)));
+
+    if (rate === 0) {
+        return Math.round((payment * totalPeriods) * 100) / 100;
+    }
 
     const r = (rate / 100) / periodsPerYear;
     const factor = Math.pow(1 + r, totalPeriods);
@@ -144,7 +152,7 @@ export const addPeriodToDate = (baseDate, periodIndex, frequency = 'mensual') =>
  */
 export const calculatePeriodInsurance = (type, value, balance, principal, periodsPerYear) => {
     const val = Math.max(0, parseFloat(value) || 0);
-    if (!type || type === 'none' || val <= 0) return 0;
+    if (!type || type === 'none' || type === 'ninguno' || val <= 0) return 0;
 
     if (type === 'fixed') {
         return Math.round(val * 100) / 100;
@@ -163,7 +171,7 @@ export const calculatePeriodInsurance = (type, value, balance, principal, period
  */
 export const calculatePeriodSavings = (type, value, regularPMT) => {
     const val = Math.max(0, parseFloat(value) || 0);
-    if (!type || type === 'none' || val <= 0) return 0;
+    if (!type || type === 'none' || type === 'ninguno' || val <= 0) return 0;
 
     if (type === 'fixed') {
         return Math.round(val * 100) / 100;
@@ -192,15 +200,15 @@ export const generateAmortizationSchedule = ({
     commissionType = 'none',
     commissionValue = 0
 }) => {
-    const P = parseFloat(principal) || 0;
-    const rate = parseFloat(annualRate) || 0;
-    const nMonths = parseFloat(termMonths) || 0;
+    const P = parseFloat(principal);
+    const rate = parseFloat(annualRate);
+    const nMonths = parseFloat(termMonths);
     const extraPerPeriod = Math.max(0, parseFloat(extraPaymentMonthly) || 0);
 
-    const disbursementCommission = calculateDisbursementCommission(commissionType, commissionValue, P);
-    const netDisbursedAmount = Math.max(0, Math.round((P - disbursementCommission) * 100) / 100);
+    const disbursementCommission = calculateDisbursementCommission(commissionType, commissionValue, P || 0);
+    const netDisbursedAmount = Math.max(0, Math.round(((P || 0) - disbursementCommission) * 100) / 100);
 
-    if (P <= 0 || rate <= 0 || nMonths <= 0) {
+    if (!Number.isFinite(P) || P <= 0 || !Number.isFinite(rate) || rate < 0 || !Number.isFinite(nMonths) || nMonths <= 0) {
         return {
             schedule: [],
             originalSchedule: [],
@@ -231,8 +239,8 @@ export const generateAmortizationSchedule = ({
 
     const freqConfig = FREQUENCIES[frequency] || FREQUENCIES.mensual;
     const periodsPerYear = freqConfig.periodsPerYear;
-    const totalPeriodsOriginal = Math.round(nMonths * (periodsPerYear / 12));
-    const r = (rate / 100) / periodsPerYear;
+    const totalPeriodsOriginal = Math.max(1, Math.round(nMonths * (periodsPerYear / 12)));
+    const r = rate === 0 ? 0 : (rate / 100) / periodsPerYear;
 
     const regularPMT = calculatePMT(P, rate, nMonths, frequency);
 
@@ -260,7 +268,7 @@ export const generateAmortizationSchedule = ({
 
         originalSchedule.push({
             number: i,
-            date: addPeriodToDate(startDate, i, frequency).toISOString().split('T')[0],
+            date: addPeriodToDate(startDate, i - 1, frequency).toISOString().split('T')[0],
             payment: pmt,
             principal: capital,
             interest: interest,
@@ -318,7 +326,7 @@ export const generateAmortizationSchedule = ({
 
         schedule.push({
             number: i,
-            date: addPeriodToDate(startDate, i, frequency).toISOString().split('T')[0],
+            date: addPeriodToDate(startDate, i - 1, frequency).toISOString().split('T')[0],
             payment: Math.round(actualPayment * 100) / 100,
             principal: Math.round(regularCapital * 100) / 100,
             interest: Math.round(interest * 100) / 100,
@@ -381,15 +389,15 @@ export const generateAmortizationSchedule = ({
 export const calculateRemainingPayoffFromBalance = (currentBalance, regularPayment, annualRate, frequency = 'mensual', extraPaymentMonthly = 0) => {
     const P = parseFloat(currentBalance) || 0;
     const pmt = (parseFloat(regularPayment) || 0) + (parseFloat(extraPaymentMonthly) || 0);
-    const rate = parseFloat(annualRate) || 0;
+    const rate = parseFloat(annualRate);
 
-    if (P <= 0 || pmt <= 0 || rate <= 0) {
+    if (P <= 0 || pmt <= 0 || !Number.isFinite(rate) || rate < 0) {
         return { remainingPeriods: 0, remainingMonths: 0, totalInterestRemaining: 0 };
     }
 
     const freqConfig = FREQUENCIES[frequency] || FREQUENCIES.mensual;
     const periodsPerYear = freqConfig.periodsPerYear;
-    const r = (rate / 100) / periodsPerYear;
+    const r = rate === 0 ? 0 : (rate / 100) / periodsPerYear;
 
     let balance = P;
     let periods = 0;

@@ -161,6 +161,7 @@ export const specialActionPermissions = [
     { name: 'Gestionar Préstamos Bancarios', path: 'manage_finanzas_prestamos', icon: createColorIcon('flat-color-icons:debt') },
     { name: 'Gestionar Proyectos de Inversión', path: 'manage_finanzas_inversiones', icon: createColorIcon('flat-color-icons:bullish') },
     { name: 'Gestionar Planes de Mantenimiento', path: 'manage_finanzas_mantenimiento', icon: createColorIcon('flat-color-icons:services') },
+    { name: 'Gestionar Consultas en Asesor Financiero IA', path: 'manage_finanzas_asesor', icon: createColorIcon('flat-color-icons:idea') },
     { name: 'Consultar Todos los Tickets de Soporte', path: 'view_support_tickets', icon: createColorIcon('flat-color-icons:online-support') },
     { name: 'Consultar Historial de Cambios GitHub', path: 'view_github_changes', icon: createColorIcon('flat-color-icons:workflow') },
 ];

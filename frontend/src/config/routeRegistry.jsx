@@ -136,6 +136,9 @@ export function hasRoutePermission(user, path) {
     if (path === '/dashboard/finanzas/planes-mantenimiento' && perms.includes('manage_finanzas_mantenimiento')) {
         return true;
     }
+    if (path === '/dashboard/finanzas/asesor' && perms.includes('manage_finanzas_asesor')) {
+        return true;
+    }
     if (path === '/dashboard/finanzas/crecimiento' && perms.includes('manage_finanzas_crecimiento')) {
         return true;
     }

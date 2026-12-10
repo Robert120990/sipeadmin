@@ -2,8 +2,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync, spawn } = require('child_process');
-const { GoogleGenAI } = require('@google/genai');
 const { getDb } = require('../db');
+const dbModule = require('../db');
+const { getElSalvadorTodayYMD, addDaysYMD, formatDateYMD } = require('../utils/dateSv');
 
 let injectedDb = undefined;
 let injectedAiClient = undefined;
@@ -472,7 +473,14 @@ async function buildEnterpriseGrowthSnapshot(customDb = null, { empresaId = null
         liquidez_bancos: {
             saldo_bancos_usd: 0,
             saldo_chequera_usd: 0,
+            cheques_en_transito_usd: 0,
+            cuentas_sobregiro_count: 0,
             total_cuentas: 0
+        },
+        control_pagos: {
+            pendientes_30d_count: 0,
+            total_pendiente_30d_usd: 0,
+            vencidos_count: 0
         },
         operaciones_estaciones: {
             fecha_corte: null,
@@ -520,7 +528,10 @@ async function buildEnterpriseGrowthSnapshot(customDb = null, { empresaId = null
             let totalMonthly = 0;
             for (const l of loans || []) {
                 const saldo = Math.max(0, Number(l.saldo_actual || 0));
-                const cuota = Number(l.cuota_total || l.cuota_calculada || 0);
+                const cuotaBase = Number(l.cuota_total || l.cuota_calculada || 0);
+                const freq = String(l.frecuencia_pago || 'mensual').toLowerCase();
+                const freqMult = freq === 'quincenal' ? 2 : (freq === 'semanal' ? 4.3333 : 1);
+                const cuota = cuotaBase * freqMult;
                 const tasa = Number(l.tasa_interes_anual || 0);
                 totalDebt += saldo;
                 totalMonthly += cuota;
@@ -604,28 +615,117 @@ async function buildEnterpriseGrowthSnapshot(customDb = null, { empresaId = null
         return snapshot;
     }
 
-    // Bancos y chequeras
+    // Bancos y chequeras (con filtro opcional por empresaId)
     try {
+        let targetEmpNombre = '';
+        if (empresaId && db) {
+            try {
+                const [empRows] = await db.query('SELECT nombre FROM empresas WHERE id = ? LIMIT 1', [empresaId]);
+                targetEmpNombre = String(empRows?.[0]?.nombre || '').trim().toLowerCase();
+            } catch { /* ignore */ }
+        }
+        const matchEmpresaCuenta = (c) => {
+            if (!empresaId) return true;
+            if (c.empresa_id !== undefined && c.empresa_id !== null) {
+                return Number(c.empresa_id) === Number(empresaId);
+            }
+            if (targetEmpNombre && c.empresa) {
+                return String(c.empresa).trim().toLowerCase() === targetEmpNombre;
+            }
+            return false;
+        };
+
         const { getSaldosBancosData, getSaldosChequeraData } = require('./telegramDataService');
         const [bancosData, cheqData] = await Promise.all([
             getSaldosBancosData().catch(() => null),
             getSaldosChequeraData().catch(() => null)
         ]);
         if (bancosData) {
-            snapshot.liquidez_bancos.saldo_bancos_usd = Math.round(Number(bancosData.total || 0) * 100) / 100;
-            snapshot.liquidez_bancos.total_cuentas = Array.isArray(bancosData.cuentas) ? bancosData.cuentas.length : 0;
+            const cuentasFiltradas = (Array.isArray(bancosData.cuentas) ? bancosData.cuentas : []).filter(matchEmpresaCuenta);
+            const totalBancos = empresaId
+                ? cuentasFiltradas.reduce((s, c) => s + Number(c.saldo || 0), 0)
+                : Number(bancosData.total || 0);
+            const totalTransito = empresaId
+                ? cuentasFiltradas.reduce((s, c) => s + Number(c.cheques_en_transito || 0), 0)
+                : Number(bancosData.total_cheques_en_transito || 0);
+            snapshot.liquidez_bancos.saldo_bancos_usd = Math.round(totalBancos * 100) / 100;
+            snapshot.liquidez_bancos.cheques_en_transito_usd = Math.round(totalTransito * 100) / 100;
+            snapshot.liquidez_bancos.cuentas_sobregiro_count = cuentasFiltradas.filter(c => Number(c.saldo || 0) < 0).length;
+            snapshot.liquidez_bancos.total_cuentas = cuentasFiltradas.length;
         }
         if (cheqData) {
-            snapshot.liquidez_bancos.saldo_chequera_usd = Math.round(Number(cheqData.total || 0) * 100) / 100;
+            const cheqCuentas = (Array.isArray(cheqData.cuentas) ? cheqData.cuentas : []).filter(matchEmpresaCuenta);
+            const totalCheq = empresaId
+                ? cheqCuentas.reduce((s, c) => s + Number(c.saldo ?? c.saldo_chequera ?? 0), 0)
+                : Number(cheqData.total || 0);
+            snapshot.liquidez_bancos.saldo_chequera_usd = Math.round(totalCheq * 100) / 100;
         }
     } catch { /* ignore */ }
 
-    // Ventas Estaciones y Tiendas (ayer)
+    // Control de Pagos (próximos 30 días y vencidos)
+    try {
+        const externalDb = typeof dbModule.getExternalDb === 'function'
+            ? await Promise.resolve(dbModule.getExternalDb()).catch(() => null)
+            : null;
+        if (externalDb && typeof externalDb.query === 'function' && !empresaId) {
+            const todaySv = getElSalvadorTodayYMD();
+            const horizon30 = addDaysYMD(todaySv, 30);
+            const [cpRows] = await externalDb.query(`
+                SELECT a.id AS vencimiento_id, a.vencimiento AS fecha_vence, b.monto
+                FROM web_rc_recordatorios_vencimientos a
+                INNER JOIN web_rc_recordatorios b ON a.id_recordatorio = b.id
+                WHERE b.activo = 1 AND a.estado = 'P' AND a.vencimiento <= ?
+            `, [horizon30]);
+            if (Array.isArray(cpRows) && cpRows.length > 0) {
+                const venIds = cpRows.map(r => Number(r.vencimiento_id)).filter(Boolean);
+                const abonosMap = new Map();
+                const metaMap = new Map();
+                if (venIds.length > 0 && db) {
+                    const ph = venIds.map(() => '?').join(',');
+                    try {
+                        const [abRows] = await db.query(
+                            `SELECT vencimiento_id, COALESCE(SUM(monto), 0) AS pagado, MAX(tipo_operacion) AS tipo_op
+                             FROM recordatorios_pagos_abonos WHERE vencimiento_id IN (${ph}) GROUP BY vencimiento_id`,
+                            venIds
+                        );
+                        (abRows || []).forEach(r => abonosMap.set(Number(r.vencimiento_id), { pagado: Number(r.pagado || 0), tipo_op: r.tipo_op }));
+                    } catch { /* ignore */ }
+                    try {
+                        const [mRows] = await db.query(
+                            `SELECT vencimiento_id, tipo_operacion FROM recordatorios_vencimientos_meta WHERE vencimiento_id IN (${ph})`,
+                            venIds
+                        );
+                        (mRows || []).forEach(r => metaMap.set(Number(r.vencimiento_id), r.tipo_op || r.tipo_operacion));
+                    } catch { /* ignore */ }
+                }
+                let count30 = 0;
+                let total30 = 0;
+                let vencidos = 0;
+                for (const row of cpRows) {
+                    const vid = Number(row.vencimiento_id);
+                    const ab = abonosMap.get(vid);
+                    const tipoOp = metaMap.get(vid) || ab?.tipo_op || 'CXP';
+                    if (String(tipoOp).toUpperCase() === 'CXC') continue;
+                    const rem = Math.max(0, Number(row.monto || 0) - (ab ? ab.pagado : 0));
+                    if (rem <= 0) continue;
+                    count30 += 1;
+                    total30 += rem;
+                    const fYmd = formatDateYMD(row.fecha_vence) || todaySv;
+                    if (fYmd < todaySv) vencidos += 1;
+                }
+                snapshot.control_pagos = {
+                    pendientes_30d_count: count30,
+                    total_pendiente_30d_usd: Math.round(total30 * 100) / 100,
+                    vencidos_count: vencidos
+                };
+            }
+        }
+    } catch { /* ignore */ }
+
+    // Ventas Estaciones y Tiendas (ayer SV UTC-6)
     try {
         const { getConsolidadoVentasData } = require('../routes/consultas');
-        const d = new Date();
-        d.setDate(d.getDate() - 1);
-        const yesterdayStr = d.toISOString().split('T')[0];
+        const yesterdayStr = addDaysYMD(getElSalvadorTodayYMD(), -1);
         const vData = await getConsolidadoVentasData(yesterdayStr);
         if (vData) {
             const vComb = (vData.estaciones || []).reduce((s, e) => s + Number(e.venta || 0), 0);
@@ -641,27 +741,36 @@ async function buildEnterpriseGrowthSnapshot(customDb = null, { empresaId = null
         }
     } catch { /* ignore */ }
 
-    // Andelsa
+    // Andelsa (rechazar datos sintéticos isFallback)
     try {
         const { getAndelsaFinanzasResumen } = require('./sysSaasService');
         const andelsa = await getAndelsaFinanzasResumen();
-        if (andelsa) {
+        if (andelsa && !andelsa.isFallback) {
             snapshot.andelsa = {
+                datos_reales: true,
                 facturacion_mes_usd: Math.round(Number(andelsa.facturacion_total_usd || 0) * 100) / 100,
                 valor_inventario_usd: Math.round(Number(andelsa.valor_inventario_actual_usd || 0) * 100) / 100,
                 cartera_por_cobrar_usd: Math.round(Number(andelsa.cartera_por_cobrar_usd || 0) * 100) / 100,
                 clientes_activos: Number(andelsa.total_clientes_activos || 0)
             };
+        } else {
+            snapshot.andelsa = {
+                datos_reales: false,
+                facturacion_mes_usd: 0,
+                valor_inventario_usd: 0,
+                cartera_por_cobrar_usd: 0,
+                clientes_activos: 0
+            };
         }
     } catch { /* ignore */ }
 
-    // Energía Solar
+    // Energía Solar (calendario El Salvador UTC-6)
     try {
         const { getSolarEstadoActual, getSolarAhorroMensual } = require('./solarEnergyService');
-        const now = new Date();
+        const [svY, svM] = getElSalvadorTodayYMD().split('-').map(Number);
         const [estadoSolar, ahorroSolar] = await Promise.all([
             getSolarEstadoActual().catch(() => null),
-            getSolarAhorroMensual(now.getFullYear(), now.getMonth() + 1).catch(() => null)
+            getSolarAhorroMensual(svY, svM).catch(() => null)
         ]);
         if (estadoSolar) {
             snapshot.energia_solar.potencia_total_kwp = Number(estadoSolar.potencia_total_kwp || 0);
@@ -1045,31 +1154,78 @@ async function resolveAiClient() {
     if (!apiKey) {
         apiKey = (process.env.GEMINI_API_KEY || '').trim();
     }
-    if (!apiKey) return null;
-    return new GoogleGenAI({ apiKey });
+    let localConfigured = false;
+    try {
+        const { isLocalLlmConfigured } = require('./localLlmFallbackService');
+        localConfigured = Boolean(isLocalLlmConfigured());
+    } catch { /* ignore */ }
+    if (!apiKey && !localConfigured) return null;
+    return { useUnifiedGeminiFallback: true, hasGeminiKey: Boolean(apiKey), hasLocalLlm: localConfigured };
 }
 
 async function generateGeminiContentWithFallback(aiClient, { systemInstruction, contents, responseMimeType = null }) {
-    const candidateModels = ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash'];
-    let lastErr = null;
-    for (const modelName of candidateModels) {
-        try {
-            const config = {
-                systemInstruction,
-                temperature: 0.25
-            };
-            if (responseMimeType) config.responseMimeType = responseMimeType;
-            const res = await aiClient.models.generateContent({
-                model: modelName,
-                contents,
-                config
-            });
-            const text = res.text || res.candidates?.[0]?.content?.parts?.[0]?.text || '';
-            if (text) return { text: String(text).trim(), modelUsed: modelName };
-        } catch (err) {
-            lastErr = err;
+    if (aiClient && !aiClient.useUnifiedGeminiFallback && aiClient.models && typeof aiClient.models.generateContent === 'function') {
+        const candidateModels = ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash'];
+        let lastErr = null;
+        for (const modelName of candidateModels) {
+            try {
+                const config = {
+                    systemInstruction,
+                    temperature: 0.25
+                };
+                if (responseMimeType) config.responseMimeType = responseMimeType;
+                const res = await aiClient.models.generateContent({
+                    model: modelName,
+                    contents,
+                    config
+                });
+                const text = res.text || res.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                if (text) return { text: String(text).trim(), modelUsed: modelName };
+            } catch (err) {
+                lastErr = err;
+            }
         }
+        if (lastErr) throw lastErr;
+        return null;
     }
+
+    let lastErr = null;
+    try {
+        const { generateWithGeminiFallback } = require('./telegramGeminiService');
+        const config = { temperature: 0.25 };
+        if (systemInstruction) config.systemInstruction = systemInstruction;
+        if (responseMimeType) config.responseMimeType = responseMimeType;
+        const gRes = await generateWithGeminiFallback({
+            contents,
+            config,
+            logPrefix: '[AGY Growth IA]'
+        });
+        if (gRes?.text) {
+            return { text: String(gRes.text).trim(), modelUsed: gRes.modelUsed || 'gemini-2.5-flash-lite' };
+        }
+    } catch (err) {
+        lastErr = err;
+    }
+
+    try {
+        const { isLocalLlmConfigured, generateWithLocalLlm } = require('./localLlmFallbackService');
+        if (isLocalLlmConfigured()) {
+            const lRes = await generateWithLocalLlm({
+                contents,
+                systemInstruction: systemInstruction || '',
+                jsonMode: responseMimeType === 'application/json',
+                temperature: 0.2,
+                maxTokens: 900,
+                logPrefix: '[AGY Growth LocalLLM]'
+            });
+            if (lRes?.text) {
+                return { text: String(lRes.text).trim(), modelUsed: lRes.modelUsed || 'local-llm' };
+            }
+        }
+    } catch (err) {
+        lastErr = lastErr || err;
+    }
+
     if (lastErr) throw lastErr;
     return null;
 }
