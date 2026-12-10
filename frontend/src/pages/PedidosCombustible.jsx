@@ -13,7 +13,7 @@ import api from '../services/api';
 import { socket } from '../services/socket';
 import { todayStr } from '../utils/date';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
-import { roundDurationDays } from '../utils/pedidoDurationUtils';
+import { formatDurationDays, roundDurationDays } from '../utils/pedidoDurationUtils';
 
 export default function PedidosCombustible() {
     const { addToast } = useToast();
@@ -1390,7 +1390,7 @@ export default function PedidosCombustible() {
                                     return (
                                         <td key={t} style={{ textAlign: 'center', padding: '0.45rem 0.65rem', borderBottom: '1px solid var(--border)', borderLeft }}>
                                             <div
-                                                title={m.duracionDias > 0 ? `Duración exacta: ${m.duracionDias.toFixed(2)} días → Proyección aplicada: ${m.duracionDiasRedondeados ?? Math.round(m.duracionDias)} día(s) (>= 0.6 sube al día siguiente)` : undefined}
+                                                title={m.duracionDias > 0 ? `Duración exacta: ${m.duracionDias.toFixed(2)} días (visible: ${formatDurationDays(m.duracionDias)}) → Proyección aplicada: ${m.duracionDiasRedondeados ?? roundDurationDays(m.duracionDias)} día(s) (>= 0.6 sube al día siguiente)` : undefined}
                                                 style={{
                                                 display: 'inline-flex',
                                                 justifyContent: 'center',
@@ -1405,7 +1405,7 @@ export default function PedidosCombustible() {
                                                 fontSize: '0.85rem',
                                                 color: badge.color
                                             }}>
-                                                {m.duracionDias.toFixed(1)}
+                                                {formatDurationDays(m.duracionDias)}
                                                 {m.duracionDias > 0 && (
                                                     <span style={{ fontSize: '0.7rem', opacity: 0.78, fontWeight: 600 }}>
                                                         ({m.duracionDiasRedondeados ?? roundDurationDays(m.duracionDias)}d)

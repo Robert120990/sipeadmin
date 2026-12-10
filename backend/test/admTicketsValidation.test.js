@@ -113,16 +113,56 @@ describe('Validación integral ADM-0015 / ADM-0020 / ADM-0021 / ADM-0022', () =>
         assert.ok(fallbackResolved.total > 4.6);
     });
 
-    it('ADM-0022: roundDurationDays aplica corte >= 0.6 para proyección de fecha', async () => {
+    it('ADM-0022 / ADM-0030: formatDurationDays y roundDurationDays alinean el valor visible a 1 decimal con la proyección (>= 0.6)', async () => {
         const modUrl = pathToFileURL(path.resolve(__dirname, '../../frontend/src/utils/pedidoDurationUtils.js')).href;
-        const { roundDurationDays } = await import(modUrl);
+        const { formatDurationDays, roundDurationDays } = await import(modUrl);
 
+        assert.equal(formatDurationDays(0), '0.0');
         assert.equal(roundDurationDays(0), 0);
+        assert.equal(formatDurationDays(-1.2), '0.0');
+        assert.equal(roundDurationDays(-1.2), 0);
+
+        assert.equal(formatDurationDays(2.1), '2.1');
         assert.equal(roundDurationDays(2.1), 2);
+        assert.equal(formatDurationDays(2.5), '2.5');
         assert.equal(roundDurationDays(2.5), 2);
-        assert.equal(roundDurationDays(2.59), 2);
+        assert.equal(formatDurationDays(2.54), '2.5');
+        assert.equal(roundDurationDays(2.54), 2);
+
+        // Caso [X.55, X.60) mostrado como X.6 (ej. ADM-0022 = 2.5952 y ADM-0030 Regular = 3.5827)
+        assert.equal(formatDurationDays(2.55), '2.6');
+        assert.equal(roundDurationDays(2.55), 3);
+        assert.equal(formatDurationDays(2.5952), '2.6');
+        assert.equal(roundDurationDays(2.5952), 3);
+
+        assert.equal(formatDurationDays(2.6), '2.6');
         assert.equal(roundDurationDays(2.6), 3);
+        assert.equal(formatDurationDays(2.9), '2.9');
         assert.equal(roundDurationDays(2.9), 3);
+        assert.equal(formatDurationDays(2.99), '3.0');
+        assert.equal(roundDurationDays(2.99), 3);
+
+        // Caso real ADM-0030 (Shell Chalchuapa 10/12/2026: Regular 3.5827 y Super 3.6442 muestran 3.6 -> ambos 4d)
+        assert.equal(formatDurationDays(3.0014), '3.0');
+        assert.equal(roundDurationDays(3.0014), 3);
+        assert.equal(formatDurationDays(3.5827), '3.6');
+        assert.equal(roundDurationDays(3.5827), 4);
+        assert.equal(formatDurationDays(3.6442), '3.6');
+        assert.equal(roundDurationDays(3.6442), 4);
+
+        // Invariante exhaustivo 0.00..5.00 paso 0.01: todo X.6..X.9 visible sube a X+1; X.0..X.5 queda en X
+        for (let cents = 0; cents <= 500; cents++) {
+            const v = cents / 100;
+            const label = formatDurationDays(v);
+            const wholeFromLabel = Math.floor(Number(label));
+            const tenthsDigit = Number(label.split('.')[1]);
+            const expectedDays = tenthsDigit >= 6 ? wholeFromLabel + 1 : wholeFromLabel;
+            assert.equal(
+                roundDurationDays(v),
+                expectedDays,
+                `Discrepancia para v=${v} (label=${label}): esperado ${expectedDays}`
+            );
+        }
     });
 
     it('ADM-0020: getHomeResumenInteligente muestra cumpleanos_hoy solo a usuarios con ver_cumpleanos_dashboard activo', async () => {
