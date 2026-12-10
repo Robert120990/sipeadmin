@@ -56,7 +56,6 @@ const {
 const {
     pendingTaskWizards,
     clearProductivityWizards,
-    pruneProductivityWizards,
     resolveCollaboratorCandidates,
     parseMultiUserTaskInput,
     createMultiUserTasksFromTelegram,
@@ -83,6 +82,9 @@ const {
     getCumpleanosData,
     formatCumpleanosMessage,
     getCumpleanosInlineMarkup,
+    canUserManageControlPagos,
+    markControlPagoAsPaidFromTelegram,
+    handleControlPagosPayCallback,
     handleActiveProductivityWizardMessage,
     handleProductivityCallbackQuery
 } = require('./telegramProductivityService');
@@ -171,7 +173,6 @@ const {
 
 const {
     pendingReceiptPayments,
-    prunePendingReceiptPayments,
     prepareReceiptPaymentDraft,
     applyReceiptDraftToVencimiento,
     handleReceiptPaymentCallback
@@ -215,11 +216,34 @@ const {
 } = require('./telegramFinanceApprovalService');
 
 const {
-    shouldSkipLiveTestDbWrite,
-    saveTelegramSession,
-    loadTelegramSession,
-    deleteTelegramSession
-} = require('./telegramSessionStore');
+    pendingFeedbackUsers,
+    userConversationContext,
+    pendingAlertJustifications,
+    getUserConversationContext,
+    setUserConversationContext,
+    clearUserConversationContext,
+    hydrateUserConversationContext,
+    pruneBotMemoryMaps,
+    startBotMemorySweeper,
+    stopBotMemorySweeper,
+    logTelegramQuery,
+    createFeedbackEntry,
+    getFeedbackInlineMarkup,
+    getVentasFollowupMarkup,
+    getBancosFollowupMarkup,
+    sendTelegramResponseWithFeedback,
+    getFeedbackStats,
+    getFeedbackList,
+    formatFeedbackListMessage
+} = require('./telegramFeedbackAndContextService');
+
+const {
+    getDiscrepancyInlineMarkup,
+    formatDiscrepancyAlertMessage,
+    fetchAuthorizedAlertUsers,
+    broadcastDiscrepancyAlerts,
+    broadcastCustomAlert
+} = require('./telegramAlertsBroadcastService');
 
 const {
     getChequesVencidosData,
@@ -239,309 +263,6 @@ const {
 } = require('./localLlmFallbackService');
 
 let runtimeIo = null;
-
-/**
- * Mapa en memoria para seguimiento de comentarios de mejora pendientes por usuario
- * key: telegramUserId (string) -> { feedbackId, timestamp }
- */
-const pendingFeedbackUsers = new Map();
-
-/**
- * Memoria de contexto conversacional multi-turno por usuario
- * TTL: 20 minutos
- * key: telegram_user_id (string) -> {
- *   lastStationId, lastStationName, lastDate, lastProduct, lastTopic,
- *   lastPeriod, lastHourReport, lastSolarReport, history: [], updatedAt
- * }
- */
-const userConversationContext = new Map();
-const CONVERSATION_CONTEXT_TTL = 20 * 60 * 1000; // 20 minutos
-
-const getUserConversationContext = (userId) => {
-    if (!userId) return null;
-    const key = String(userId);
-    const entry = userConversationContext.get(key);
-    if (!entry) return null;
-    if (Date.now() - (entry.updatedAt || 0) > CONVERSATION_CONTEXT_TTL) {
-        userConversationContext.delete(key);
-        return null;
-    }
-    return entry;
-};
-
-const setUserConversationContext = (userId, updates = {}) => {
-    if (!userId) return null;
-    const key = String(userId);
-    const existing = getUserConversationContext(userId) || {
-        lastStationId: null,
-        lastStationName: null,
-        lastDate: null,
-        lastProduct: null,
-        lastTopic: null,
-        lastPeriod: null,
-        lastMonth: null,
-        lastYear: null,
-        lastHourReport: null,
-        lastSolarReport: null,
-        history: []
-    };
-
-    const newHistory = Array.isArray(existing.history) ? [...existing.history] : [];
-    if (updates.query) {
-        newHistory.push({
-            query: updates.query,
-            timestamp: Date.now(),
-            topic: updates.lastTopic || existing.lastTopic || 'general'
-        });
-        if (newHistory.length > 20) newHistory.shift();
-    }
-
-    const merged = {
-        lastStationId: updates.lastStationId !== undefined ? updates.lastStationId : existing.lastStationId,
-        lastStationName: updates.lastStationName !== undefined ? updates.lastStationName : existing.lastStationName,
-        lastDate: updates.lastDate !== undefined ? updates.lastDate : existing.lastDate,
-        lastProduct: updates.lastProduct !== undefined ? updates.lastProduct : existing.lastProduct,
-        lastTopic: updates.lastTopic !== undefined ? updates.lastTopic : existing.lastTopic,
-        lastPeriod: updates.lastPeriod !== undefined ? updates.lastPeriod : existing.lastPeriod,
-        lastMonth: updates.lastMonth !== undefined ? updates.lastMonth : existing.lastMonth,
-        lastYear: updates.lastYear !== undefined ? updates.lastYear : existing.lastYear,
-        lastHourReport: updates.lastHourReport !== undefined ? updates.lastHourReport : existing.lastHourReport,
-        lastSolarReport: updates.lastSolarReport !== undefined ? updates.lastSolarReport : existing.lastSolarReport,
-        history: newHistory,
-        updatedAt: Date.now()
-    };
-
-    userConversationContext.set(key, merged);
-    saveTelegramSession('context', key, merged, CONVERSATION_CONTEXT_TTL).catch(() => {});
-    return merged;
-};
-
-const clearUserConversationContext = (userId) => {
-    if (!userId) return;
-    const key = String(userId);
-    userConversationContext.delete(key);
-    deleteTelegramSession('context', key).catch(() => {});
-};
-
-const hydrateUserConversationContext = async (userId) => {
-    if (!userId) return null;
-    const existing = getUserConversationContext(userId);
-    if (existing) return existing;
-    const key = String(userId);
-    const persisted = await loadTelegramSession('context', key).catch(() => null);
-    if (persisted && typeof persisted === 'object') {
-        const restored = { ...persisted, updatedAt: Date.now() };
-        userConversationContext.set(key, restored);
-        return restored;
-    }
-    return null;
-};
-
-/**
- * Mapa en memoria para el modo de justificación interactiva de descuadres
- * key: telegram_user_id (string) -> { date, stationId, stationName, timestamp }
- */
-const pendingAlertJustifications = new Map();
-const PENDING_ACTION_TTL_MS = 30 * 60 * 1000; // 30 minutos
-const MAX_BOT_MAP_ENTRIES = 500;
-const BOT_MEMORY_SWEEP_INTERVAL_MS = 15 * 60 * 1000; // 15 minutos
-let memorySweeperInterval = null;
-
-function pruneTimedMap(map, ttlMs, tsField = 'timestamp', maxEntries = MAX_BOT_MAP_ENTRIES, nowMs = Date.now()) {
-    let removed = 0;
-    for (const [key, entry] of map.entries()) {
-        const ts = entry && typeof entry === 'object' ? (entry[tsField] || entry.updatedAt || entry.timestamp || 0) : 0;
-        if (nowMs - ts > ttlMs) {
-            map.delete(key);
-            removed += 1;
-        }
-    }
-    const cap = Math.max(1, Number(maxEntries) || MAX_BOT_MAP_ENTRIES);
-    while (map.size > cap) {
-        const oldestKey = map.keys().next().value;
-        if (oldestKey === undefined) break;
-        map.delete(oldestKey);
-        removed += 1;
-    }
-    return removed;
-}
-
-const pruneBotMemoryMaps = (maxEntries = MAX_BOT_MAP_ENTRIES) => {
-    const now = Date.now();
-    const removedContext = pruneTimedMap(userConversationContext, CONVERSATION_CONTEXT_TTL, 'updatedAt', maxEntries, now);
-    const removedFeedback = pruneTimedMap(pendingFeedbackUsers, PENDING_ACTION_TTL_MS, 'timestamp', maxEntries, now);
-    const removedJustifications = pruneTimedMap(pendingAlertJustifications, PENDING_ACTION_TTL_MS, 'timestamp', maxEntries, now);
-    const removedWizards = typeof pruneProductivityWizards === 'function' ? pruneProductivityWizards(maxEntries) : 0;
-    const removedReceipts = typeof prunePendingReceiptPayments === 'function' ? prunePendingReceiptPayments(Math.min(150, maxEntries)) : 0;
-    return {
-        removedContext,
-        removedFeedback,
-        removedJustifications,
-        removedWizards,
-        removedReceipts,
-        totalRemoved: removedContext + removedFeedback + removedJustifications + removedWizards + removedReceipts
-    };
-};
-
-const startBotMemorySweeper = () => {
-    if (process.env.NODE_ENV === 'test' || memorySweeperInterval) return;
-    memorySweeperInterval = setInterval(() => {
-        try {
-            pruneBotMemoryMaps(MAX_BOT_MAP_ENTRIES);
-        } catch (_) {
-            // Ignorar errores transitorios en limpieza periódica
-        }
-    }, BOT_MEMORY_SWEEP_INTERVAL_MS);
-    if (memorySweeperInterval && typeof memorySweeperInterval.unref === 'function') {
-        memorySweeperInterval.unref();
-    }
-};
-
-const stopBotMemorySweeper = () => {
-    if (memorySweeperInterval) {
-        clearInterval(memorySweeperInterval);
-        memorySweeperInterval = null;
-    }
-};
-
-/**
- * Registrar un nuevo evento de consulta para retroalimentación en telegram_feedback
- */
-const createFeedbackEntry = async ({
-    telegramUserId,
-    telegramUsername = null,
-    firstName = null,
-    chatId,
-    mensajeId = null,
-    consultaOriginal,
-    respuestaResumen = null,
-    calificacion = 'PENDIENTE'
-}) => {
-    try {
-        const db = getDb();
-        if (!db) return null;
-
-        const [res] = await db.query(
-            `INSERT INTO telegram_feedback 
-             (telegram_user_id, telegram_username, first_name, chat_id, mensaje_id, consulta_original, respuesta_resumen, calificacion, estado)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ABIERTO')`,
-            [
-                String(telegramUserId),
-                telegramUsername || null,
-                firstName || null,
-                String(chatId),
-                mensajeId ? String(mensajeId) : null,
-                String(consultaOriginal || ''),
-                respuestaResumen ? String(respuestaResumen).substring(0, 1000) : null,
-                calificacion
-            ]
-        );
-        return res?.insertId || null;
-    } catch (err) {
-        console.error('[TelegramBot] Error al registrar feedback:', err.message);
-        return null;
-    }
-};
-
-/**
- * Generar markup de teclado inline para calificar la respuesta (Sí / No)
- */
-const getFeedbackInlineMarkup = (feedbackId) => {
-    if (!feedbackId) return null;
-    return {
-        inline_keyboard: [
-            [
-                { text: '👍 Sí', callback_data: `fb_ok:${feedbackId}` },
-                { text: '👎 No', callback_data: `fb_no:${feedbackId}` }
-            ]
-        ]
-    };
-};
-
-const getVentasFollowupMarkup = () => ({
-    inline_keyboard: [[
-        { text: '📅 Ayer', callback_data: 'tg_ctx:ventas_ayer' },
-        { text: '📈 Mes actual', callback_data: 'tg_ctx:ventas_mes' },
-        { text: '📄 PDF', callback_data: 'tg_ctx:ventas_pdf' }
-    ]]
-});
-
-const getBancosFollowupMarkup = () => ({
-    inline_keyboard: [[
-        { text: '⚠️ Cheques >180d', callback_data: 'tg_bank:vencidos' },
-        { text: '🔓 Reaperturas', callback_data: 'tg_bank:reap:list' }
-    ]]
-});
-
-/**
- * Enviar mensaje con botones interactivos de retroalimentación (Sí / No)
- */
-const sendTelegramResponseWithFeedback = async (chatId, text, { user, query, responseSummary = null, reply_markup = null, skipFeedback = false }) => {
-    let feedbackId = null;
-    if (!skipFeedback) {
-        try {
-            const plainBody = String(text || '')
-                .replace(/<[^>]+>/g, ' ')
-                .replace(/[ \t]+/g, ' ')
-                .replace(/\n{3,}/g, '\n\n')
-                .trim();
-            const richSummary = responseSummary && plainBody && !plainBody.includes(responseSummary)
-                ? `[${responseSummary}] ${plainBody}`.substring(0, 980)
-                : (plainBody || responseSummary || '').substring(0, 980);
-
-            feedbackId = await createFeedbackEntry({
-                telegramUserId: user?.telegram_user_id || chatId,
-                telegramUsername: user?.telegram_username,
-                firstName: user?.first_name,
-                chatId,
-                consultaOriginal: query || 'Consulta directa',
-                respuestaResumen: richSummary,
-                calificacion: 'PENDIENTE'
-            });
-        } catch (fbErr) {
-            console.error('[TelegramBot] Error al preparar feedback:', fbErr.message);
-        }
-    }
-
-    let finalMarkup = null;
-    let finalText = text;
-    const extraRows = (reply_markup && reply_markup.inline_keyboard) ? reply_markup.inline_keyboard : [];
-
-    if (!skipFeedback && feedbackId) {
-        finalText = `${text}\n\n<i>¿Contesté bien a tu pregunta?</i>`;
-        const fbRows = [
-            [
-                { text: '👍 Sí', callback_data: `fb_ok:${feedbackId}` },
-                { text: '👎 No', callback_data: `fb_no:${feedbackId}` }
-            ]
-        ];
-        finalMarkup = {
-            inline_keyboard: [...extraRows, ...fbRows]
-        };
-    } else if (extraRows.length > 0) {
-        finalMarkup = { inline_keyboard: extraRows };
-    } else {
-        finalMarkup = undefined;
-    }
-
-    const sent = await sendTelegramMessage(chatId, finalText, finalMarkup);
-
-    if (sent?.message_id && feedbackId) {
-        try {
-            const db = getDb();
-            if (db) {
-                await db.query('UPDATE telegram_feedback SET mensaje_id = ? WHERE id = ?', [
-                    String(sent.message_id),
-                    feedbackId
-                ]);
-            }
-        } catch (_) {
-            // Silenciosamente ignorar fallo de actualización de mensaje_id
-        }
-    }
-
-    return sent;
-};
 
 const clearedLegacyKeyboardChats = new Set();
 
@@ -818,6 +539,28 @@ const handleCallbackQuery = async (cq) => {
             }
             const externalDb = await getExternalDb().catch(() => null);
             const accountingDb = await getAccountingDb().catch(() => null);
+            const transport = {
+                sendTelegramMessage,
+                answerCallbackQuery,
+                editMessageReplyMarkup,
+                sendChatAction,
+                getMainReplyKeyboard: noReplyKeyboardFn
+            };
+            if (
+                data.startsWith('tg_pago:pay:') ||
+                data.startsWith('tg_pago:payok:') ||
+                data.startsWith('tg_pago:cancel:')
+            ) {
+                const handledPay = await handleControlPagosPayCallback({
+                    db,
+                    externalDb,
+                    cq,
+                    tgUser,
+                    effPerms,
+                    transport
+                });
+                if (handledPay) return;
+            }
             const handled = await handleProductivityCallbackQuery({
                 db,
                 externalDb,
@@ -825,13 +568,7 @@ const handleCallbackQuery = async (cq) => {
                 cq,
                 tgUser,
                 effPerms,
-                transport: {
-                    sendTelegramMessage,
-                    answerCallbackQuery,
-                    editMessageReplyMarkup,
-                    sendChatAction,
-                    getMainReplyKeyboard: noReplyKeyboardFn
-                }
+                transport
             });
             if (handled) return;
         } catch (prodCbErr) {
@@ -1668,44 +1405,6 @@ const getUserEffectivePermissions = async (user) => {
             finanzas_prestamos: Boolean(user.permiso_saldos_banco),
             aprobaciones: false
         };
-    }
-};
-
-/**
- * Registrar en bitácora de consultas de Telegram
- */
-const logTelegramQuery = async (telegramUserId, comando, consulta, autorizado = 1, meta = {}) => {
-    try {
-        const db = getDb();
-        if (!db || shouldSkipLiveTestDbWrite(db)) return;
-        const { intent = null, engine = null, durationMs = null } = meta || {};
-        const normIntent = intent ? String(intent).slice(0, 64) : null;
-        const normEngine = engine ? String(engine).slice(0, 32) : null;
-        const normDuration = Number.isFinite(Number(durationMs)) ? Math.max(0, Math.round(Number(durationMs))) : null;
-        const params7 = [
-            String(telegramUserId),
-            String(comando).slice(0, 100),
-            String(consulta || '').slice(0, 250),
-            autorizado ? 1 : 0,
-            normIntent,
-            normEngine,
-            normDuration
-        ];
-        try {
-            await db.query(
-                'INSERT INTO telegram_bitacora (telegram_user_id, comando, consulta, autorizado, intent, engine, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                params7
-            );
-        } catch (colErr) {
-            const isMissingCol = colErr?.code === 'ER_BAD_FIELD_ERROR' || colErr?.errno === 1054 || /Unknown column/i.test(String(colErr?.message || ''));
-            if (!isMissingCol) throw colErr;
-            await db.query(
-                'INSERT INTO telegram_bitacora (telegram_user_id, comando, consulta, autorizado) VALUES (?, ?, ?, ?)',
-                params7.slice(0, 4)
-            );
-        }
-    } catch (e) {
-        console.warn('[TelegramBot] No se pudo guardar bitácora de telegram:', e.message);
     }
 };
 
@@ -4864,555 +4563,6 @@ const restartTelegramBot = async () => {
     await initTelegramBot();
 };
 
-/**
- * Generar markup con botones inline para alertas interactivas de discrepancias
- */
-const getDiscrepancyInlineMarkup = (date, stationId = '008') => {
-    const d = date || getDateStr(-1);
-    const sid = stationId || '008';
-    return {
-        inline_keyboard: [
-            [
-                { text: '🔍 Ver Detalle', callback_data: `alert_dtl:${d}:${sid}` },
-                { text: '🏷️ Justificar', callback_data: `alert_just:${d}:${sid}` }
-            ],
-            [
-                { text: '🔄 Re-verificar', callback_data: `alert_recheck:${d}:${sid}` },
-                { text: '📊 Resumen del Día', callback_data: `alert_sum:${d}` }
-            ]
-        ]
-    };
-};
-
-/**
- * Formatear mensaje de Alerta Gerencial Urgente de Discrepancias
- */
-const formatDiscrepancyAlertMessage = ({ effectiveDate, pistaDiscrepancies = [], tiendaDiscrepancies = [], mermasAnomalas = [], remesasDiscrepancies = [] }, options = {}) => {
-    let msg = `🚨 <b>ALERTA GERENCIAL DE DISCREPANCIAS</b>\n`;
-    msg += `📅 <b>Fecha Auditada:</b> ${toDisplayDate(effectiveDate)}\n`;
-    msg += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
-
-    const totalDescuadres = pistaDiscrepancies.length + tiendaDiscrepancies.length + mermasAnomalas.length + remesasDiscrepancies.length;
-    msg += `⚠️ <b>Se detectaron ${totalDescuadres} discrepancia(s) que superan los umbrales de control:</b>\n\n`;
-
-    // 1. Descuadres en Pista (diferencia > $10)
-    if (pistaDiscrepancies.length > 0) {
-        msg += `⛽ <b>Descuadres en Pista (&gt;$10.00):</b>\n`;
-        pistaDiscrepancies.forEach(p => {
-            const dif = Number(p.diferencia !== undefined ? p.diferencia : (p.dif || 0));
-            const icon = dif < 0 ? '🔴 Faltante' : '🟡 Sobrante';
-            const estName = escapeHtml(p.estacion || p.empresa || p.titulo || 'Estación');
-            msg += `• ⚠️ <b>${estName}</b>\n`;
-            msg += `   └ ${icon}: <code>${moneyFmt(dif)}</code>`;
-            if (p.total_venta || p.venta) {
-                msg += ` | Venta: ${moneyFmt(p.total_venta || p.venta)}`;
-            }
-            msg += `\n`;
-        });
-        msg += `\n`;
-    }
-
-    // 2. Descuadres en Cortes de Tienda (diferencia > $5)
-    if (tiendaDiscrepancies.length > 0) {
-        msg += `🛒 <b>Descuadres en Cortes de Tienda (&gt;$5.00):</b>\n`;
-        tiendaDiscrepancies.forEach(t => {
-            const dif = Number(t.dif !== undefined ? t.dif : (t.diferencia || 0));
-            const icon = dif < 0 ? '🔴 Faltante' : '🟡 Sobrante';
-            const tiendaName = escapeHtml(t.empresa || t.tienda_nombre || t.titulo || 'Tienda');
-            msg += `• ⚠️ <b>${tiendaName}</b>\n`;
-            msg += `   └ ${icon}: <code>${moneyFmt(dif)}</code>`;
-            if (t.venta) {
-                msg += ` | Venta: ${moneyFmt(t.venta)}`;
-            }
-            if (t.gastos && Number(t.gastos) > 0) {
-                msg += ` | Gastos: ${moneyFmt(t.gastos)}`;
-            }
-            msg += `\n`;
-        });
-        msg += `\n`;
-    }
-
-    // 3. Mermas Anómalas / Variaciones
-    if (mermasAnomalas.length > 0) {
-        msg += `⚠️ <b>Mermas Anómalas / Variaciones de Galonaje:</b>\n`;
-        mermasAnomalas.forEach(m => {
-            const estName = escapeHtml(m.estacion || m.empresa || m.titulo || 'Estación');
-            const prod = escapeHtml(m.nombre_combustible || m.producto || m.tipo_combustible || 'Combustible');
-            msg += `• ⚠️ <b>${estName} - ${prod}</b>\n`;
-            const difGal = m.diferencia_galones !== undefined ? `${numFmt(m.diferencia_galones)} gal` : '';
-            const pct = m.porcentaje_variacion !== undefined ? `(${numFmt(m.porcentaje_variacion)}%)` : '';
-            const imp = m.impacto_usd ? ` | Impacto: <code>${moneyFmt(m.impacto_usd)}</code>` : '';
-            msg += `   └ Variación: ${difGal} ${pct}${imp}\n`;
-        });
-        msg += `\n`;
-    }
-
-    // 4. Diferencias en Dinero Enviado / Remesas vs Banco
-    if (remesasDiscrepancies.length > 0) {
-        msg += `🏦 <b>Diferencias en Remesas Enviadas / Bancos (&gt;$5.00):</b>\n`;
-        remesasDiscrepancies.slice(0, 6).forEach(r => {
-            const estName = escapeHtml(r.estacion || r.empresa || 'Estación');
-            const refKey = escapeHtml(r.llave_saas || r.tipo_envio || 'Envío');
-            const difVal = Number(r.diferencia_banco_vs_sistema ?? r.diferencia ?? 0);
-            msg += `• ⚠️ <b>${estName}</b> (${refKey})\n`;
-            msg += `   └ Banco vs Sistema: <code>${moneyFmt(difVal)}</code> (${escapeHtml(r.motivo || 'Descuadre en envío')})\n`;
-        });
-        msg += `\n`;
-    }
-
-    msg += `🚨 <i>Notificación automática gerencial emitida por SIPE Admin.</i>\n`;
-    msg += `<i>Por favor verificar cierres y cuadres de caja correspondientes.</i>`;
-
-    if (options && (options.withMarkup || options.withButtons)) {
-        const primaryStationId = options.stationId || 
-                                 pistaDiscrepancies[0]?.estacion_id || 
-                                 pistaDiscrepancies[0]?.branch_id || 
-                                 resolveStationId(pistaDiscrepancies[0]?.estacion || pistaDiscrepancies[0]?.empresa) || 
-                                 '008';
-        return {
-            text: msg,
-            reply_markup: getDiscrepancyInlineMarkup(effectiveDate, primaryStationId)
-        };
-    }
-
-    return msg;
-};
-formatDiscrepancyAlertMessage.getInlineMarkup = getDiscrepancyInlineMarkup;
-
-
-/**
- * Obtiene usuarios activos autorizados para recibir alertas broadcast, evitando
- * truncamiento de permisos por el límite de 1024 bytes de GROUP_CONCAT.
- */
-const fetchAuthorizedAlertUsers = async (db) => {
-    try {
-        const [users] = await db.query(`
-            SELECT tu.*, u.status as sipe_status, u.role_id as sipe_role_id, r.name as sipe_role_name,
-                   GROUP_CONCAT(p.name) as sipe_permissions
-            FROM telegram_usuarios tu
-            LEFT JOIN users u ON tu.user_id = u.id
-            LEFT JOIN roles r ON u.role_id = r.id
-            LEFT JOIN role_permissions rp ON r.id = rp.role_id
-            LEFT JOIN permissions p ON rp.permission_id = p.id
-            WHERE tu.activo = 1
-            GROUP BY tu.id
-        `);
-
-        const roleIds = [...new Set((users || []).map(u => Number(u.sipe_role_id)).filter(id => Number.isFinite(id) && id > 0))];
-        const permsByRole = {};
-        if (roleIds.length > 0) {
-            try {
-                const [permRows] = await db.query(
-                    'SELECT rp.role_id, p.name FROM role_permissions rp INNER JOIN permissions p ON rp.permission_id = p.id WHERE rp.role_id IN (?)',
-                    [roleIds]
-                );
-                if (Array.isArray(permRows)) {
-                    for (const pr of permRows) {
-                        const rid = Number(pr.role_id);
-                        if (!permsByRole[rid]) permsByRole[rid] = [];
-                        if (pr.name) permsByRole[rid].push(String(pr.name).trim());
-                    }
-                }
-            } catch (_) {
-                // Fallback a GROUP_CONCAT en mocks
-            }
-        }
-
-        return (users || []).filter(u => {
-            if (u.user_id && u.sipe_status === 'inactive') return false;
-            if (Number(u.permiso_alertas) === 1) return true;
-            if (u.user_id && (Number(u.sipe_role_id) === 1 || u.sipe_role_name === 'Administrator' || u.sipe_role_name === 'Super Administrator')) return true;
-            const directPerms = permsByRole[Number(u.sipe_role_id)];
-            const perms = (Array.isArray(directPerms) && directPerms.length > 0)
-                ? directPerms
-                : (u.sipe_permissions || '').split(',').map(p => p.trim()).filter(Boolean);
-            return perms.includes('/dashboard/consultas/estaciones/diferencias-combustible') ||
-                   perms.includes('/dashboard/consultas/estaciones/resumen-cierre');
-        });
-    } catch (dbErr) {
-        try {
-            const [simpleUsers] = await db.query(
-                'SELECT * FROM telegram_usuarios WHERE activo = 1 AND permiso_alertas = 1'
-            );
-            return simpleUsers || [];
-        } catch (sErr) {
-            console.warn('[TelegramBot] Error consultando telegram_usuarios:', sErr.message);
-            return [];
-        }
-    }
-};
-
-/**
- * Difusión Proactiva de Alertas de Discrepancias
- * Analiza consolidado de ventas, filtra descuadres >$10 en pista, >$5 en tiendas o mermas anómalas
- * y lo envía vía Telegram a todos los directores autorizados (activo = 1 y permiso_alertas = 1).
- */
-const broadcastDiscrepancyAlerts = async (targetDate = null, customDataOrOptions = null) => {
-    const effectiveDate = targetDate ? (parseUserDate(targetDate) || targetDate) : getDateStr(-1);
-
-    let data = null;
-    let customUsers = null;
-
-    if (customDataOrOptions) {
-        if (customDataOrOptions.resumen_cierre || customDataOrOptions.cortes_tienda || customDataOrOptions.estaciones) {
-            data = customDataOrOptions;
-        } else if (customDataOrOptions.data) {
-            data = customDataOrOptions.data;
-            customUsers = customDataOrOptions.users || customDataOrOptions.recipients;
-        } else if (Array.isArray(customDataOrOptions)) {
-            customUsers = customDataOrOptions;
-        }
-    }
-
-    if (!data) {
-        data = await getConsolidadoVentas(effectiveDate);
-    }
-
-    // 1. Filtrar descuadres en pista (diferencia > $10)
-    const pistaDiscrepancies = (data?.resumen_cierre || []).filter(r => {
-        const dif = Math.abs(Number(r.diferencia !== undefined ? r.diferencia : (r.dif || 0)));
-        return dif > 10;
-    });
-
-    // 2. Filtrar descuadres en cortes de tienda (diferencia > $5)
-    const tiendaDiscrepancies = (data?.cortes_tienda || []).filter(t => {
-        const dif = Math.abs(Number(t.dif !== undefined ? t.dif : (t.diferencia || 0)));
-        return dif > 5;
-    });
-
-    // 3. Filtrar mermas anómalas
-    let mermasAnomalas = [];
-    if (Array.isArray(data?.mermas)) {
-        mermasAnomalas = data.mermas.filter(m => 
-            m.estado === 'critico' || 
-            Math.abs(Number(m.porcentaje_variacion || 0)) > 0.50 || 
-            Math.abs(Number(m.diferencia_galones || 0)) > 50 ||
-            Math.abs(Number(m.impacto_usd || 0)) > 50
-        );
-    } else {
-        try {
-            const { getAuditoriaMermas } = require('./fuelIntelligence');
-            if (typeof getAuditoriaMermas === 'function') {
-                const mData = await getAuditoriaMermas(effectiveDate, effectiveDate);
-                if (mData && Array.isArray(mData.auditorias)) {
-                    mermasAnomalas = mData.auditorias.filter(m => 
-                        m.estado === 'critico' || 
-                        Math.abs(Number(m.porcentaje_variacion || 0)) > 0.50 || 
-                        Math.abs(Number(m.diferencia_galones || 0)) > 50 ||
-                        Math.abs(Number(m.impacto_usd || 0)) > 50
-                    );
-                }
-            }
-        } catch (_) {
-            // Silencioso en caso de entorno sin BD de combustibles
-        }
-    }
-
-    let remesasDiscrepancies = Array.isArray(data?.remesas_discrepancias) ? data.remesas_discrepancias : [];
-    const hasCustomMockData = Boolean(customDataOrOptions && (customDataOrOptions.resumen_cierre || customDataOrOptions.cortes_tienda || customDataOrOptions.estaciones || customDataOrOptions.data));
-    if (!hasCustomMockData && !Array.isArray(data?.remesas_discrepancias) && process.env.NODE_ENV !== 'test') {
-        try {
-            const auditRes = await auditStationCloseoutsAndRemesas({ targetDate: effectiveDate });
-            if (Array.isArray(auditRes?.delivery_mismatches)) {
-                remesasDiscrepancies = auditRes.delivery_mismatches;
-            }
-        } catch (_) {
-            // Silencioso en caso de falla en auditoría cruzada de remesas
-        }
-    }
-
-    const totalDiscrepancies = pistaDiscrepancies.length + tiendaDiscrepancies.length + mermasAnomalas.length + remesasDiscrepancies.length;
-
-    // Si no existen discrepancias, no emitir alertas a usuarios
-    if (totalDiscrepancies === 0) {
-        return {
-            ok: true,
-            fecha: effectiveDate,
-            discrepancies_found: false,
-            total_discrepancies: 0,
-            descuadres_pista: 0,
-            descuadres_tienda: 0,
-            mermas_anomalas: 0,
-            remesas_diferencias: 0,
-            recipients_count: 0,
-            recipients: [],
-            message: 'No se detectaron descuadres ni mermas anómalas superiores a los umbrales para la fecha auditada.'
-        };
-    }
-
-    // Obtener usuarios autorizados con activo = 1 y permiso_alertas = 1
-    let authorizedUsers = customUsers || [];
-    if (!customUsers) {
-        const db = getDb();
-        if (db) {
-            authorizedUsers = await fetchAuthorizedAlertUsers(db);
-        }
-    }
-
-    const alertMessage = formatDiscrepancyAlertMessage({
-        effectiveDate,
-        pistaDiscrepancies,
-        tiendaDiscrepancies,
-        mermasAnomalas,
-        remesasDiscrepancies
-    });
-
-    const primaryStationId = pistaDiscrepancies[0]?.estacion_id || 
-                             pistaDiscrepancies[0]?.branch_id || 
-                             resolveStationId(pistaDiscrepancies[0]?.estacion || pistaDiscrepancies[0]?.empresa) || 
-                             '008';
-    const alertMarkup = getDiscrepancyInlineMarkup(effectiveDate, primaryStationId);
-
-    const sendResults = [];
-    for (const user of authorizedUsers) {
-        try {
-            await sendTelegramMessage(user.telegram_user_id, alertMessage, alertMarkup);
-            await logTelegramQuery(
-                user.telegram_user_id,
-                'BROADCAST_DISCREPANCY_ALERT',
-                `Alerta discrepancias ${effectiveDate}: ${pistaDiscrepancies.length} pista, ${tiendaDiscrepancies.length} tienda`,
-                1
-            );
-            sendResults.push({
-                telegram_user_id: user.telegram_user_id,
-                name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.telegram_username,
-                status: 'sent'
-            });
-        } catch (err) {
-            console.error(`[TelegramBot] Error al enviar alerta a chat ${user.telegram_user_id}:`, err.message);
-            sendResults.push({
-                telegram_user_id: user.telegram_user_id,
-                name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.telegram_username,
-                status: 'failed',
-                error: err.message
-            });
-        }
-    }
-
-    if (authorizedUsers.length === 0) {
-        await logTelegramQuery(
-            'SYSTEM',
-            'BROADCAST_DISCREPANCY_ALERT',
-            `Discrepancias detectadas (${effectiveDate}) sin destinatarios con permiso_alertas activo`,
-            0
-        );
-    }
-
-    return {
-        ok: true,
-        fecha: effectiveDate,
-        discrepancies_found: true,
-        total_discrepancies: totalDiscrepancies,
-        descuadres_pista: pistaDiscrepancies.length,
-        descuadres_tienda: tiendaDiscrepancies.length,
-        mermas_anomalas: mermasAnomalas.length,
-        remesas_diferencias: remesasDiscrepancies.length,
-        recipients_count: authorizedUsers.length,
-        recipients: sendResults,
-        details: {
-            pista: pistaDiscrepancies.map(p => ({
-                estacion: p.estacion || p.empresa || p.titulo || 'Estación',
-                diferencia: Number(p.diferencia !== undefined ? p.diferencia : (p.dif || 0))
-            })),
-            tienda: tiendaDiscrepancies.map(t => ({
-                empresa: t.empresa || t.tienda_nombre || t.titulo || 'Tienda',
-                diferencia: Number(t.dif !== undefined ? t.dif : (t.diferencia || 0))
-            })),
-            mermas: mermasAnomalas.map(m => ({
-                estacion: m.estacion || m.empresa || m.titulo || 'Estación',
-                producto: m.nombre_combustible || m.producto || m.tipo_combustible || 'Combustible',
-                diferencia_galones: m.diferencia_galones,
-                porcentaje_variacion: m.porcentaje_variacion
-            }))
-        }
-    };
-};
-
-/**
- * Difusión de Alerta Gerencial Personalizada (Para n8n o Administradores)
- */
-const broadcastCustomAlert = async ({ message, title = null, severity = 'alerta' }, customUsers = null) => {
-    if (!message || !String(message).trim()) {
-        throw new Error('El mensaje de la alerta es obligatorio');
-    }
-
-    let authorizedUsers = customUsers || [];
-    if (!customUsers) {
-        const db = getDb();
-        if (db) {
-            authorizedUsers = await fetchAuthorizedAlertUsers(db);
-        }
-    }
-
-    const sevIcon = severity === 'danger' || severity === 'critico' ? '🚨' : (severity === 'info' ? 'ℹ️' : '⚠️');
-    const headerTitle = title ? escapeHtml(title) : 'COMUNICADO GERENCIAL SIPE';
-
-    let formattedMsg = `${sevIcon} <b>${headerTitle}</b>\n`;
-    formattedMsg += `📅 <b>Fecha:</b> ${toDisplayDate(getDateStr(0))}\n`;
-    formattedMsg += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
-    formattedMsg += `${escapeHtml(message)}\n\n`;
-    formattedMsg += `<i>Mensaje emitido vía SIPE Automation</i>`;
-
-    const sendResults = [];
-    for (const user of authorizedUsers) {
-        try {
-            await sendTelegramMessage(user.telegram_user_id, formattedMsg);
-            await logTelegramQuery(
-                user.telegram_user_id,
-                'BROADCAST_CUSTOM_ALERT',
-                message.slice(0, 200),
-                1
-            );
-            sendResults.push({
-                telegram_user_id: user.telegram_user_id,
-                name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.telegram_username,
-                status: 'sent'
-            });
-        } catch (err) {
-            sendResults.push({
-                telegram_user_id: user.telegram_user_id,
-                name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.telegram_username,
-                status: 'failed',
-                error: err.message
-            });
-        }
-    }
-
-    if (authorizedUsers.length === 0) {
-        await logTelegramQuery(
-            'SYSTEM',
-            'BROADCAST_CUSTOM_ALERT',
-            `Alerta broadcast emitida sin destinatarios con permiso_alertas activo: ${message.slice(0, 100)}`,
-            0
-        );
-    }
-
-    return {
-        ok: true,
-        recipients_count: authorizedUsers.length,
-        recipients: sendResults,
-        message: 'Alerta broadcast procesada con éxito'
-    };
-};
-
-/**
- * Obtener estadísticas consolidadas de satisfacción y retroalimentación del bot
- */
-const getFeedbackStats = async () => {
-    try {
-        const db = getDb();
-        if (!db) {
-            return {
-                total: 0,
-                utiles: 0,
-                no_utiles: 0,
-                pendientes: 0,
-                con_comentarios: 0,
-                tasa_satisfaccion: 100.0
-            };
-        }
-
-        const [rows] = await db.query(`
-            SELECT 
-                COUNT(*) as total,
-                SUM(CASE WHEN calificacion = 'UTIL' THEN 1 ELSE 0 END) as utiles,
-                SUM(CASE WHEN calificacion = 'NO_UTIL' THEN 1 ELSE 0 END) as no_utiles,
-                SUM(CASE WHEN calificacion = 'PENDIENTE' THEN 1 ELSE 0 END) as pendientes,
-                SUM(CASE WHEN comentario_mejora IS NOT NULL AND TRIM(comentario_mejora) != '' THEN 1 ELSE 0 END) as con_comentarios
-            FROM telegram_feedback
-        `);
-
-        const r = rows?.[0] || {};
-        const total = Number(r.total || 0);
-        const utiles = Number(r.utiles || 0);
-        const no_utiles = Number(r.no_utiles || 0);
-        const evaluados = utiles + no_utiles;
-        const tasa = evaluados > 0 ? Number(((utiles / evaluados) * 100).toFixed(1)) : 100.0;
-
-        return {
-            total,
-            utiles,
-            no_utiles,
-            pendientes: Number(r.pendientes || 0),
-            con_comentarios: Number(r.con_comentarios || 0),
-            tasa_satisfaccion: tasa
-        };
-    } catch (err) {
-        console.error('[TelegramBot] Error al obtener estadísticas de feedback:', err);
-        return {
-            total: 0,
-            utiles: 0,
-            no_utiles: 0,
-            pendientes: 0,
-            con_comentarios: 0,
-            tasa_satisfaccion: 100.0
-        };
-    }
-};
-
-/**
- * Obtener listado de registros de retroalimentación para mejora continua
- */
-const getFeedbackList = async ({ limit = 50, offset = 0, estado = null, calificacion = null } = {}) => {
-    try {
-        const db = getDb();
-        if (!db) return [];
-
-        let sql = 'SELECT * FROM telegram_feedback WHERE 1=1';
-        const params = [];
-
-        if (estado) {
-            sql += ' AND estado = ?';
-            params.push(estado);
-        }
-        if (calificacion) {
-            sql += ' AND calificacion = ?';
-            params.push(calificacion);
-        }
-
-        sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
-        params.push(Number(limit) || 50, Number(offset) || 0);
-
-        const [rows] = await db.query(sql, params);
-        return rows || [];
-    } catch (err) {
-        console.error('[TelegramBot] Error al obtener listado de feedback:', err);
-        return [];
-    }
-};
-
-/**
- * Formatear lista de las últimas sugerencias/feedback para visualización de administradores
- */
-const formatFeedbackListMessage = (feedbacks) => {
-    let msg = `📬 <b>ÚLTIMAS 5 SUGERENCIAS Y FEEDBACK</b>\n`;
-    msg += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
-    if (!feedbacks || feedbacks.length === 0) {
-        msg += `<i>No hay sugerencias registradas en la bitácora actualmente.</i>`;
-        return msg;
-    }
-
-    feedbacks.forEach((f, idx) => {
-        const califIcon = f.calificacion === 'UTIL' ? '👍 Útil' : (f.calificacion === 'NO_UTIL' ? '👎 No útil' : '⏳ Pendiente');
-        const estadoBadge = f.estado === 'COMPLETADO' ? '🟢 Completado' : (f.estado === 'ABIERTO' ? '🟡 Abierto' : `⚪ ${escapeHtml(f.estado || 'Pendiente')}`);
-        const userLabel = escapeHtml(f.first_name || f.telegram_username || f.telegram_user_id || 'Usuario');
-        const dStr = f.created_at ? toDisplayDate(new Date(f.created_at).toISOString().split('T')[0]) : '';
-
-        msg += `<b>${idx + 1}. ${userLabel}</b> ${dStr ? `(${dStr})` : ''}\n`;
-        msg += `   • <b>Calificación:</b> ${califIcon} | <b>Estado:</b> ${estadoBadge}\n`;
-        if (f.consulta_original) {
-            msg += `   • <b>Consulta:</b> <i>«${escapeHtml(f.consulta_original.substring(0, 80))}»</i>\n`;
-        }
-        if (f.comentario_mejora) {
-            msg += `   • <b>Sugerencia:</b> 💡 <i>«${escapeHtml(f.comentario_mejora)}»</i>\n`;
-        }
-        msg += `\n`;
-    });
-
-    msg += `<i>Gestiona el ciclo completo de feedback desde SIPE Admin Web.</i>`;
-    return msg;
-};
-
 module.exports = {
     initTelegramBot,
     stopTelegramBot,
@@ -5544,6 +4694,13 @@ module.exports = {
     hydrateUserConversationContext,
     logTelegramQuery,
     getVentasFollowupMarkup,
-    getBancosFollowupMarkup
+    getBancosFollowupMarkup,
+    fetchAuthorizedAlertUsers,
+    getControlPagosDetailedData,
+    formatControlPagosMessage,
+    getControlPagosInlineMarkup,
+    canUserManageControlPagos,
+    markControlPagoAsPaidFromTelegram,
+    handleControlPagosPayCallback
 };
 

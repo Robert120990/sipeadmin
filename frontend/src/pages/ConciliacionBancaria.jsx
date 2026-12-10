@@ -6,11 +6,9 @@ import {
     AlertCircle, ArrowRightLeft, Sparkles, Filter, X, ShieldAlert,
     Calendar, Building2, Landmark, Check, Clock, Plus, Link2, Printer,
     Lock, Unlock, History, AlertTriangle, ShieldCheck,
-    Paperclip, Sliders, Trash2, FileText, Layers, Unlink, Play, Undo2
+    Paperclip, Sliders, Trash2, FileText, Layers, Unlink, Undo2, BookOpen, BookCheck
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { socket } from '../services/socket';
 import { useToast } from '../components/Toast';
@@ -18,6 +16,16 @@ import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 import ReceiptViewerModal from '../components/ReceiptViewerModal';
+import ConceptoAutocomplete from '../components/ConceptoAutocomplete';
+import CatalogoConceptosModal from '../components/CatalogoConceptosModal';
+import CierreContableModal from '../components/CierreContableModal';
+import DocumentDetailModal from '../components/conciliacion/DocumentDetailModal';
+import ValidarSaldoModal from '../components/conciliacion/ValidarSaldoModal';
+import AssignMovementModal from '../components/conciliacion/AssignMovementModal';
+import PeriodosAuditoriaModal from '../components/conciliacion/PeriodosAuditoriaModal';
+import ReglasClasificacionModal from '../components/conciliacion/ReglasClasificacionModal';
+import CruceAgrupadoModal from '../components/conciliacion/CruceAgrupadoModal';
+import ConciliacionSecondaryTabs from '../components/conciliacion/ConciliacionSecondaryTabs';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
 import {
     BANCOS_NAV_TARGETS,
@@ -349,6 +357,8 @@ export default function ConciliacionBancaria() {
     const [showPeriodosModal, setShowPeriodosModal] = useState(false);
     const [showReaperturaModal, setShowReaperturaModal] = useState(false);
     const [showReglasModal, setShowReglasModal] = useState(false);
+    const [showCatalogoConceptos, setShowCatalogoConceptos] = useState(false);
+    const [showCierreContable, setShowCierreContable] = useState(false);
 
     // R4.2: Reglas de Autoclasificación
     const [reglasList, setReglasList] = useState([]);
@@ -1566,6 +1576,7 @@ export default function ConciliacionBancaria() {
                 setImportFiles([]);
                 setImportFileName(first.name);
                 const buf = await first.arrayBuffer();
+                const { XLSX } = await loadXlsx();
                 const wb = XLSX.read(buf, { type: 'array', cellDates: true });
                 const firstSheetName = wb.SheetNames[0];
                 const ws = wb.Sheets[firstSheetName];
@@ -2533,7 +2544,16 @@ export default function ConciliacionBancaria() {
         }
     };
 
-    const exportToExcel = () => {
+    const downloadExcelSheet = async (rows, sheetName, fileName) => {
+        const { XLSX } = await loadXlsx();
+        const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(rows));
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        XLSX.writeFile(wb, fileName);
+        addToast('Archivo Excel descargado', 'success');
+    };
+
+    const exportToExcel = async () => {
         const cuentaNom = cuentaInfo ? `${cuentaInfo.banco_nombre}_${cuentaInfo.numero}` : 'Conciliacion';
         if (activeTab === 'CONTROL_PAGOS') {
             if (filteredSugerenciasCP.length === 0) return;
@@ -2547,11 +2567,7 @@ export default function ConciliacionBancaria() {
                 'Referencia': s.referencia_doc || '',
                 'Monto': Number(s.monto || 0)
             }));
-            const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(formatted));
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'CONTROL_PAGOS');
-            XLSX.writeFile(wb, `Conciliacion_ControlPagos_${cuentaNom}_${hasta}.xlsx`);
-            addToast('Archivo Excel descargado', 'success');
+            await downloadExcelSheet(formatted, 'CONTROL_PAGOS', `Conciliacion_ControlPagos_${cuentaNom}_${hasta}.xlsx`);
             return;
         }
 
@@ -2568,11 +2584,7 @@ export default function ConciliacionBancaria() {
                 'Simetría': t.estado_simetria || '',
                 'Monto': Number(t.monto || 0)
             }));
-            const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(formatted));
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'TRANSFERENCIAS');
-            XLSX.writeFile(wb, `Conciliacion_Transferencias_${cuentaNom}_${hasta}.xlsx`);
-            addToast('Archivo Excel descargado', 'success');
+            await downloadExcelSheet(formatted, 'TRANSFERENCIAS', `Conciliacion_Transferencias_${cuentaNom}_${hasta}.xlsx`);
             return;
         }
 
@@ -2588,11 +2600,7 @@ export default function ConciliacionBancaria() {
                 'Monto Total': Number(c.monto_total || 0),
                 'Notas': c.notas || ''
             }));
-            const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(formatted));
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'CRUCES');
-            XLSX.writeFile(wb, `Conciliacion_Cruces_${cuentaNom}_${hasta}.xlsx`);
-            addToast('Archivo Excel descargado', 'success');
+            await downloadExcelSheet(formatted, 'CRUCES', `Conciliacion_Cruces_${cuentaNom}_${hasta}.xlsx`);
             return;
         }
 
@@ -2614,15 +2622,12 @@ export default function ConciliacionBancaria() {
             };
         });
 
-        const ws = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(formatted));
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, activeTab);
-        XLSX.writeFile(wb, `Conciliacion_${cuentaNom}_${hasta}.xlsx`);
-        addToast('Archivo Excel descargado', 'success');
+        await downloadExcelSheet(formatted, activeTab, `Conciliacion_${cuentaNom}_${hasta}.xlsx`);
     };
 
-    const exportToPDF = () => {
+    const exportToPDF = async () => {
         const cuentaNom = cuentaInfo ? `${cuentaInfo.banco_nombre}_${cuentaInfo.numero}` : 'Conciliacion';
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'landscape',
             unit: 'mm',
@@ -2932,6 +2937,24 @@ export default function ConciliacionBancaria() {
                 </div>
 
                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                        type="button"
+                        onClick={() => setShowCatalogoConceptos(true)}
+                        className="btn-secondary"
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', height: '36px', fontSize: '0.825rem' }}
+                        title="Administrar catálogo maestro de conceptos bancarios"
+                    >
+                        <BookOpen size={15} /> Catálogo Conceptos
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setShowCierreContable(true)}
+                        className="btn-secondary"
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', height: '36px', fontSize: '0.825rem' }}
+                        title="Generar y contabilizar pre-partidas de movimientos conciliados"
+                    >
+                        <BookCheck size={15} /> Pre-Partidas Contables
+                    </button>
                     <button
                         onClick={handleOpenManualCreate}
                         className="btn-secondary"
@@ -3648,406 +3671,34 @@ export default function ConciliacionBancaria() {
             )}
 
             {/* 5. Tabla de Datos */}
-            {activeTab === 'CONTROL_PAGOS' ? (
-                <div className="card glass table-responsive" style={{ padding: 0 }}>
-                    <table style={{ minWidth: '960px', width: '100%', fontSize: '0.8rem' }}>
-                        <thead>
-                            <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Fecha Pago</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Tipo / Método</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Concepto / Ubicación</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Ref. / Doc</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Monto</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Coincidencia Sugerida</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Acciones</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filteredSugerenciasCP.length === 0 ? (
-                                <tr>
-                                    <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                                        No hay pagos bancarios pendientes de conciliar desde Control de Pagos para esta cuenta.
-                                    </td>
-                                </tr>
-                            ) : filteredSugerenciasCP.map(sug => (
-                                <tr key={sug.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                    <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>{sug.fecha_pago_display || sug.fecha_pago}</td>
-                                    <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
-                                        <span style={{
-                                            padding: '0.15rem 0.45rem',
-                                            borderRadius: '5px',
-                                            fontSize: '0.72rem',
-                                            fontWeight: 700,
-                                            backgroundColor: sug.tipo_operacion === 'CXC' ? 'rgba(16, 185, 129, 0.18)' : 'rgba(99, 102, 241, 0.18)',
-                                            color: sug.tipo_operacion === 'CXC' ? '#34d399' : '#c7d2fe'
-                                        }}>
-                                            {sug.tipo_operacion} · {sug.metodo_pago}
-                                        </span>
-                                    </td>
-                                    <td style={{ padding: '0.45rem 0.5rem' }}>
-                                        <div style={{ fontWeight: 700 }}>{sug.descripcion_ref || 'Pago'}</div>
-                                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                            {sug.ubicacion || 'General'}
-                                            {sug.beneficiario ? ` · A favor de: ${sug.beneficiario}` : ''}
-                                            {sug.notas ? ` · ${sug.notas}` : ''}
-                                            {(sug.comprobantes_count > 0 || sug.comprobante_url || sug.signed_url) && (
-                                                <> · <button
-                                                    type="button"
-                                                    onClick={() => openReceiptLightbox(sug, 0, 'Control de Pagos')}
-                                                    style={{ background: 'none', border: 'none', padding: 0, color: '#38bdf8', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600, textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
-                                                >
-                                                    <Paperclip size={11} /> Ver comprobante ({sug.comprobantes_count || sug.comprobantes?.length || 1})
-                                                </button></>
-                                            )}
-                                        </div>
-                                    </td>
-                                    <td style={{ padding: '0.45rem 0.5rem' }}>{sug.referencia_doc || '—'}</td>
-                                    <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 800, color: sug.tipo_operacion === 'CXC' ? '#34d399' : '#f87171', whiteSpace: 'nowrap' }}>
-                                        {sug.tipo_operacion === 'CXC' ? '+' : '-'}${formatMoney(sug.monto)}
-                                    </td>
-                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem' }}>
-                                        {sug.suggested_match ? (
-                                            <div style={{ color: '#6ee7b7' }}>
-                                                <strong>{sug.suggested_match.origen_tipo} #{sug.suggested_match.documento || sug.suggested_match.id}</strong> · {sug.suggested_match.fecha_display}
-                                                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{sug.suggested_match.concepto}</div>
-                                            </div>
-                                        ) : (
-                                            <span style={{ color: 'var(--text-muted)' }}>Sin movimiento en chequera aún</span>
-                                        )}
-                                    </td>
-                                    <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                        <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
-                                            {sug.suggested_match ? (
-                                                <button
-                                                    type="button"
-                                                    disabled={submitting}
-                                                    className="btn-primary"
-                                                    style={{ height: '28px', padding: '0 0.65rem', fontSize: '0.72rem' }}
-                                                    onClick={() => handleVincularControlPago(sug, 'VINCULAR')}
-                                                >
-                                                    Vincular y Conciliar
-                                                </button>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    disabled={submitting}
-                                                    className="btn-primary"
-                                                    style={{ height: '28px', padding: '0 0.65rem', fontSize: '0.72rem' }}
-                                                    onClick={() => handleVincularControlPago(sug, 'CREAR_Y_CONCILIAR')}
-                                                >
-                                                    Crear Mov. y Conciliar
-                                                </button>
-                                            )}
-                                            <button
-                                                type="button"
-                                                disabled={submitting}
-                                                className="btn-secondary"
-                                                style={{ height: '28px', padding: '0 0.5rem', fontSize: '0.72rem' }}
-                                                onClick={() => handleVincularControlPago(sug, 'DESCARTAR')}
-                                                title="Descartar sugerencia"
-                                            >
-                                                <X size={13} />
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            ) : activeTab === 'TRANSFERENCIAS' ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                    {filteredSugerenciasEspejo.length > 0 && (
-                        <div className="card glass table-responsive" style={{ padding: 0, border: '1px solid rgba(139, 92, 246, 0.4)' }}>
-                            <div style={{ padding: '0.65rem 1rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', background: 'rgba(139, 92, 246, 0.08)' }}>
-                                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#c4b5fd', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                                    <Sparkles size={15} /> Posibles Transferencias Internas sin Vincular ({filteredSugerenciasEspejo.length})
-                                </div>
-                                <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                                    Emparejadas automáticamente por monto exacto, dirección opuesta y ventana de fechas (±5 días)
-                                </span>
-                            </div>
-                            <table style={{ minWidth: '940px', width: '100%', fontSize: '0.8rem' }}>
-                                <thead>
-                                    <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>Mov. Cuenta Actual</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>Mov. Espejo Detectado (Otra Cuenta)</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>Motivo / Confianza</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase' }}>Monto</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase' }}>Acción</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredSugerenciasEspejo.map((sug, idx) => (
-                                        <tr key={`${sug.movimiento_local_id}-${sug.movimiento_contraparte_id}-${idx}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                            <td style={{ padding: '0.45rem 0.5rem' }}>
-                                                <div style={{ fontWeight: 700 }}>
-                                                    {sug.movimiento_local_direccion} · {sug.movimiento_local_fecha_display} · #{sug.movimiento_local_documento || sug.movimiento_local_id}
-                                                </div>
-                                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{sug.movimiento_local_concepto}</div>
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem' }}>
-                                                <div style={{ fontWeight: 700, color: '#93c5fd' }}>
-                                                    {sug.contraparte_direccion} · {sug.banco_nombre} #{sug.numero_cuenta}
-                                                </div>
-                                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                                    {sug.empresa_nombre} · {sug.contraparte_fecha_display} · #{sug.contraparte_documento || sug.movimiento_contraparte_id}
-                                                    {sug.intercompany && <span style={{ marginLeft: '6px', color: '#c4b5fd', fontWeight: 700 }}>(Inter-Empresa)</span>}
-                                                </div>
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem' }}>
-                                                <span style={{
-                                                    padding: '0.12rem 0.4rem',
-                                                    borderRadius: '4px',
-                                                    fontSize: '0.68rem',
-                                                    fontWeight: 700,
-                                                    background: sug.confianza === 'ALTA' ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
-                                                    color: sug.confianza === 'ALTA' ? '#34d399' : '#fbbf24',
-                                                    marginRight: '6px'
-                                                }}>
-                                                    {sug.confianza}
-                                                </span>
-                                                <span style={{ color: 'var(--text-muted)' }}>{sug.motivo}</span>
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 800 }}>
-                                                ${formatMoney(sug.monto)}
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                                <button
-                                                    type="button"
-                                                    disabled={submitting}
-                                                    onClick={() => handleVincularEspejoExistente(sug)}
-                                                    className="btn-primary"
-                                                    style={{ height: '28px', padding: '0 0.7rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                                >
-                                                    <Link2 size={13} /> Vincular Transferencia
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-
-                    <div className="card glass table-responsive" style={{ padding: 0 }}>
-                        <div style={{ padding: '0.65rem 1rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                            <div style={{ fontSize: '0.82rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                                <ArrowRightLeft size={15} color="var(--primary)" /> Transferencias Internas Vinculadas ({filteredTransferenciasVinculadas.length})
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => navigateToBancosTarget(navigate, 'transferencias', currentCuenta ? {
-                                    empresaId: currentCuenta.empresa_codigo || currentCuenta.empresa_id,
-                                    cuentaId: currentCuenta.id,
-                                    numeroCuenta: currentCuenta.numero
-                                } : {})}
-                                className="btn-secondary"
-                                style={{ height: '28px', padding: '0 0.7rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                            >
-                                <Plus size={13} /> Nueva Transferencia
-                            </button>
-                        </div>
-                        <table style={{ minWidth: '960px', width: '100%', fontSize: '0.8rem' }}>
-                            <thead>
-                                <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>Correlativo / Ref</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>Fecha</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase' }}>Dir.</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>Cuenta Contraparte</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase' }}>Simetría</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase' }}>Monto</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase' }}>Acciones</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {filteredTransferenciasVinculadas.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                                            No hay transferencias internas vinculadas en el rango seleccionado.
-                                        </td>
-                                    </tr>
-                                ) : filteredTransferenciasVinculadas.map(t => (
-                                    <tr key={`${t.transfer_group_id}-${t.id}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                        <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: 700 }}>
-                                            <div>{t.transfer_group_id}</div>
-                                            {t.documento && t.documento !== t.transfer_group_id && (
-                                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Ref: {t.documento}</div>
-                                            )}
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
-                                            <div>{t.fecha_display}</div>
-                                            {t.fecha_aplicado_display && (
-                                                <div style={{ fontSize: '0.7rem', color: '#34d399' }}>Apl: {t.fecha_aplicado_display}</div>
-                                            )}
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                            <span style={{
-                                                padding: '0.12rem 0.45rem',
-                                                borderRadius: '4px',
-                                                fontSize: '0.7rem',
-                                                fontWeight: 700,
-                                                background: t.direccion === 'CARGO' ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.16)',
-                                                color: t.direccion === 'CARGO' ? '#fca5a5' : '#6ee7b7'
-                                            }}>
-                                                {t.direccion === 'CARGO' ? 'SALIDA (CARGO)' : 'ENTRADA (ABONO)'}
-                                            </span>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem' }}>
-                                            {t.transfer_contraparte ? (
-                                                <div>
-                                                    <div style={{ fontWeight: 600 }}>
-                                                        {t.transfer_contraparte.banco_nombre} #{t.transfer_contraparte.numero_cuenta}
-                                                    </div>
-                                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                                        {t.transfer_contraparte.empresa_nombre}
-                                                        {t.transfer_contraparte.intercompany && <span style={{ marginLeft: '5px', color: '#c4b5fd', fontWeight: 700 }}>(Inter-Empresa)</span>}
-                                                    </div>
-                                                </div>
-                                            ) : <span style={{ color: 'var(--text-muted)' }}>Contraparte no disponible</span>}
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                            <span style={{
-                                                padding: '0.15rem 0.45rem',
-                                                borderRadius: '4px',
-                                                fontSize: '0.7rem',
-                                                fontWeight: 700,
-                                                background: t.simetrica ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
-                                                color: t.simetrica ? '#34d399' : '#fbbf24'
-                                            }}>
-                                                {t.estado_simetria === 'AMBAS_CONCILIADAS' ? '✓ Ambas Conciliadas'
-                                                    : t.estado_simetria === 'FALTA_ACTUAL' ? '⏳ Falta Conciliar Aquí'
-                                                        : t.estado_simetria === 'FALTA_CONTRAPARTE' ? '◐ Falta Contraparte'
-                                                            : '⏳ Ambas Pendientes'}
-                                            </span>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 800, color: t.direccion === 'CARGO' ? '#ef4444' : '#10b981' }}>
-                                            ${formatMoney(t.monto)}
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                            <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-                                                {!t.conciliado && (
-                                                    <button
-                                                        type="button"
-                                                        disabled={submitting}
-                                                        onClick={() => handleConciliarSingle({ id: t.id, origen_tipo: 'MOV', documento: t.documento })}
-                                                        className="btn-primary"
-                                                        style={{ height: '26px', padding: '0 0.55rem', fontSize: '0.7rem', background: '#10b981' }}
-                                                    >
-                                                        Conciliar Aquí
-                                                    </button>
-                                                )}
-                                                {t.transfer_contraparte && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => navigateToBancosTarget(navigate, 'conciliacion', {
-                                                            empresaId: t.transfer_contraparte.empresa_codigo || t.transfer_contraparte.empresa_id,
-                                                            cuentaId: t.transfer_contraparte.cuenta_bancaria_id,
-                                                            numeroCuenta: t.transfer_contraparte.numero_cuenta
-                                                        })}
-                                                        className="btn-secondary"
-                                                        style={{ height: '26px', padding: '0 0.55rem', fontSize: '0.7rem' }}
-                                                    >
-                                                        Ver Contraparte
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            ) : activeTab === 'CRUCES' ? (
-                <div className="card glass table-responsive" style={{ padding: 0 }}>
-                    <table style={{ minWidth: '920px', width: '100%', fontSize: '0.8rem' }}>
-                        <thead>
-                            <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Cruce</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Tipo / Dir</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Aplicado</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Referencia / Concepto Banco</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Partidas Vinculadas</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Monto Total</th>
-                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Acciones</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {loadingCruces ? (
-                                <tr>
-                                    <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                                        Cargando cruces agrupados...
-                                    </td>
-                                </tr>
-                            ) : filteredCruces.length === 0 ? (
-                                <tr>
-                                    <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                                        No hay cruces agrupados activos para esta cuenta. Usa &ldquo;Cruce Agrupado&rdquo; en Pendientes o en el Importador de Extractos.
-                                    </td>
-                                </tr>
-                            ) : filteredCruces.map(c => {
-                                const libroIts = (c.items || []).filter(i => i.lado === 'LIBRO');
-                                const bancoIts = (c.items || []).filter(i => i.lado === 'BANCO');
-                                const isClosedCruce = Boolean(resumen.periodo_cerrado_hasta && c.fecha_aplicado_ymd && c.fecha_aplicado_ymd <= resumen.periodo_cerrado_hasta);
-                                return (
-                                    <tr key={c.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                        <td style={{ padding: '0.45rem 0.5rem', fontWeight: 700, fontFamily: 'monospace' }}>#{c.id}</td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                            <span style={{
-                                                padding: '0.15rem 0.45rem',
-                                                borderRadius: '4px',
-                                                fontSize: '0.72rem',
-                                                fontWeight: 700,
-                                                background: 'rgba(99, 102, 241, 0.18)',
-                                                color: '#a5b4fc'
-                                            }}>
-                                                {formatCruceTipoLabel(c.tipo_cruce)} · {c.direccion}
-                                            </span>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center', color: '#10b981', whiteSpace: 'nowrap' }}>
-                                            {c.fecha_aplicado_display || c.fecha_aplicado_ymd}
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem' }}>
-                                            <div style={{ fontWeight: 600 }}>{c.referencia_banco || 'Sin ref.'}</div>
-                                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                                {c.concepto_banco || c.notas || '-'}
-                                            </div>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem' }}>
-                                            <div>
-                                                <strong style={{ color: '#93c5fd' }}>Libros ({libroIts.length}):</strong>{' '}
-                                                {libroIts.map(it => `${it.origen_tipo}#${it.documento || it.entidad_id} ($${formatMoney(it.monto)})`).join(', ') || '-'}
-                                            </div>
-                                            <div style={{ color: 'var(--text-muted)' }}>
-                                                <strong style={{ color: '#6ee7b7' }}>Banco ({bancoIts.length}):</strong>{' '}
-                                                {bancoIts.map(it => `${it.origen_tipo}${it.documento ? `#${it.documento}` : ''} ($${formatMoney(it.monto)})`).join(', ') || '-'}
-                                            </div>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 800, whiteSpace: 'nowrap', color: c.direccion === 'CARGO' ? '#ef4444' : '#10b981' }}>
-                                            ${formatMoney(c.monto_total)}
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                            {isClosedCruce ? (
-                                                <span title="Período cerrado" style={{ color: 'var(--text-muted)' }}><Lock size={14} /></span>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    disabled={submitting}
-                                                    onClick={() => handleDesconciliarCruce(c.id)}
-                                                    className="btn-secondary"
-                                                    style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem', color: '#f87171', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                                >
-                                                    <Unlink size={13} /> Desconciliar
-                                                </button>
-                                            )}
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
+            {['CONTROL_PAGOS', 'TRANSFERENCIAS', 'CRUCES'].includes(activeTab) ? (
+                <ConciliacionSecondaryTabs
+                    activeTab={activeTab}
+                    filteredSugerenciasCP={filteredSugerenciasCP}
+                    filteredSugerenciasEspejo={filteredSugerenciasEspejo}
+                    filteredTransferenciasVinculadas={filteredTransferenciasVinculadas}
+                    filteredCruces={filteredCruces}
+                    loadingCruces={loadingCruces}
+                    resumen={resumen}
+                    submitting={submitting}
+                    onOpenReceiptLightbox={openReceiptLightbox}
+                    onVincularControlPago={handleVincularControlPago}
+                    onVincularEspejoExistente={handleVincularEspejoExistente}
+                    onConciliarSingle={handleConciliarSingle}
+                    onDesconciliarCruce={handleDesconciliarCruce}
+                    onNavigateNuevaTransferencia={() => navigateToBancosTarget(navigate, 'transferencias', currentCuenta ? {
+                        empresaId: currentCuenta.empresa_codigo || currentCuenta.empresa_id,
+                        cuentaId: currentCuenta.id,
+                        numeroCuenta: currentCuenta.numero
+                    } : {})}
+                    onNavigateVerContraparte={(cp) => navigateToBancosTarget(navigate, 'conciliacion', {
+                        empresaId: cp.empresa_codigo || cp.empresa_id,
+                        cuentaId: cp.cuenta_bancaria_id,
+                        numeroCuenta: cp.numero_cuenta
+                    })}
+                    formatMoney={formatMoney}
+                    formatCruceTipoLabel={formatCruceTipoLabel}
+                />
             ) : (
                 <div className="card glass table-responsive" style={{ padding: 0 }}>
                     <table style={{ minWidth: '950px', width: '100%', whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
@@ -4715,12 +4366,43 @@ export default function ConciliacionBancaria() {
                                                         )}
                                                         {canInlineEdit ? (
                                                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '4px' }}>
-                                                                <input
-                                                                    type="text"
+                                                                <ConceptoAutocomplete
                                                                     value={t.concepto_limpio ?? t.conceptoSugerido ?? ''}
+                                                                    onChange={(val) => updateExtractRowClassification(idx, { concepto_limpio: val })}
+                                                                    onSelectMeta={(item) => {
+                                                                        if (!item) return;
+                                                                        const patch = {};
+                                                                        if (item.cod_cta && !String(t.cod_cta || '').trim()) {
+                                                                            patch.cod_cta = item.cod_cta;
+                                                                        }
+                                                                        if (!t.tipo_remesa_id && (item.tipo_remesa_id || item.tipo_remesa_codigo)) {
+                                                                            const matchedTr = tiposRemesasCuenta.find(r =>
+                                                                                (item.tipo_remesa_id && String(r.id) === String(item.tipo_remesa_id)) ||
+                                                                                (item.tipo_remesa_codigo && String(r.codigo || r.id).toUpperCase() === String(item.tipo_remesa_codigo).toUpperCase())
+                                                                            );
+                                                                            if (matchedTr) {
+                                                                                patch.tipo_remesa_id = matchedTr.id || null;
+                                                                                patch.tipo_remesa_codigo = matchedTr.codigo || matchedTr.id;
+                                                                            } else if (item.tipo_remesa_id) {
+                                                                                patch.tipo_remesa_id = item.tipo_remesa_id;
+                                                                                if (item.tipo_remesa_codigo) patch.tipo_remesa_codigo = item.tipo_remesa_codigo;
+                                                                            }
+                                                                        }
+                                                                        if (Object.keys(patch).length > 0) {
+                                                                            updateExtractRowClassification(idx, patch);
+                                                                        }
+                                                                    }}
+                                                                    context={{
+                                                                        cuenta_bancaria_id: selectedCuentaId || currentCuenta?.id,
+                                                                        empresa_id: currentCuenta?.empresa_id || cuentaInfo?.empresa_id,
+                                                                        banco_codigo: currentCuenta?.banco_codigo || cuentaInfo?.banco_codigo,
+                                                                        signo: t.tipo === 'ABONO' ? 'ABONO' : 'CARGO',
+                                                                        monto: t.monto !== undefined && t.monto !== null ? Number(t.monto) : undefined,
+                                                                        concepto_banco: t.descripcion || undefined
+                                                                    }}
                                                                     placeholder="Concepto limpio..."
-                                                                    onChange={e => updateExtractRowClassification(idx, { concepto_limpio: e.target.value.toUpperCase() })}
-                                                                    style={{ flex: '2 1 140px', height: '26px', fontSize: '0.72rem', padding: '0 0.4rem', textTransform: 'uppercase' }}
+                                                                    wrapperStyle={{ flex: '2 1 140px', width: 'auto', minWidth: '140px' }}
+                                                                    inputStyle={{ height: '26px', fontSize: '0.72rem', padding: '0 0.4rem' }}
                                                                 />
                                                                 <input
                                                                     type="text"
@@ -4908,161 +4590,24 @@ export default function ConciliacionBancaria() {
             </Modal>
 
             {/* ── MODAL 2: VISOR DE DETALLE DE DOCUMENTO ── */}
-            <Modal
+            <DocumentDetailModal
                 open={showDetailModal}
                 onClose={() => setShowDetailModal(false)}
-                title={`Detalle de ${selectedItem?.origen_tipo === 'CK' ? 'Cheque' : 'Movimiento Bancario'}`}
-                size="md"
-            >
-                {selectedItem && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', fontSize: '0.88rem' }}>
-                        <div className="form-grid form-grid-2">
-                            <div>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Tipo de Documento:</span>
-                                <div style={{ fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.15rem' }}>
-                                    {renderTipoBadge(selectedItem.tipo, selectedItem.tipo_remesa_descripcion)}
-                                    <span>
-                                        {selectedItem.origen_tipo === 'CK'
-                                            ? 'Cheque'
-                                            : (selectedItem.tipo_remesa_descripcion || getTipoRemesaBadgeMeta(selectedItem.tipo).label)}
-                                    </span>
-                                </div>
-                            </div>
-                            <div>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Número Documento / Cheque:</span>
-                                <div style={{ fontWeight: 'bold', fontFamily: 'monospace' }}>{selectedItem.documento || 'N/A'}</div>
-                            </div>
-                            <div>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Fecha de Emisión:</span>
-                                <div>{selectedItem.fecha_display || '-'}</div>
-                            </div>
-                            <div>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Fecha Aplicado / Conciliado:</span>
-                                <div style={{ color: selectedItem.fecha_aplicado ? '#10b981' : '#f59e0b', fontWeight: '600' }}>
-                                    {selectedItem.fecha_aplicado_display || 'Pendiente en Tránsito'}
-                                </div>
-                            </div>
-                            <div>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Monto:</span>
-                                <div style={{ fontSize: '1.05rem', fontWeight: '800', color: 'var(--primary)' }}>
-                                    ${formatMoney(selectedItem.monto_display || selectedItem.monto)}
-                                </div>
-                            </div>
-                            <div>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Número de Partida / Cód. Cta:</span>
-                                <div>{selectedItem.num_partida || 'Sin partida'}{selectedItem.cod_cta ? ` · Cta: ${selectedItem.cod_cta}` : ''}</div>
-                            </div>
-                        </div>
-
-                        {selectedItem.origen_tipo === 'CK' && selectedItem.dias_circulacion !== undefined && selectedItem.dias_circulacion !== null && (
-                            <div style={{
-                                padding: '0.55rem 0.75rem',
-                                borderRadius: 'var(--border-radius)',
-                                background: getAgingBadgeMeta(selectedItem).bg,
-                                border: `1px solid ${getAgingBadgeMeta(selectedItem).border}`,
-                                color: getAgingBadgeMeta(selectedItem).color,
-                                fontSize: '0.8rem',
-                                fontWeight: 700,
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                flexWrap: 'wrap',
-                                gap: '0.5rem'
-                            }}>
-                                <span>Antigüedad en Circulación: {selectedItem.dias_circulacion} días</span>
-                                <span>{selectedItem.label || getAgingBadgeMeta(selectedItem).text}</span>
-                            </div>
-                        )}
-
-                        {selectedItem.cruce_id && (
-                            <div style={{ padding: '0.5rem 0.75rem', borderRadius: 'var(--border-radius)', background: 'rgba(99, 102, 241, 0.14)', border: '1px solid rgba(99, 102, 241, 0.35)', fontSize: '0.8rem', color: '#a5b4fc' }}>
-                                Vinculado al <strong>Cruce Agrupado #{selectedItem.cruce_id}</strong> ({formatCruceTipoLabel(selectedItem.cruce_tipo)})
-                            </div>
-                        )}
-
-                        {selectedItem.es_transferencia_interna && (
-                            <div style={{
-                                padding: '0.65rem 0.85rem',
-                                borderRadius: 'var(--border-radius)',
-                                background: 'rgba(139, 92, 246, 0.12)',
-                                border: '1px solid rgba(139, 92, 246, 0.35)',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '0.45rem',
-                                fontSize: '0.8rem'
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem', color: '#c4b5fd', fontWeight: 700 }}>
-                                    <span>⇄ Transferencia Interna · {selectedItem.transfer_group_id}</span>
-                                    {selectedItem.transfer_contraparte && (
-                                        <span style={{ color: selectedItem.transfer_contraparte.conciliado ? '#34d399' : '#fbbf24' }}>
-                                            {selectedItem.transfer_contraparte.conciliado
-                                                ? `Contraparte Conciliada (${selectedItem.transfer_contraparte.fecha_aplicado_display || ''})`
-                                                : 'Contraparte Pendiente en Tránsito'}
-                                        </span>
-                                    )}
-                                </div>
-                                {selectedItem.transfer_contraparte ? (
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                                        <div>
-                                            <div style={{ fontWeight: 600 }}>
-                                                {selectedItem.transfer_contraparte.banco_nombre} #{selectedItem.transfer_contraparte.numero_cuenta} ({selectedItem.transfer_contraparte.cuenta_nombre})
-                                            </div>
-                                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                                                {selectedItem.transfer_contraparte.empresa_nombre} · {selectedItem.transfer_contraparte.direccion}
-                                            </div>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setShowDetailModal(false);
-                                                navigateToBancosTarget(navigate, 'conciliacion', {
-                                                    empresaId: selectedItem.transfer_contraparte.empresa_codigo || selectedItem.transfer_contraparte.empresa_id,
-                                                    cuentaId: selectedItem.transfer_contraparte.cuenta_bancaria_id,
-                                                    numeroCuenta: selectedItem.transfer_contraparte.numero_cuenta
-                                                });
-                                            }}
-                                            className="btn-secondary"
-                                            style={{ height: '30px', padding: '0 0.7rem', fontSize: '0.75rem' }}
-                                        >
-                                            Ir a Conciliación Contraparte
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>
-                                        No se encontró la contraparte activa para el grupo {selectedItem.transfer_group_id}.
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {selectedItem.beneficiario && (
-                            <div>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Beneficiario:</span>
-                                <div style={{ fontWeight: '600' }}>{selectedItem.beneficiario}</div>
-                            </div>
-                        )}
-
-                        <div>
-                            <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Concepto / Descripción:</span>
-                            <div style={{ background: 'rgba(255,255,255,0.05)', padding: '0.6rem', borderRadius: 'var(--border-radius)' }}>
-                                {selectedItem.concepto || '-'}
-                            </div>
-                        </div>
-
-                        {selectedItem.origen_tipo === 'MOV' && (selectedItem.comprobantes_count > 0 || selectedItem.comprobante_url || selectedItem.signed_url) && (
-                            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                                <button
-                                    type="button"
-                                    onClick={() => openReceiptLightbox(selectedItem, 0, 'Movimiento Bancario')}
-                                    className="btn-primary"
-                                    style={{ height: '36px', display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
-                                >
-                                    <Paperclip size={15} /> Ver Comprobantes ({selectedItem.comprobantes_count || selectedItem.comprobantes?.length || 1})
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                )}
-            </Modal>
+                selectedItem={selectedItem}
+                renderTipoBadge={renderTipoBadge}
+                formatMoney={formatMoney}
+                getAgingBadgeMeta={getAgingBadgeMeta}
+                formatCruceTipoLabel={formatCruceTipoLabel}
+                onNavigateContraparte={(cp) => {
+                    setShowDetailModal(false);
+                    navigateToBancosTarget(navigate, 'conciliacion', {
+                        empresaId: cp.empresa_codigo || cp.empresa_id,
+                        cuentaId: cp.cuenta_bancaria_id,
+                        numeroCuenta: cp.numero_cuenta
+                    });
+                }}
+                onOpenComprobantes={() => openReceiptLightbox(selectedItem, 0, 'Movimiento Bancario')}
+            />
 
             {/* ── MODAL 3: EDICIÓN DE MOVIMIENTO / CHEQUE ── */}
             <Modal
@@ -5213,11 +4758,47 @@ export default function ConciliacionBancaria() {
 
                     <div>
                         <label style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Concepto:</label>
-                        <input
-                            type="text"
+                        <ConceptoAutocomplete
                             value={editFormData.concepto}
-                            onChange={e => setEditFormData({ ...editFormData, concepto: e.target.value.toUpperCase() })}
-                            style={{ width: '100%', height: '38px', textTransform: 'uppercase' }}
+                            onChange={(val) => setEditFormData(prev => ({ ...prev, concepto: val }))}
+                            onSelectMeta={(item) => {
+                                if (!item || selectedItem?.origen_tipo === 'CK') return;
+                                setEditFormData(prev => {
+                                    const next = { ...prev };
+                                    if (item.cod_cta && !String(prev.cod_cta || '').trim()) {
+                                        next.cod_cta = item.cod_cta;
+                                    }
+                                    const isInternalTransfer = Boolean(selectedItem?.es_transferencia_interna || selectedItem?.transfer_group_id);
+                                    if (!isInternalTransfer && !String(prev.tipo_remesa_id || '').trim() && (item.tipo_remesa_id || item.tipo_remesa_codigo)) {
+                                        const matched = editTipoRemesaOptions.find(o =>
+                                            (item.tipo_remesa_id && String(o.id) === String(item.tipo_remesa_id)) ||
+                                            (item.tipo_remesa_codigo && String(o.codigo || '').trim().toUpperCase() === String(item.tipo_remesa_codigo).trim().toUpperCase())
+                                        );
+                                        if (matched) {
+                                            const nextCod = matched.codigo ? String(matched.codigo).trim().toUpperCase() : '';
+                                            const optDir = getTipoRemesaDirection(nextCod, matched.descripcion || '');
+                                            const canFlipDir = permFlags.can_edit_monto || optDir === prev.originalTipo || optDir === 'NEUTRAL';
+                                            if (canFlipDir) {
+                                                next.tipo_remesa_id = matched.id ? String(matched.id) : '';
+                                                next.tipo_remesa_codigo = nextCod;
+                                                if (optDir === 'ABONO' || optDir === 'CARGO') {
+                                                    next.tipo = optDir;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    return next;
+                                });
+                            }}
+                            context={{
+                                cuenta_bancaria_id: selectedCuentaId || currentCuenta?.id,
+                                empresa_id: currentCuenta?.empresa_id || cuentaInfo?.empresa_id,
+                                banco_codigo: currentCuenta?.banco_codigo || cuentaInfo?.banco_codigo,
+                                signo: selectedItem?.origen_tipo === 'CK' ? 'CARGO' : (editFormData.tipo || 'ABONO'),
+                                monto: editFormData.monto !== undefined && editFormData.monto !== '' ? Number(editFormData.monto) : undefined,
+                                concepto_banco: selectedItem?.concepto || undefined
+                            }}
+                            inputStyle={{ height: '38px' }}
                             required
                         />
                     </div>
@@ -5356,1378 +4937,142 @@ export default function ConciliacionBancaria() {
             </Modal>
 
             {/* ── MODAL 4: CONFIRMAR Y GUARDAR VALIDACIÓN / CIERRE DE PERÍODO ── */}
-            <Modal
+            <ValidarSaldoModal
                 open={showValidationModal}
                 onClose={() => setShowValidationModal(false)}
-                title="Procesar y Guardar Validación de Saldo"
-                size="md"
-            >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                    <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-muted)' }}>
-                        Se recalculará y registrará en servidor la instantánea oficial para <strong>{cuentaInfo?.banco_nombre} - {cuentaInfo?.numero}</strong> al corte <strong>{hasta}</strong>.
-                    </p>
-
-                    <div className="card glass" style={{ padding: '0.85rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.84rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Saldo Banco Real (Manual):</span>
-                            <strong>{formatSignedMoney(saldoBancoActual)}</strong>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Saldo Chequera (CK):</span>
-                            <span>{formatSignedMoney(saldoChequeraActual)}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-                            <span>(−) Abonos en Tránsito:</span>
-                            <span>{formatSignedMoney(abonosEnTransito)}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-                            <span>(+) Cheques y Cargos en Tránsito:</span>
-                            <span>{formatSignedMoney(cargosChequesEnTransito)}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: '0.4rem' }}>
-                            <span>Saldo Banco (Sistema / Conciliado):</span>
-                            <strong>{formatSignedMoney(saldoConciliadoLibros)}</strong>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: esDiferenciaCero ? '#10b981' : '#ef4444', fontWeight: 'bold' }}>
-                            <span>Diferencia (Real − Sistema):</span>
-                            <span>{formatSignedMoney(diferenciaActual)}</span>
-                        </div>
-                    </div>
-
-                    <div>
-                        <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>Notas de Validación:</label>
-                        <input
-                            type="text"
-                            value={notasValidacion}
-                            onChange={e => setNotasValidacion(e.target.value)}
-                            placeholder="Observaciones del cierre..."
-                            style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                        />
-                    </div>
-
-                    {permFlags.can_close_periodo && (
-                        <div style={{ background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.25)', padding: '0.7rem', borderRadius: 'var(--border-radius)', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.82rem', cursor: 'pointer', userSelect: 'none' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={cerrarPeriodoCheck}
-                                    onChange={e => setCerrarPeriodoCheck(e.target.checked)}
-                                    style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                                />
-                                <span><strong>Cerrar período de conciliación al {hasta}</strong> (bloquea cambios retroactivos sin autorización)</span>
-                            </label>
-                            {cerrarPeriodoCheck && !esDiferenciaCero && (
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', color: '#fbbf24', cursor: 'pointer', userSelect: 'none' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={confirmarConDiferencia}
-                                        onChange={e => setConfirmarConDiferencia(e.target.checked)}
-                                        style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                                    />
-                                    <span>Confirmo explícitamente cerrar este corte con una diferencia de ${formatMoney(diferenciaActual)}</span>
-                                </label>
-                            )}
-                        </div>
-                    )}
-
-                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
-                        <button onClick={() => setShowValidationModal(false)} className="btn-secondary" style={{ flex: '1 1 120px' }} disabled={submitting}>
-                            Cancelar
-                        </button>
-                        <button onClick={handleGuardarValidacion} disabled={submitting} className="btn-primary" style={{ flex: '2 1 160px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                            <Check size={16} /> {submitting ? 'Guardando...' : (cerrarPeriodoCheck ? 'Validar y Cerrar Período' : 'Confirmar Validación')}
-                        </button>
-                    </div>
-                </div>
-            </Modal>
+                cuentaInfo={cuentaInfo}
+                hasta={hasta}
+                saldoBancoActual={saldoBancoActual}
+                saldoChequeraActual={saldoChequeraActual}
+                abonosEnTransito={abonosEnTransito}
+                cargosChequesEnTransito={cargosChequesEnTransito}
+                saldoConciliadoLibros={saldoConciliadoLibros}
+                diferenciaActual={diferenciaActual}
+                esDiferenciaCero={esDiferenciaCero}
+                notasValidacion={notasValidacion}
+                setNotasValidacion={setNotasValidacion}
+                permFlags={permFlags}
+                cerrarPeriodoCheck={cerrarPeriodoCheck}
+                setCerrarPeriodoCheck={setCerrarPeriodoCheck}
+                confirmarConDiferencia={confirmarConDiferencia}
+                setConfirmarConDiferencia={setConfirmarConDiferencia}
+                submitting={submitting}
+                onConfirm={handleGuardarValidacion}
+                formatMoney={formatMoney}
+                formatSignedMoney={formatSignedMoney}
+            />
 
             {/* ── MODAL 5: ASIGNAR / CREAR MOVIMIENTO EN CONCILIACIÓN (+) ── */}
-            <Modal
+            <AssignMovementModal
                 open={showAssignModal}
                 onClose={() => setShowAssignModal(false)}
-                title={assignTargetRow ? 'Asignar / Crear Movimiento en Conciliación' : 'Nuevo Movimiento Bancario'}
-                size="lg"
-            >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    {assignTargetRow && (
-                        <div style={{
-                            background: 'rgba(37, 99, 235, 0.08)',
-                            border: '1px solid rgba(37, 99, 235, 0.25)',
-                            borderRadius: 'var(--border-radius)',
-                            padding: '0.75rem 1rem',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '0.4rem',
-                            fontSize: '0.84rem'
-                        }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                                <div>
-                                    <span style={{ color: 'var(--text-muted)' }}>Fecha:</span> <strong>{assignTargetRow.fecha}</strong>
-                                    <span style={{ margin: '0 8px', opacity: 0.4 }}>|</span>
-                                    <span style={{ color: 'var(--text-muted)' }}>Documento:</span> <strong style={{ fontFamily: 'monospace' }}>{assignTargetRow.documento || 'Sin doc'}</strong>
-                                </div>
-                                <div style={{ fontSize: '1.05rem', fontWeight: '800', color: assignTargetRow.tipo === 'CARGO' ? '#ef4444' : '#10b981' }}>
-                                    ${formatMoney(assignTargetRow.monto)}
-                                </div>
-                            </div>
-                            <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-                                Descripción Extracto: <span style={{ color: 'var(--text)', fontWeight: '500' }}>{assignTargetRow.descripcion}</span>
-                            </div>
-                        </div>
-                    )}
+                assignTargetRow={assignTargetRow}
+                assignTab={assignTab}
+                setAssignTab={setAssignTab}
+                pendientesCount={pendientes.length}
+                assignFormData={assignFormData}
+                setAssignFormData={setAssignFormData}
+                opcionesTipoRemesa={opcionesTipoRemesa}
+                isTransferRemesaCode={isTransferRemesaCode}
+                detectCounterpartAccountFromText={detectCounterpartAccountFromText}
+                cuentas={cuentas}
+                empresas={empresas}
+                selectedCuentaId={selectedCuentaId}
+                currentCuenta={currentCuenta}
+                cuentaInfo={cuentaInfo}
+                todayStr={todayStr}
+                submitting={submitting}
+                onSubmitCreate={handleSaveAssignCreate}
+                linkSearchTerm={linkSearchTerm}
+                setLinkSearchTerm={setLinkSearchTerm}
+                filteredPendientesForLink={filteredPendientesForLink}
+                onLinkPending={handleSaveAssignLink}
+                renderTipoBadge={renderTipoBadge}
+                formatMoney={formatMoney}
+            />
 
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
-                        <button
-                            type="button"
-                            onClick={() => setAssignTab('CREAR')}
-                            className={assignTab === 'CREAR' ? 'btn-primary' : 'btn-secondary'}
-                            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 1rem', fontSize: '0.82rem', fontWeight: '600' }}
-                        >
-                            <Plus size={15} /> Crear Nuevo Movimiento
-                        </button>
-                        {assignTargetRow && (
-                            <button
-                                type="button"
-                                onClick={() => setAssignTab('VINCULAR')}
-                                className={assignTab === 'VINCULAR' ? 'btn-primary' : 'btn-secondary'}
-                                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 1rem', fontSize: '0.82rem', fontWeight: '600' }}
-                            >
-                                <Link2 size={15} /> Vincular a Pendiente Existente ({pendientes.length})
-                            </button>
-                        )}
-                    </div>
-
-                    {assignTab === 'CREAR' && (
-                        <form onSubmit={handleSaveAssignCreate} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                            <div>
-                                <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.3rem', display: 'block' }}>Tipo de Operación:</label>
-                                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
-                                        onClick={() => setAssignFormData(prev => ({ ...prev, tipo: 'CARGO' }))}
-                                        className={assignFormData.tipo === 'CARGO' ? 'btn-primary' : 'btn-secondary'}
-                                        style={{
-                                            flex: '1 1 140px',
-                                            height: '36px',
-                                            background: assignFormData.tipo === 'CARGO' ? '#dc2626' : undefined,
-                                            color: '#fff',
-                                            fontWeight: '700',
-                                            fontSize: '0.82rem'
-                                        }}
-                                    >
-                                        CARGO / Salida (Débito)
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setAssignFormData(prev => ({ ...prev, tipo: 'ABONO' }))}
-                                        className={assignFormData.tipo === 'ABONO' ? 'btn-primary' : 'btn-secondary'}
-                                        style={{
-                                            flex: '1 1 140px',
-                                            height: '36px',
-                                            background: assignFormData.tipo === 'ABONO' ? '#10b981' : undefined,
-                                            color: '#fff',
-                                            fontWeight: '700',
-                                            fontSize: '0.82rem'
-                                        }}
-                                    >
-                                        ABONO / Entrada (Crédito)
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="form-grid form-grid-2" style={{ gap: '0.75rem' }}>
-                                <div>
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Tipo Documento / Remesa:</label>
-                                    <select
-                                        value={assignFormData.tipo_remesa_codigo}
-                                        onChange={e => {
-                                            const cod = e.target.value;
-                                            const tr = opcionesTipoRemesa.find(o => String(o.codigo || o.id) === String(cod));
-                                            const isTr = isTransferRemesaCode(cod);
-                                            setAssignFormData(prev => {
-                                                let nextCpId = prev.cuenta_contraparte_id;
-                                                if (isTr && !nextCpId) {
-                                                    const autoMatch = detectCounterpartAccountFromText(
-                                                        prev.concepto || assignTargetRow?.descripcion || '',
-                                                        cuentas,
-                                                        selectedCuentaId
-                                                    );
-                                                    if (autoMatch?.id) nextCpId = String(autoMatch.id);
-                                                }
-                                                return {
-                                                    ...prev,
-                                                    tipo_remesa_codigo: cod,
-                                                    tipo_remesa_id: tr?.id || null,
-                                                    es_transferencia_interna: isTr,
-                                                    cuenta_contraparte_id: nextCpId
-                                                };
-                                            });
-                                        }}
-                                        style={{ width: '100%', height: '36px', borderRadius: 'var(--border-radius)', fontSize: '0.825rem' }}
-                                    >
-                                        {opcionesTipoRemesa.map(tr => (
-                                            <option key={tr.codigo || tr.id} value={tr.codigo || tr.id}>
-                                                {tr.option_label || `${tr.codigo || tr.id} - ${tr.descripcion}`}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>No. Documento / Cheque:</label>
-                                    <input
-                                        type="text"
-                                        value={assignFormData.documento}
-                                        onChange={e => setAssignFormData({ ...assignFormData, documento: e.target.value.toUpperCase() })}
-                                        placeholder="Ej: 4165523"
-                                        style={{ width: '100%', height: '36px', textTransform: 'uppercase', fontFamily: 'monospace', fontSize: '0.825rem' }}
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Fecha Emisión:</label>
-                                    <input
-                                        type="date"
-                                        value={assignFormData.fecha}
-                                        onChange={e => setAssignFormData({ ...assignFormData, fecha: e.target.value })}
-                                        style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                        required
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Fecha Aplicado / Conciliación:</label>
-                                    <input
-                                        type="date"
-                                        value={assignFormData.fecha_aplicado}
-                                        onChange={e => setAssignFormData({ ...assignFormData, fecha_aplicado: e.target.value })}
-                                        disabled={!assignFormData.aplicar_inmediatamente}
-                                        style={{ width: '100%', height: '36px', opacity: assignFormData.aplicar_inmediatamente ? 1 : 0.5, fontSize: '0.825rem' }}
-                                        required={assignFormData.aplicar_inmediatamente}
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Código Cuenta Contable (opcional):</label>
-                                    <input
-                                        type="text"
-                                        value={assignFormData.cod_cta || ''}
-                                        onChange={e => setAssignFormData({ ...assignFormData, cod_cta: e.target.value })}
-                                        placeholder="Ej: 1102-01"
-                                        style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>No. Partida (opcional):</label>
-                                    <input
-                                        type="text"
-                                        value={assignFormData.num_partida || ''}
-                                        onChange={e => setAssignFormData({ ...assignFormData, num_partida: e.target.value })}
-                                        placeholder="Ej: P-2026-01"
-                                        style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                    />
-                                </div>
-
-                                <div className="span-2">
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Monto ($):</label>
-                                    <input
-                                        type="number"
-                                        step="0.01"
-                                        value={assignFormData.monto}
-                                        onChange={e => setAssignFormData({ ...assignFormData, monto: e.target.value })}
-                                        placeholder="0.00"
-                                        style={{ width: '100%', height: '38px', fontWeight: 'bold', fontSize: '1rem' }}
-                                        required
-                                    />
-                                </div>
-
-                                <div className="span-2">
-                                    <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.25rem', display: 'block' }}>Concepto / Descripción:</label>
-                                    <input
-                                        type="text"
-                                        value={assignFormData.concepto}
-                                        onChange={e => setAssignFormData({ ...assignFormData, concepto: e.target.value.toUpperCase() })}
-                                        placeholder="Descripción del movimiento..."
-                                        style={{ width: '100%', height: '36px', textTransform: 'uppercase', fontSize: '0.825rem' }}
-                                        required
-                                    />
-                                </div>
-                            </div>
-
-                            {isTransferRemesaCode(assignFormData.tipo_remesa_codigo) && (() => {
-                                const cpAccountsFiltered = sortCuentas(
-                                    cuentas.filter(c =>
-                                        String(c.id) !== String(selectedCuentaId) &&
-                                        (!assignFormData.empresa_contraparte_filter || String(c.empresa_codigo || c.empresa_id) === String(assignFormData.empresa_contraparte_filter))
-                                    )
-                                );
-                                const selectedCpAcc = cuentas.find(c => String(c.id) === String(assignFormData.cuenta_contraparte_id));
-                                const currentAccObj = cuentas.find(c => String(c.id) === String(selectedCuentaId));
-                                const isIntercompany = Boolean(
-                                    selectedCpAcc && currentAccObj &&
-                                    Number(selectedCpAcc.empresa_id) !== Number(currentAccObj.empresa_id)
-                                );
-                                const originAcc = assignFormData.tipo === 'CARGO' ? currentAccObj : selectedCpAcc;
-                                const destAcc = assignFormData.tipo === 'CARGO' ? selectedCpAcc : currentAccObj;
-                                const hasValidEspejo = Boolean(
-                                    assignFormData.movimiento_espejo_id &&
-                                    assignTargetRow?.transferencia_interna_detectada?.cuenta_contraparte_id &&
-                                    String(assignFormData.cuenta_contraparte_id) === String(assignTargetRow.transferencia_interna_detectada.cuenta_contraparte_id)
-                                );
-
-                                return (
-                                    <div style={{
-                                        padding: '0.75rem 0.9rem',
-                                        borderRadius: 'var(--border-radius)',
-                                        background: 'rgba(139, 92, 246, 0.08)',
-                                        border: '1px solid rgba(139, 92, 246, 0.35)',
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        gap: '0.7rem'
-                                    }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 700, color: '#ddd6fe', cursor: 'pointer', userSelect: 'none' }}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={Boolean(assignFormData.es_transferencia_interna)}
-                                                    onChange={e => setAssignFormData(prev => ({ ...prev, es_transferencia_interna: e.target.checked }))}
-                                                    style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                                                />
-                                                <ArrowRightLeft size={14} color="#c4b5fd" />
-                                                <span>Transferencia entre cuentas internas (vincular cuenta destino / origen)</span>
-                                            </label>
-                                            {assignFormData.es_transferencia_interna && isIntercompany && (
-                                                <span style={{
-                                                    fontSize: '0.72rem',
-                                                    padding: '0.15rem 0.45rem',
-                                                    borderRadius: '4px',
-                                                    fontWeight: 700,
-                                                    background: 'rgba(59, 130, 246, 0.2)',
-                                                    color: '#93c5fd',
-                                                    border: '1px solid rgba(59, 130, 246, 0.4)'
-                                                }}>
-                                                    Inter-Empresa
-                                                </span>
-                                            )}
-                                        </div>
-
-                                        {assignFormData.es_transferencia_interna && (
-                                            <>
-                                                <div style={{
-                                                    padding: '0.45rem 0.65rem',
-                                                    borderRadius: '6px',
-                                                    background: 'rgba(15, 23, 42, 0.45)',
-                                                    border: '1px solid rgba(255,255,255,0.08)',
-                                                    display: 'flex',
-                                                    flexWrap: 'wrap',
-                                                    alignItems: 'center',
-                                                    gap: '0.45rem 0.75rem',
-                                                    fontSize: '0.76rem'
-                                                }}>
-                                                    <span style={{ color: '#f87171', fontWeight: 700 }}>
-                                                        Origen (Débito −): {originAcc ? `${originAcc.banco_nombre || ''} #${originAcc.numero}` : 'Seleccione cuenta origen'}
-                                                    </span>
-                                                    <span style={{ color: '#c4b5fd', fontWeight: 700 }}>→</span>
-                                                    <span style={{ color: '#34d399', fontWeight: 700 }}>
-                                                        Destino (Crédito +): {destAcc ? `${destAcc.banco_nombre || ''} #${destAcc.numero}` : 'Seleccione cuenta destino'}
-                                                    </span>
-                                                </div>
-
-                                                {hasValidEspejo && (
-                                                    <div style={{
-                                                        padding: '0.45rem 0.65rem',
-                                                        borderRadius: '6px',
-                                                        background: 'rgba(124, 58, 237, 0.14)',
-                                                        border: '1px solid rgba(167, 139, 250, 0.35)',
-                                                        display: 'flex',
-                                                        justifyContent: 'space-between',
-                                                        alignItems: 'center',
-                                                        flexWrap: 'wrap',
-                                                        gap: '0.5rem',
-                                                        fontSize: '0.75rem'
-                                                    }}>
-                                                        <span style={{ color: '#ede9fe' }}>
-                                                            Se detectó movimiento espejo #{assignFormData.movimiento_espejo_id} ({assignTargetRow?.transferencia_interna_detectada?.movimiento_espejo_fecha || ''}) en esta cuenta contraparte.
-                                                        </span>
-                                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', userSelect: 'none', fontWeight: 600 }}>
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={Boolean(assignFormData.usar_espejo_existente)}
-                                                                onChange={e => setAssignFormData(prev => ({ ...prev, usar_espejo_existente: e.target.checked }))}
-                                                                style={{ width: '16px', height: '16px' }}
-                                                            />
-                                                            <span>Vincular con espejo existente</span>
-                                                        </label>
-                                                    </div>
-                                                )}
-
-                                                <div className="form-grid form-grid-2" style={{ gap: '0.7rem' }}>
-                                                    <div>
-                                                        <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
-                                                            Empresa {assignFormData.tipo === 'CARGO' ? 'Destino' : 'Origen'} (filtro):
-                                                        </label>
-                                                        <select
-                                                            value={assignFormData.empresa_contraparte_filter || ''}
-                                                            onChange={e => setAssignFormData(prev => ({ ...prev, empresa_contraparte_filter: e.target.value }))}
-                                                            style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                                        >
-                                                            <option value="">Todas las empresas</option>
-                                                            {empresas.map(emp => (
-                                                                <option key={emp.id || emp.codigo} value={emp.codigo || emp.id}>
-                                                                    {emp.nombre}
-                                                                </option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
-
-                                                    <div>
-                                                        <label style={{ fontSize: '0.76rem', color: assignFormData.tipo === 'CARGO' ? '#34d399' : '#f87171', fontWeight: 700, marginBottom: '0.2rem', display: 'block' }}>
-                                                            {assignFormData.tipo === 'CARGO' ? 'Cuenta Destino (Acreditar +) *:' : 'Cuenta Origen (Debitar −) *:'}
-                                                        </label>
-                                                        <select
-                                                            required
-                                                            value={assignFormData.cuenta_contraparte_id || ''}
-                                                            onChange={e => setAssignFormData(prev => ({ ...prev, cuenta_contraparte_id: e.target.value }))}
-                                                            style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                                        >
-                                                            <option value="">
-                                                                {assignFormData.tipo === 'CARGO' ? 'Seleccione cuenta destino...' : 'Seleccione cuenta origen...'}
-                                                            </option>
-                                                            {cpAccountsFiltered.map(c => (
-                                                                <option key={c.id} value={c.id}>
-                                                                    {formatCuentaLabel(c)}
-                                                                </option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
-
-                                                    {!(assignFormData.usar_espejo_existente && hasValidEspejo) && (
-                                                        <>
-                                                            <div>
-                                                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
-                                                                    Referencia Contraparte (opcional):
-                                                                </label>
-                                                                <input
-                                                                    type="text"
-                                                                    value={assignFormData.documento_contraparte || ''}
-                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, documento_contraparte: e.target.value.toUpperCase() }))}
-                                                                    placeholder={assignFormData.documento ? `Por defecto: ${assignFormData.documento}` : 'Igual que Doc principal'}
-                                                                    style={{ width: '100%', height: '36px', fontFamily: 'monospace', textTransform: 'uppercase', fontSize: '0.825rem' }}
-                                                                />
-                                                            </div>
-
-                                                            <div>
-                                                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
-                                                                    Correlativo Transferencia TFB (opcional):
-                                                                </label>
-                                                                <input
-                                                                    type="text"
-                                                                    value={assignFormData.codigo_transferencia || ''}
-                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, codigo_transferencia: e.target.value.toUpperCase() }))}
-                                                                    placeholder="Automático (TFB...)"
-                                                                    style={{ width: '100%', height: '36px', fontFamily: 'monospace', textTransform: 'uppercase', fontSize: '0.825rem' }}
-                                                                />
-                                                            </div>
-
-                                                            <div className="span-2">
-                                                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.2rem', display: 'block' }}>
-                                                                    Concepto en Cuenta {assignFormData.tipo === 'CARGO' ? 'Destino' : 'Origen'} (opcional):
-                                                                </label>
-                                                                <input
-                                                                    type="text"
-                                                                    value={assignFormData.concepto_contraparte || ''}
-                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, concepto_contraparte: e.target.value.toUpperCase() }))}
-                                                                    placeholder={assignFormData.concepto ? `Por defecto: ${assignFormData.concepto}` : 'Igual que concepto principal'}
-                                                                    style={{ width: '100%', height: '36px', textTransform: 'uppercase', fontSize: '0.825rem' }}
-                                                                />
-                                                            </div>
-                                                        </>
-                                                    )}
-                                                </div>
-
-                                                {!(assignFormData.usar_espejo_existente && hasValidEspejo) && (
-                                                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem', paddingTop: '0.15rem' }}>
-                                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={Boolean(assignFormData.aplicar_contraparte)}
-                                                                onChange={e => setAssignFormData(prev => ({ ...prev, aplicar_contraparte: e.target.checked }))}
-                                                                style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                                                            />
-                                                            <span>Conciliar también en cuenta {assignFormData.tipo === 'CARGO' ? 'destino' : 'origen'}</span>
-                                                        </label>
-                                                        {assignFormData.aplicar_contraparte && (
-                                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                                                                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Fecha aplicado contraparte:</span>
-                                                                <input
-                                                                    type="date"
-                                                                    value={assignFormData.fecha_aplicado_contraparte || assignFormData.fecha_aplicado || assignFormData.fecha || todayStr}
-                                                                    onChange={e => setAssignFormData(prev => ({ ...prev, fecha_aplicado_contraparte: e.target.value }))}
-                                                                    style={{ width: '145px', height: '34px', fontSize: '0.8rem' }}
-                                                                    required
-                                                                />
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </>
-                                        )}
-                                    </div>
-                                );
-                            })()}
-
-                            <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.65rem', borderRadius: 'var(--border-radius)', border: '1px solid var(--border)' }}>
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={assignFormData.aplicar_inmediatamente}
-                                        onChange={e => setAssignFormData({ ...assignFormData, aplicar_inmediatamente: e.target.checked })}
-                                        style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                                    />
-                                    <span style={{ fontWeight: '600' }}>
-                                        Marcar como conciliado inmediatamente (asignar fecha aplicado)
-                                    </span>
-                                </label>
-                            </div>
-
-                            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
-                                <button type="button" onClick={() => setShowAssignModal(false)} className="btn-secondary" style={{ flex: '1 1 120px' }} disabled={submitting}>
-                                    Cancelar
-                                </button>
-                                <button type="submit" disabled={submitting} className="btn-primary" style={{ flex: '2 1 160px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', fontWeight: '700' }}>
-                                    <Check size={16} />{' '}
-                                    {submitting
-                                        ? 'Guardando...'
-                                        : (isTransferRemesaCode(assignFormData.tipo_remesa_codigo) && assignFormData.es_transferencia_interna
-                                            ? (assignFormData.aplicar_inmediatamente ? 'Crear y Conciliar Transferencia' : 'Crear Transferencia Interna')
-                                            : (assignFormData.aplicar_inmediatamente ? 'Guardar y Conciliar' : 'Guardar Movimiento'))}
-                                </button>
-                            </div>
-                        </form>
-                    )}
-
-                    {assignTab === 'VINCULAR' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                            <div style={{ position: 'relative' }}>
-                                <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                                <input
-                                    type="text"
-                                    placeholder="Filtrar pendientes por documento, concepto o monto..."
-                                    value={linkSearchTerm}
-                                    onChange={e => setLinkSearchTerm(e.target.value)}
-                                    style={{ width: '100%', height: '36px', paddingLeft: '30px', fontSize: '0.825rem' }}
-                                />
-                            </div>
-
-                            <div className="table-responsive" style={{ maxHeight: '280px', overflowY: 'auto' }}>
-                                <table style={{ minWidth: '800px', width: '100%', fontSize: '0.8rem' }}>
-                                    <thead>
-                                        <tr style={{ borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                                            <th style={{ padding: '0.45rem 0.5rem' }}>FECHA</th>
-                                            <th style={{ padding: '0.45rem 0.5rem' }}>TIPO</th>
-                                            <th style={{ padding: '0.45rem 0.5rem' }}>DOC</th>
-                                            <th style={{ padding: '0.45rem 0.5rem' }}>CONCEPTO</th>
-                                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>MONTO</th>
-                                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>ACCIÓN</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {filteredPendientesForLink.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                                                    No se encontraron documentos pendientes para vincular.
-                                                </td>
-                                            </tr>
-                                        ) : (
-                                            filteredPendientesForLink.map((p, idx) => {
-                                                const matchesMonto = Math.abs(Number(p.monto_display || p.monto) - Number(assignFormData.monto)) < 0.01;
-                                                const matchesDoc = assignFormData.documento && String(p.documento || '').trim() === String(assignFormData.documento || '').trim();
-                                                const isHighlighted = matchesMonto || matchesDoc;
-                                                const esCargo = p.origen_tipo === 'CK' || Number(p.cargo || 0) > 0;
-
-                                                return (
-                                                    <tr
-                                                        key={p.key || idx}
-                                                        style={{
-                                                            borderBottom: '1px solid rgba(255,255,255,0.05)',
-                                                            background: isHighlighted ? 'rgba(16, 185, 129, 0.1)' : 'transparent'
-                                                        }}
-                                                    >
-                                                        <td style={{ padding: '0.45rem 0.5rem' }}>{p.fecha_display}</td>
-                                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>{renderTipoBadge(p.tipo)}</td>
-                                                        <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: 'bold' }}>{p.documento || '-'}</td>
-                                                        <td style={{ padding: '0.45rem 0.5rem', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.concepto}>
-                                                            {p.concepto}
-                                                        </td>
-                                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 'bold', color: esCargo ? '#ef4444' : '#10b981' }}>
-                                                            ${formatMoney(p.monto_display || p.monto)}
-                                                        </td>
-                                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                                            <button
-                                                                type="button"
-                                                                disabled={submitting}
-                                                                onClick={() => handleSaveAssignLink(p)}
-                                                                className="btn-primary"
-                                                                style={{ padding: '3px 8px', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '3px', background: '#10b981' }}
-                                                            >
-                                                                <Check size={13} /> Vincular
-                                                            </button>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </Modal>
-
-            {/* ── MODAL 6: PERÍODOS CERRADOS, SOLICITUDES DE REAPERTURA Y AUDITORÍA ── */}
-            <Modal
+            {/* ── MODAL 6 + 7: PERÍODOS CERRADOS, SOLICITUDES DE REAPERTURA Y AUDITORÍA ── */}
+            <PeriodosAuditoriaModal
                 open={showPeriodosModal}
                 onClose={() => setShowPeriodosModal(false)}
-                title="Períodos Cerrados, Reaperturas y Auditoría Bancaria"
-                size="xl"
-            >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
-                        <button
-                            type="button"
-                            onClick={() => setPeriodosTab('PERIODOS')}
-                            className={periodosTab === 'PERIODOS' ? 'btn-primary' : 'btn-secondary'}
-                            style={{ height: '32px', padding: '0 0.85rem', fontSize: '0.78rem' }}
-                        >
-                            Períodos ({periodosList.length})
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setPeriodosTab('SOLICITUDES')}
-                            className={periodosTab === 'SOLICITUDES' ? 'btn-primary' : 'btn-secondary'}
-                            style={{ height: '32px', padding: '0 0.85rem', fontSize: '0.78rem' }}
-                        >
-                            Solicitudes de Reapertura ({solicitudesList.filter(s => s.estado === 'PENDIENTE').length})
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setPeriodosTab('AUDITORIA')}
-                            className={periodosTab === 'AUDITORIA' ? 'btn-primary' : 'btn-secondary'}
-                            style={{ height: '32px', padding: '0 0.85rem', fontSize: '0.78rem' }}
-                        >
-                            Auditoría Bancaria ({auditoriaList.length})
-                        </button>
-                    </div>
-
-                    {loadingPeriodos ? (
-                        <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>Cargando historial...</div>
-                    ) : periodosTab === 'PERIODOS' ? (
-                        <div className="table-responsive" style={{ maxHeight: '380px', overflowY: 'auto' }}>
-                            <table style={{ minWidth: '820px', width: '100%', fontSize: '0.8rem' }}>
-                                <thead>
-                                    <tr style={{ borderBottom: '1px solid var(--border)', textTransform: 'uppercase', fontSize: '0.74rem' }}>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Fecha Corte</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>Estado</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>Banco</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>Conciliado Libros</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>Dif.</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Cerrado / Reabierto por</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>Acción</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {periodosList.length === 0 ? (
-                                        <tr><td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No hay períodos cerrados registrados para esta cuenta.</td></tr>
-                                    ) : periodosList.map(p => (
-                                        <tr key={p.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                            <td style={{ padding: '0.45rem 0.5rem', fontWeight: 700 }}>{p.fecha_corte_display || p.fecha_corte}</td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                                <span style={{
-                                                    fontSize: '0.72rem',
-                                                    padding: '0.15rem 0.45rem',
-                                                    borderRadius: '4px',
-                                                    fontWeight: 700,
-                                                    background: p.estado === 'CERRADO' ? 'rgba(245,158,11,0.18)' : 'rgba(16,185,129,0.18)',
-                                                    color: p.estado === 'CERRADO' ? '#fbbf24' : '#34d399'
-                                                }}>
-                                                    {p.estado}
-                                                </span>
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>${formatMoney(p.saldo_banco)}</td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>${formatMoney(p.saldo_conciliado_libros)}</td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', color: Math.abs(Number(p.diferencia)) < 0.01 ? '#10b981' : '#ef4444' }}>
-                                                ${formatMoney(p.diferencia)}
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                                <div>Cierre: {p.cerrado_por_nombre || '-'}</div>
-                                                {p.estado === 'REABIERTO' && <div>Reapertura: {p.reabierto_por_nombre || '-'}</div>}
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                                {p.estado === 'CERRADO' && (
-                                                    <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleOpenSolicitarReapertura(p)}
-                                                            className="btn-secondary"
-                                                            style={{ height: '26px', padding: '0 0.55rem', fontSize: '0.72rem' }}
-                                                        >
-                                                            Solicitar
-                                                        </button>
-                                                        {permFlags.can_approve_reapertura && (
-                                                            <button
-                                                                type="button"
-                                                                disabled={submitting}
-                                                                onClick={() => handleReabrirDirecto(p)}
-                                                                className="btn-primary"
-                                                                style={{ height: '26px', padding: '0 0.55rem', fontSize: '0.72rem' }}
-                                                            >
-                                                                Reabrir Directo
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    ) : periodosTab === 'SOLICITUDES' ? (
-                        <div className="table-responsive" style={{ maxHeight: '380px', overflowY: 'auto' }}>
-                            <table style={{ minWidth: '850px', width: '100%', fontSize: '0.8rem' }}>
-                                <thead>
-                                    <tr style={{ borderBottom: '1px solid var(--border)', textTransform: 'uppercase', fontSize: '0.74rem' }}>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Cuenta / Corte</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Solicitante</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Motivo</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>Estado</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Resolución</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {solicitudesList.length === 0 ? (
-                                        <tr><td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No hay solicitudes de reapertura registradas.</td></tr>
-                                    ) : solicitudesList.map(s => (
-                                        <tr key={s.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                            <td style={{ padding: '0.45rem 0.5rem' }}>
-                                                <div style={{ fontWeight: 700 }}>{s.banco_nombre} · {s.cuenta_numero}</div>
-                                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Corte: {s.fecha_corte_display}</div>
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem' }}>
-                                                <div>{s.solicitado_por_nombre}</div>
-                                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{formatSvDateTime(s.solicitado_at)}</div>
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem', maxWidth: '240px' }}>{s.motivo_solicitud}</td>
-                                            <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                                <span style={{
-                                                    fontSize: '0.72rem',
-                                                    padding: '0.15rem 0.45rem',
-                                                    borderRadius: '4px',
-                                                    fontWeight: 700,
-                                                    background: s.estado === 'PENDIENTE' ? 'rgba(245,158,11,0.18)' : (s.estado === 'APROBADA' ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.18)'),
-                                                    color: s.estado === 'PENDIENTE' ? '#fbbf24' : (s.estado === 'APROBADA' ? '#34d399' : '#f87171')
-                                                }}>
-                                                    {s.estado}
-                                                </span>
-                                            </td>
-                                            <td style={{ padding: '0.45rem 0.5rem' }}>
-                                                {s.estado === 'PENDIENTE' && permFlags.can_approve_reapertura ? (
-                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                                        <input
-                                                            type="text"
-                                                            placeholder="Comentario de aprobación/rechazo..."
-                                                            value={resolucionComentarios[s.id] || ''}
-                                                            onChange={e => setResolucionComentarios(prev => ({ ...prev, [s.id]: e.target.value }))}
-                                                            style={{ height: '28px', fontSize: '0.74rem' }}
-                                                        />
-                                                        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                                            <button
-                                                                type="button"
-                                                                disabled={submitting}
-                                                                onClick={() => handleResolverSolicitud(s, 'APROBAR')}
-                                                                className="btn-primary"
-                                                                style={{ height: '26px', padding: '0 0.6rem', fontSize: '0.72rem', background: '#10b981' }}
-                                                            >
-                                                                Aprobar
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                disabled={submitting}
-                                                                onClick={() => handleResolverSolicitud(s, 'RECHAZAR')}
-                                                                className="btn-secondary"
-                                                                style={{ height: '26px', padding: '0 0.6rem', fontSize: '0.72rem', color: '#ef4444' }}
-                                                            >
-                                                                Rechazar
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                                        {s.resuelto_por_nombre ? `${s.resuelto_por_nombre} · ${s.comentario_resolucion || ''}` : 'Pendiente de aprobación'}
-                                                    </div>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    ) : (
-                        <div className="table-responsive" style={{ maxHeight: '380px', overflowY: 'auto' }}>
-                            <table style={{ minWidth: '850px', width: '100%', fontSize: '0.8rem' }}>
-                                <thead>
-                                    <tr style={{ borderBottom: '1px solid var(--border)', textTransform: 'uppercase', fontSize: '0.74rem' }}>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Fecha/Hora</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Usuario</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Acción</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Entidad / ID</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Detalle / Motivo</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {auditoriaList.length === 0 ? (
-                                        <tr><td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No hay eventos de auditoría registrados para esta cuenta.</td></tr>
-                                    ) : auditoriaList.map(a => (
-                                        <tr key={a.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                                            <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>{formatSvDateTime(a.created_at)}</td>
-                                            <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600 }}>{a.username || 'sistema'}</td>
-                                            <td style={{ padding: '0.45rem 0.5rem' }}><code>{a.accion}</code></td>
-                                            <td style={{ padding: '0.45rem 0.5rem' }}>{a.entidad} #{a.entidad_id || '-'}</td>
-                                            <td style={{ padding: '0.45rem 0.5rem', maxWidth: '340px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={JSON.stringify({ motivo: a.motivo, before: a.before_json, after: a.after_json })}>
-                                                {a.motivo || (a.after_json ? JSON.stringify(a.after_json).slice(0, 95) : JSON.stringify(a.before_json || {}).slice(0, 95))}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
-                </div>
-            </Modal>
-
-            {/* ── MODAL 7: SOLICITAR REAPERTURA DE PERÍODO CERRADO ── */}
-            <Modal
-                open={showReaperturaModal && Boolean(reaperturaTargetPeriodo)}
-                onClose={() => setShowReaperturaModal(false)}
-                title="Solicitar Reapertura de Período Cerrado"
-                size="md"
-            >
-                <form onSubmit={handleEnviarSolicitudReapertura} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                    <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                        Solicita autorización para reabrir el corte cerrado al <strong>{reaperturaTargetPeriodo?.fecha_corte_display || reaperturaTargetPeriodo?.fecha_corte}</strong>. La solicitud será notificada al Administrador y usuarios designados.
-                    </p>
-                    <div>
-                        <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>Motivo detallado de la reapertura *</label>
-                        <textarea
-                            rows={3}
-                            required
-                            minLength={10}
-                            placeholder="Explique qué ajuste o documento requiere modificar en este período cerrado (mínimo 10 caracteres)..."
-                            value={reaperturaMotivo}
-                            onChange={e => setReaperturaMotivo(e.target.value)}
-                            style={{ width: '100%', padding: '0.5rem', fontSize: '0.84rem' }}
-                        />
-                    </div>
-                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                        <button type="button" onClick={() => setShowReaperturaModal(false)} className="btn-secondary" style={{ flex: '1 1 120px' }} disabled={submitting}>
-                            Cancelar
-                        </button>
-                        <button type="submit" className="btn-primary" style={{ flex: '2 1 160px' }} disabled={submitting}>
-                            {submitting ? 'Enviando...' : 'Enviar Solicitud de Reapertura'}
-                        </button>
-                    </div>
-                </form>
-            </Modal>
+                periodosTab={periodosTab}
+                setPeriodosTab={setPeriodosTab}
+                periodosList={periodosList}
+                solicitudesList={solicitudesList}
+                auditoriaList={auditoriaList}
+                loadingPeriodos={loadingPeriodos}
+                permFlags={permFlags}
+                submitting={submitting}
+                resolucionComentarios={resolucionComentarios}
+                setResolucionComentarios={setResolucionComentarios}
+                onOpenSolicitarReapertura={handleOpenSolicitarReapertura}
+                onReabrirDirecto={handleReabrirDirecto}
+                onResolverSolicitud={handleResolverSolicitud}
+                formatMoney={formatMoney}
+                formatSvDateTime={formatSvDateTime}
+                reaperturaOpen={showReaperturaModal && Boolean(reaperturaTargetPeriodo)}
+                onCloseReapertura={() => setShowReaperturaModal(false)}
+                reaperturaTargetPeriodo={reaperturaTargetPeriodo}
+                reaperturaMotivo={reaperturaMotivo}
+                setReaperturaMotivo={setReaperturaMotivo}
+                onSubmitReapertura={handleEnviarSolicitudReapertura}
+            />
 
             {/* ── MODAL 8: GESTOR DE REGLAS DE AUTOCLASIFICACIÓN IA ── */}
-            <Modal
+            <ReglasClasificacionModal
                 open={showReglasModal}
                 onClose={() => setShowReglasModal(false)}
-                title="Reglas de Autoclasificación de Extractos (IA)"
-                size="lg"
-            >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                    {reglaErrorAlert && (
-                        <div style={{
-                            padding: '0.6rem 0.85rem',
-                            borderRadius: 'var(--border-radius)',
-                            background: 'rgba(239, 68, 68, 0.14)',
-                            border: '1px solid rgba(239, 68, 68, 0.4)',
-                            color: '#fca5a5',
-                            fontSize: '0.8rem',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.45rem'
-                        }}>
-                            <AlertCircle size={16} />
-                            <span>{reglaErrorAlert}</span>
-                        </div>
-                    )}
-
-                    {/* Formulario Crear / Editar Regla */}
-                    <form onSubmit={handleSaveRegla} className="card glass" style={{ padding: '0.85rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                            <strong style={{ fontSize: '0.85rem' }}>
-                                {editingReglaId ? `Editando Regla #${editingReglaId}` : 'Nueva Regla de Autoclasificación'}
-                            </strong>
-                            {editingReglaId && (
-                                <button type="button" onClick={resetReglaForm} className="btn-secondary" style={{ height: '28px', padding: '0 0.65rem', fontSize: '0.74rem' }}>
-                                    + Nueva Regla
-                                </button>
-                            )}
-                        </div>
-
-                        <div className="form-grid form-grid-2" style={{ gap: '0.65rem' }}>
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Nombre de la Regla *:</label>
-                                <input
-                                    type="text"
-                                    required
-                                    maxLength={120}
-                                    value={reglaForm.nombre}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, nombre: e.target.value }))}
-                                    placeholder="Ej: Comisión Bancaria Mensual"
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Patrón de Coincidencia *:</label>
-                                <input
-                                    type="text"
-                                    required
-                                    maxLength={255}
-                                    value={reglaForm.patron}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, patron: e.target.value }))}
-                                    placeholder="Ej: COMISION POS | ^REMESA\\s+\\d+"
-                                    style={{ width: '100%', height: '36px', fontFamily: 'monospace', fontSize: '0.825rem' }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Tipo de Match:</label>
-                                <select
-                                    value={reglaForm.tipo_match}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, tipo_match: e.target.value }))}
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                >
-                                    <option value="CONTAINS">CONTAINS (Contiene texto)</option>
-                                    <option value="STARTS_WITH">STARTS_WITH (Comienza con)</option>
-                                    <option value="EXACT">EXACT (Coincidencia exacta)</option>
-                                    <option value="REGEX">REGEX (Expresión regular segura)</option>
-                                </select>
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Aplica a Tipo Movimiento:</label>
-                                <select
-                                    value={reglaForm.tipo_movimiento}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, tipo_movimiento: e.target.value }))}
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                >
-                                    <option value="AMBOS">AMBOS (Cargo y Abono)</option>
-                                    <option value="CARGO">CARGO (Solo salidas)</option>
-                                    <option value="ABONO">ABONO (Solo entradas)</option>
-                                </select>
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Alcance Cuenta Bancaria (opcional):</label>
-                                <select
-                                    value={reglaForm.cuenta_bancaria_id}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, cuenta_bancaria_id: e.target.value }))}
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                >
-                                    <option value="">-- Global / Por Banco --</option>
-                                    {sortCuentas(cuentas).map(c => (
-                                        <option key={c.id} value={c.id}>
-                                            {formatCuentaLabel(c)}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Alcance Banco Código (opcional):</label>
-                                <input
-                                    type="text"
-                                    value={reglaForm.banco_codigo}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, banco_codigo: e.target.value.toUpperCase() }))}
-                                    placeholder="Ej: PROMERICA, BAC, AGRICOLA"
-                                    style={{ width: '100%', height: '36px', textTransform: 'uppercase', fontSize: '0.825rem' }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Tipo Remesa Destino:</label>
-                                <select
-                                    value={reglaForm.tipo_remesa_id}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, tipo_remesa_id: e.target.value }))}
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                >
-                                    <option value="">-- Sin asignar --</option>
-                                    {tiposRemesas.map(tr => (
-                                        <option key={tr.id || tr.codigo} value={tr.id || ''}>
-                                            {tr.codigo} - {tr.descripcion}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Código Cuenta Contable (`cod_cta`):</label>
-                                <input
-                                    type="text"
-                                    value={reglaForm.cod_cta}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, cod_cta: e.target.value }))}
-                                    placeholder="Ej: 5103-02"
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                />
-                            </div>
-
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Concepto Limpio Asignado:</label>
-                                <input
-                                    type="text"
-                                    value={reglaForm.concepto_limpio}
-                                    onChange={e => setReglaForm(prev => ({ ...prev, concepto_limpio: e.target.value.toUpperCase() }))}
-                                    placeholder="Ej: COMISION BANCARIA POS"
-                                    style={{ width: '100%', height: '36px', textTransform: 'uppercase', fontSize: '0.825rem' }}
-                                />
-                            </div>
-
-                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                                <div style={{ width: '115px' }}>
-                                    <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Prioridad:</label>
-                                    <input
-                                        type="number"
-                                        min={0}
-                                        max={99999}
-                                        value={reglaForm.prioridad}
-                                        onChange={e => setReglaForm(prev => ({ ...prev, prioridad: e.target.value }))}
-                                        style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                    />
-                                </div>
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', cursor: 'pointer', userSelect: 'none', height: '36px' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={Boolean(reglaForm.activo)}
-                                        onChange={e => setReglaForm(prev => ({ ...prev, activo: e.target.checked ? 1 : 0 }))}
-                                        style={{ width: '16px', height: '16px' }}
-                                    />
-                                    <span>Activa</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        {/* Probador en Vivo de Reglas */}
-                        <div style={{ padding: '0.6rem 0.75rem', borderRadius: '6px', background: 'rgba(37, 99, 235, 0.08)', border: '1px solid rgba(37, 99, 235, 0.25)', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#93c5fd' }}>Probador en Vivo de Patrón / Regla:</div>
-                            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                                <input
-                                    type="text"
-                                    value={testReglaDescripcion}
-                                    onChange={e => setTestReglaDescripcion(e.target.value)}
-                                    placeholder="Pega una descripción bancaria de prueba..."
-                                    style={{ flex: '2 1 200px', height: '34px', fontSize: '0.8rem' }}
-                                />
-                                <select
-                                    value={testReglaTipo}
-                                    onChange={e => setTestReglaTipo(e.target.value)}
-                                    style={{ width: '115px', height: '34px', fontSize: '0.8rem' }}
-                                >
-                                    <option value="CARGO">CARGO</option>
-                                    <option value="ABONO">ABONO</option>
-                                </select>
-                                <button
-                                    type="button"
-                                    disabled={testingRegla}
-                                    onClick={handleTestRegla}
-                                    className="btn-secondary"
-                                    style={{ height: '34px', padding: '0 0.85rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                                >
-                                    <Play size={13} /> {testingRegla ? 'Probando...' : 'Probar Regla'}
-                                </button>
-                            </div>
-                            {testReglaResult && (
-                                <div style={{ fontSize: '0.75rem', paddingTop: '0.2rem' }}>
-                                    {(testReglaResult.resultados || []).map((r, i) => (
-                                        <div key={i} style={{ color: r.regla_aplicada ? '#34d399' : '#fbbf24' }}>
-                                            {r.regla_aplicada
-                                                ? `✓ Coincidió (${r.regla_aplicada.nombre}) → Remesa: ${r.tipo_remesa_codigo || '-'} | Concepto: ${r.concepto_limpio || '-'} | Cta: ${r.cod_cta || '-'}`
-                                                : `Sin coincidencia (evaluadas ${testReglaResult.reglas_evaluadas || 0} regla(s))`}
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', flexWrap: 'wrap' }}>
-                            <button type="button" onClick={resetReglaForm} className="btn-secondary" style={{ height: '36px', fontSize: '0.8rem' }} disabled={submitting}>
-                                Limpiar
-                            </button>
-                            <button type="submit" className="btn-primary" style={{ height: '36px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }} disabled={submitting}>
-                                <Check size={15} /> {editingReglaId ? 'Actualizar Regla' : 'Guardar Regla'}
-                            </button>
-                        </div>
-                    </form>
-
-                    {/* Filtros de Lista de Reglas */}
-                    <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                        <select
-                            value={reglasFilterCuenta}
-                            onChange={e => setReglasFilterCuenta(e.target.value)}
-                            style={{ flex: '2 1 200px', height: '34px', fontSize: '0.8rem' }}
-                        >
-                            <option value="">Todas las Cuentas</option>
-                            {sortCuentas(cuentas).map(c => (
-                                <option key={c.id} value={c.id}>{formatCuentaLabel(c)}</option>
-                            ))}
-                        </select>
-                        <input
-                            type="text"
-                            value={reglasFilterBanco}
-                            onChange={e => setReglasFilterBanco(e.target.value)}
-                            placeholder="Filtrar por banco código..."
-                            style={{ flex: '1 1 140px', height: '34px', fontSize: '0.8rem' }}
-                        />
-                        {(reglasFilterCuenta || reglasFilterBanco) && (
-                            <button
-                                type="button"
-                                onClick={() => { setReglasFilterCuenta(''); setReglasFilterBanco(''); }}
-                                className="btn-secondary"
-                                style={{ height: '34px', padding: '0 0.75rem', fontSize: '0.78rem' }}
-                            >
-                                Limpiar Filtros
-                            </button>
-                        )}
-                    </div>
-
-                    {/* Tabla de Reglas */}
-                    <div className="table-responsive" style={{ maxHeight: '260px', overflowY: 'auto' }}>
-                        <table style={{ minWidth: '840px', width: '100%', fontSize: '0.8rem' }}>
-                            <thead>
-                                <tr style={{ borderBottom: '1px solid var(--border)', textTransform: 'uppercase', fontSize: '0.74rem' }}>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Regla / Alcance</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Patrón / Match</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>Mov.</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left' }}>Destino (Remesa / Concepto / Cta)</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>Prior.</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>Estado</th>
-                                    <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>Acciones</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {loadingReglas ? (
-                                    <tr><td colSpan={7} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>Cargando reglas...</td></tr>
-                                ) : filteredReglas.length === 0 ? (
-                                    <tr><td colSpan={7} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>No hay reglas registradas con este filtro.</td></tr>
-                                ) : filteredReglas.map(r => (
-                                    <tr key={r.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                        <td style={{ padding: '0.45rem 0.5rem' }}>
-                                            <div style={{ fontWeight: 700 }}>{r.nombre}</div>
-                                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                                                {r.cuenta_bancaria_id
-                                                    ? `Cuenta: ${r.cuenta_numero || r.cuenta_bancaria_id}`
-                                                    : (r.banco_codigo ? `Banco: ${r.banco_codigo}` : 'Global')}
-                                            </div>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem' }}>
-                                            <code style={{ fontSize: '0.74rem' }}>{r.patron}</code>
-                                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{r.tipo_match}</div>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>{r.tipo_movimiento}</td>
-                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem' }}>
-                                            <div>{r.tipo_remesa_codigo || '-'} · {r.concepto_limpio || '-'}</div>
-                                            {r.cod_cta && <div style={{ color: 'var(--text-muted)' }}>Cta: {r.cod_cta}</div>}
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center', fontWeight: 700 }}>{r.prioridad}</td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                            <span style={{
-                                                fontSize: '0.72rem',
-                                                padding: '0.15rem 0.45rem',
-                                                borderRadius: '4px',
-                                                fontWeight: 700,
-                                                background: r.activo ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.18)',
-                                                color: r.activo ? '#34d399' : '#f87171'
-                                            }}>
-                                                {r.activo ? 'ACTIVA' : 'INACTIVA'}
-                                            </span>
-                                        </td>
-                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                            <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
-                                                <button type="button" onClick={() => handleEditRegla(r)} className="icon-btn" title="Editar regla" style={{ padding: '4px' }}>
-                                                    <Edit2 size={14} />
-                                                </button>
-                                                <button type="button" onClick={() => handleDeleteRegla(r)} className="icon-btn" title="Eliminar regla" style={{ padding: '4px', color: '#ef4444' }}>
-                                                    <Trash2 size={14} />
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </Modal>
+                reglaErrorAlert={reglaErrorAlert}
+                editingReglaId={editingReglaId}
+                reglaForm={reglaForm}
+                setReglaForm={setReglaForm}
+                resetReglaForm={resetReglaForm}
+                onSaveRegla={handleSaveRegla}
+                cuentas={cuentas}
+                currentCuenta={currentCuenta}
+                selectedCuentaId={selectedCuentaId}
+                tiposRemesas={tiposRemesas}
+                testReglaDescripcion={testReglaDescripcion}
+                setTestReglaDescripcion={setTestReglaDescripcion}
+                testReglaTipo={testReglaTipo}
+                setTestReglaTipo={setTestReglaTipo}
+                testingRegla={testingRegla}
+                onTestRegla={handleTestRegla}
+                testReglaResult={testReglaResult}
+                submitting={submitting}
+                reglasFilterCuenta={reglasFilterCuenta}
+                setReglasFilterCuenta={setReglasFilterCuenta}
+                reglasFilterBanco={reglasFilterBanco}
+                setReglasFilterBanco={setReglasFilterBanco}
+                loadingReglas={loadingReglas}
+                filteredReglas={filteredReglas}
+                onEditRegla={handleEditRegla}
+                onDeleteRegla={handleDeleteRegla}
+            />
 
             {/* ── MODAL 9: CRUCE AGRUPADO (N:1 / 1:N / N:M) DESDE PENDIENTES ── */}
-            <Modal
+            <CruceAgrupadoModal
                 open={showCruceModal}
                 onClose={() => setShowCruceModal(false)}
-                title="Cruce Agrupado (N:1 / 1:N / N:M)"
-                size="lg"
-            >
-                <form onSubmit={handleSubmitCruceModal} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
-                        <button
-                            type="button"
-                            onClick={() => setCruceBancoMode('EXTRACTO')}
-                            className={cruceBancoMode === 'EXTRACTO' ? 'btn-primary' : 'btn-secondary'}
-                            style={{ height: '32px', padding: '0 0.85rem', fontSize: '0.78rem' }}
-                        >
-                            Contra Movimiento del Banco (Extracto)
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setCruceBancoMode('PENDIENTE')}
-                            className={cruceBancoMode === 'PENDIENTE' ? 'btn-primary' : 'btn-secondary'}
-                            style={{ height: '32px', padding: '0 0.85rem', fontSize: '0.78rem' }}
-                        >
-                            Contra Partidas Pendientes (Misma Dirección)
-                        </button>
-                    </div>
-
-                    <div>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: '0.3rem', color: 'var(--text-muted)' }}>
-                            1. Partidas en Libros Seleccionadas ({cruceModalSummary.libroItems.length}):
-                        </div>
-                        <div style={{ maxHeight: '170px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--border-radius)', padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                            {pendientes.map(p => {
-                                const checked = cruceLibroKeys.has(p.key);
-                                return (
-                                    <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', cursor: 'pointer', userSelect: 'none' }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={checked}
-                                            onChange={() => {
-                                                setCruceLibroKeys(prev => {
-                                                    const n = new Set(prev);
-                                                    if (n.has(p.key)) n.delete(p.key);
-                                                    else n.add(p.key);
-                                                    return n;
-                                                });
-                                            }}
-                                            style={{ width: '16px', height: '16px' }}
-                                        />
-                                        <span>{p.fecha_display} · {getRowDirection(p)} · {p.origen_tipo}#{p.documento || p.id} · <strong>${formatMoney(p.monto_display || p.monto)}</strong> — {p.concepto}</span>
-                                    </label>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    {cruceBancoMode === 'EXTRACTO' ? (
-                        <div className="form-grid form-grid-2" style={{ gap: '0.75rem' }}>
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Monto Banco ($)*:</label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    required
-                                    value={cruceManualBanco.monto_banco}
-                                    onChange={e => setCruceManualBanco(prev => ({ ...prev, monto_banco: e.target.value }))}
-                                    style={{ width: '100%', height: '36px', fontWeight: 700, fontSize: '0.88rem' }}
-                                />
-                            </div>
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Fecha Aplicado*:</label>
-                                <input
-                                    type="date"
-                                    required
-                                    value={cruceManualBanco.fecha_aplicado}
-                                    onChange={e => setCruceManualBanco(prev => ({ ...prev, fecha_aplicado: e.target.value }))}
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                />
-                            </div>
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Referencia / Doc. Banco:</label>
-                                <input
-                                    type="text"
-                                    value={cruceManualBanco.referencia_banco}
-                                    onChange={e => setCruceManualBanco(prev => ({ ...prev, referencia_banco: e.target.value.toUpperCase() }))}
-                                    placeholder="Ej: LOTE-9001"
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                />
-                            </div>
-                            <div>
-                                <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>Concepto Banco / Notas:</label>
-                                <input
-                                    type="text"
-                                    value={cruceManualBanco.concepto_banco}
-                                    onChange={e => setCruceManualBanco(prev => ({ ...prev, concepto_banco: e.target.value }))}
-                                    placeholder="Ej: Liquidación agrupada POS"
-                                    style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
-                                />
-                            </div>
-                        </div>
-                    ) : (
-                        <div>
-                            <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: '0.3rem', color: 'var(--text-muted)' }}>
-                                2. Partidas Lado Banco ({cruceModalSummary.bancoItemsPayload.length}):
-                            </div>
-                            <div style={{ maxHeight: '150px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--border-radius)', padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                                {pendientes.filter(p => !cruceLibroKeys.has(p.key)).map(p => {
-                                    const checked = cruceBancoPendingKeys.has(p.key);
-                                    return (
-                                        <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', cursor: 'pointer', userSelect: 'none' }}>
-                                            <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={() => {
-                                                    setCruceBancoPendingKeys(prev => {
-                                                        const n = new Set(prev);
-                                                        if (n.has(p.key)) n.delete(p.key);
-                                                        else n.add(p.key);
-                                                        return n;
-                                                    });
-                                                }}
-                                                style={{ width: '16px', height: '16px' }}
-                                            />
-                                            <span>{p.fecha_display} · {getRowDirection(p)} · {p.origen_tipo}#{p.documento || p.id} · <strong>${formatMoney(p.monto_display || p.monto)}</strong> — {p.concepto}</span>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-
-                    <div className="card glass" style={{ padding: '0.7rem 0.9rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem', fontSize: '0.8rem' }}>
-                        <span>Suma Libros: <strong>${formatMoney(cruceModalSummary.sumLibro)}</strong></span>
-                        <span>Suma Banco: <strong>${formatMoney(cruceModalSummary.sumBanco)}</strong></span>
-                        <span style={{ color: Math.abs(cruceModalSummary.diff) <= 0.005 ? '#10b981' : '#f87171', fontWeight: 800 }}>
-                            Diferencia: ${formatMoney(cruceModalSummary.diff)}
-                        </span>
-                        <span style={{ color: cruceModalSummary.sameDirection ? '#93c5fd' : '#f87171' }}>
-                            {!cruceModalSummary.sameDirection
-                                ? 'Las partidas deben ser todas CARGO o todas ABONO'
-                                : (cruceModalSummary.tipoCruce ? `Tipo: ${formatCruceTipoLabel(cruceModalSummary.tipoCruce)} (${cruceModalSummary.direccion})` : 'Seleccione N:1, 1:N o N:M')}
-                        </span>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                        <button type="button" onClick={() => setShowCruceModal(false)} className="btn-secondary" style={{ flex: '1 1 120px' }} disabled={submitting}>
-                            Cancelar
-                        </button>
-                        <button type="submit" className="btn-primary" style={{ flex: '2 1 160px' }} disabled={!cruceModalSummary.isValid || submitting}>
-                            {submitting ? 'Registrando Cruce...' : 'Confirmar Cruce Agrupado'}
-                        </button>
-                    </div>
-                </form>
-            </Modal>
+                cruceBancoMode={cruceBancoMode}
+                setCruceBancoMode={setCruceBancoMode}
+                cruceModalSummary={cruceModalSummary}
+                pendientes={pendientes}
+                cruceLibroKeys={cruceLibroKeys}
+                setCruceLibroKeys={setCruceLibroKeys}
+                cruceBancoPendingKeys={cruceBancoPendingKeys}
+                setCruceBancoPendingKeys={setCruceBancoPendingKeys}
+                cruceManualBanco={cruceManualBanco}
+                setCruceManualBanco={setCruceManualBanco}
+                selectedCuentaId={selectedCuentaId}
+                currentCuenta={currentCuenta}
+                cuentaInfo={cuentaInfo}
+                submitting={submitting}
+                onSubmit={handleSubmitCruceModal}
+                getRowDirection={getRowDirection}
+                formatMoney={formatMoney}
+                formatCruceTipoLabel={formatCruceTipoLabel}
+            />
 
             <ReceiptViewerModal
                 open={viewerOpen}
@@ -6746,6 +5091,21 @@ export default function ConciliacionBancaria() {
                 badge={activeTab === 'MOVIMIENTOS' ? 'CONCILIADOS' : (activeTab === 'CONTROL_PAGOS' ? 'CONTROL PAGOS' : (activeTab === 'CRUCES' ? 'CRUCES' : 'PENDIENTES'))}
                 totalPages={previewTotalPages}
                 fileName={previewFileName}
+            />
+
+            <CatalogoConceptosModal
+                open={showCatalogoConceptos}
+                onClose={() => setShowCatalogoConceptos(false)}
+            />
+
+            <CierreContableModal
+                open={showCierreContable}
+                onClose={() => setShowCierreContable(false)}
+                cuentas={cuentas}
+                initialCuentaId={selectedCuentaId}
+                initialFechaDesde={desde}
+                initialFechaHasta={hasta}
+                onContabilizado={() => fetchData({ preserveSelection: true })}
             />
         </div>
     );
