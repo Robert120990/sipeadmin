@@ -3,8 +3,7 @@ import {
     CheckCircle2, RefreshCw, Search, DollarSign, 
     Copy, Eye, FileText, Receipt, CheckCheck, Clock, AlertTriangle, X, Printer
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { formatDateDMY, todayStr } from '../utils/date';
@@ -93,11 +92,12 @@ export default function EstrategiaCreditos() {
         addToast(`Alerta para ${cliente.cliente} copiada al portapapeles`, 'success');
     };
 
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (!clientesFiltrados.length) {
             addToast('No hay clientes en la vista actual para exportar', 'warning');
             return;
         }
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
         const pageWidth = doc.internal.pageSize.getWidth();
         const pageHeight = doc.internal.pageSize.getHeight();

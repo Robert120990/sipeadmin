@@ -10,9 +10,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 import Modal from '../components/Modal';
 import DrillDownPistaModal from '../components/ventas/DrillDownPistaModal';
@@ -149,8 +147,9 @@ export default function VentasEstaciones() {
         }
     };
 
-    const exportComparativoToExcel = () => {
+    const exportComparativoToExcel = async () => {
         if (!comparativoData) return;
+        const { XLSX } = await loadXlsx();
         const wb = XLSX.utils.book_new();
         const estName = estacionFiltro === 'all' 
             ? 'Todas las Estaciones (Consolidado)' 
@@ -195,10 +194,11 @@ export default function VentasEstaciones() {
         addToast('Archivo Excel descargado exitosamente', 'success');
     };
 
-    const handlePreviewComparativoPDF = () => {
+    const handlePreviewComparativoPDF = async () => {
         if (!comparativoData) {
             return addToast('No hay datos comparativos para generar el reporte', 'warning');
         }
+        const { jsPDF, autoTable } = await loadJsPdf();
         const estName = estacionFiltro === 'all'
             ? 'Todas las Estaciones y Tiendas (Consolidado)'
             : (comparativoData.estaciones?.find(e => e.id_empresa === estacionFiltro)?.nombre || estacionFiltro);
@@ -643,12 +643,13 @@ export default function VentasEstaciones() {
     };
 
     // --- EXPORTAR A EXCEL (MENSUAL) ---
-    const exportMonthlyToExcel = () => {
+    const exportMonthlyToExcel = async () => {
         const { consolidado, estaciones, tiendas, totales, periodo } = monthlyData;
         if (!consolidado || consolidado.length === 0) {
             return addToast('No hay datos mensuales para exportar', 'warning');
         }
 
+        const { XLSX } = await loadXlsx();
         const wb = XLSX.utils.book_new();
 
         // Hoja 1: Consolidado (Estación + Tienda)
@@ -733,12 +734,13 @@ export default function VentasEstaciones() {
     };
 
     // --- VISTA PREVIA PDF CARTA CON ReportPreviewModal ---
-    const handlePreviewMonthlyPDF = () => {
+    const handlePreviewMonthlyPDF = async () => {
         const { consolidado, totales, periodo } = monthlyData;
         if (!consolidado || consolidado.length === 0) {
             return addToast('No hay datos mensuales para generar el reporte', 'warning');
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Letter landscape: 279.4 x 215.9 mm (Carta horizontal)
         const doc = new jsPDF({
             orientation: 'landscape',

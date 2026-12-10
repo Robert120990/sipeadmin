@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Landmark, Plus, Search, Edit2, Trash2, Eye, DollarSign, Calendar, TrendingDown, CheckCircle2, Clock, FileSpreadsheet, Printer, ArrowUpRight, Percent, RefreshCw, ShieldCheck, PiggyBank, Coins } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
@@ -402,8 +400,9 @@ export default function FinanzasPrestamos() {
     }, [selectedLoan]);
 
     // Export loans table to Excel
-    const exportLoansExcel = () => {
+    const exportLoansExcel = async () => {
         if (filteredPrestamos.length === 0) return;
+        const { XLSX } = await loadXlsx();
         const data = filteredPrestamos.map(p => ({
             'Empresa': p.empresa_nombre,
             'Banco': p.banco_nombre || 'N/A',
@@ -426,12 +425,13 @@ export default function FinanzasPrestamos() {
     };
 
     // Export loans table to PDF con ReportPreviewModal
-    const handlePreviewLoansPDF = () => {
+    const handlePreviewLoansPDF = async () => {
         if (filteredPrestamos.length === 0) {
             addToast('No hay préstamos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta apaisado completo (Letter landscape: 279.4 x 215.9 mm)
         const doc = new jsPDF({
             orientation: 'landscape',

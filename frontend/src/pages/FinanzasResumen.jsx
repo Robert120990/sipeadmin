@@ -1,18 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { BarChart3, Landmark, DollarSign, Calendar, TrendingDown, Clock, AlertTriangle, FileSpreadsheet, Printer, CheckCircle2 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import React, { useState } from 'react';
+import { BarChart3, Landmark, DollarSign, Calendar, TrendingDown, Clock, AlertTriangle, FileSpreadsheet, Printer, CheckCircle2, RefreshCw } from 'lucide-react';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import { useToast } from '../components/Toast';
 import api from '../services/api';
 import { formatCurrency } from '../utils/loanCalculations';
 import { todayStr } from '../utils/date';
+import { useCachedApi, invalidateCachedApi } from '../hooks/useCachedApi';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 
 export default function FinanzasResumen() {
     const { addToast } = useToast();
-    const [data, setData] = useState(null);
-    const [loading, setLoading] = useState(true);
 
     // Report preview state
     const [previewModalOpen, setPreviewModalOpen] = useState(false);
@@ -20,25 +17,33 @@ export default function FinanzasResumen() {
     const [totalPages, setTotalPages] = useState(1);
     const [previewFileName, setPreviewFileName] = useState('');
 
-    const fetchResumen = async () => {
-        setLoading(true);
-        try {
-            const res = await api.get('/finanzas/resumen');
-            setData(res.data);
-        } catch (error) {
-            addToast('Error al cargar resumen financiero', 'error');
-        } finally {
-            setLoading(false);
+    const {
+        data,
+        loading,
+        refetch: refetchResumen
+    } = useCachedApi(
+        'finanzas:resumen',
+        async ({ signal }) => {
+            const res = await api.get('/finanzas/resumen', { signal });
+            return res.data;
+        },
+        {
+            ttl: 60_000,
+            onError: () => {
+                addToast('Error al cargar resumen financiero', 'error');
+            }
         }
+    );
+
+    const handleRefreshResumen = () => {
+        invalidateCachedApi('finanzas:resumen');
+        refetchResumen().catch(() => {});
     };
 
-    useEffect(() => {
-        fetchResumen();
-    }, []);
-
     // Export to Excel
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (!data) return;
+        const { XLSX } = await loadXlsx();
         const wsData = (data.prestamos_activos || []).map(p => ({
             'Préstamo': p.numero_prestamo,
             'Descripción': p.descripcion,
@@ -58,13 +63,14 @@ export default function FinanzasResumen() {
     };
 
     // Export to PDF con ReportPreviewModal
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         const prestamos = data?.prestamos_activos || [];
         if (!data || prestamos.length === 0) {
             addToast('No hay préstamos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta vertical completo (Letter portrait: 215.9 x 279.4 mm)
         const doc = new jsPDF({
             orientation: 'portrait',
@@ -157,6 +163,9 @@ export default function FinanzasResumen() {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button onClick={handleRefreshResumen} className="btn-secondary" style={{ height: '36px', padding: '0 0.85rem', fontSize: '0.825rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <RefreshCw size={15} /> Actualizar
+                    </button>
                     <button onClick={exportToExcel} disabled={prestamosActivos.length === 0} className="btn-secondary" style={{ height: '36px', padding: '0 1rem', fontSize: '0.825rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                         <FileSpreadsheet size={16} /> Excel
                     </button>

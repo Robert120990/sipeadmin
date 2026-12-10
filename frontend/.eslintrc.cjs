@@ -31,6 +31,12 @@ module.exports = {
         commonjs: true,
       },
     },
+    {
+      files: ['test/**/*.js'],
+      env: {
+        node: true,
+      },
+    },
   ],
   rules: {
     'react/prop-types': 'off',

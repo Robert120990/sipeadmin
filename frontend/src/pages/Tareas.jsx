@@ -13,7 +13,7 @@ import MibotProgramarModal, {
     formatMibotDateTime,
     getDeliveryBadgeStyle
 } from '../components/MibotProgramarModal';
-import * as XLSX from 'xlsx';
+import { loadXlsx } from '../utils/lazyExport';
 import {
     ClipboardCheck,
     Plus,
@@ -1124,12 +1124,13 @@ export default function Tareas() {
     };
 
     // Export to Excel
-    const handleExportExcel = () => {
+    const handleExportExcel = async () => {
         if (!tasks || tasks.length === 0) {
             addToast('No hay tareas para exportar', 'warning');
             return;
         }
 
+        const { XLSX } = await loadXlsx();
         const dataToExport = tasks.map(t => ({
             'ID': t.id,
             'Título': t.titulo,

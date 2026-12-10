@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useCallback } from 'react';
 import { 
     Compass, Fuel, Landmark, AlertTriangle, TrendingUp, 
     Mail, RefreshCw, CheckCircle2, ArrowRight, 
     DollarSign, ShieldAlert, Sparkles, Clock, Copy,
-    FileText, Sun, BellRing
+    FileText, Sun, BellRing, Check, X, ShieldCheck
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -11,17 +11,164 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
-import { formatDateDMY } from '../utils/date';
+import { formatDateDMY, offsetDaysStr, parseDateOnly, todayStr } from '../utils/date';
+import { getStoredUser } from '../utils/auth';
+import { useCachedApi, invalidateCachedApi } from '../hooks/useCachedApi';
 import EstrategiaNav from '../components/EstrategiaNav';
+
+const ADMIN_ROLE_NAMES = new Set([
+    'administrator',
+    'administrador',
+    'admin',
+    'super admin',
+    'super administrador',
+    'superadmin'
+]);
+
+function isAdminRoleUser(user) {
+    if (!user) return false;
+    const roleLabel = String(user.role || user.role_name || '').trim().toLowerCase();
+    return Number(user.role_id) === 1 || ADMIN_ROLE_NAMES.has(roleLabel);
+}
 
 export default function EstrategiaTorreControl() {
     const { addToast } = useToast();
     const { confirm } = useConfirm();
     const navigate = useNavigate();
 
-    const [flashData, setFlashData] = useState(null);
-    const [loading, setLoading] = useState(true);
-    const [loadingAi, setLoadingAi] = useState(false);
+    const currentUser = useMemo(() => getStoredUser(), []);
+    const userPermissions = useMemo(
+        () => (Array.isArray(currentUser?.permissions) ? currentUser.permissions : []),
+        [currentUser]
+    );
+    const isAdminUser = useMemo(() => isAdminRoleUser(currentUser), [currentUser]);
+    const canManageRecordatorios = useMemo(
+        () =>
+            isAdminUser ||
+            userPermissions.includes('manage_recordatorios') ||
+            userPermissions.includes('/dashboard/operaciones/recordatorios'),
+        [isAdminUser, userPermissions]
+    );
+
+    const forceRefreshAiRef = useRef(false);
+
+    const {
+        data: flashBaseData,
+        loading,
+        refetch: refetchFlashBase
+    } = useCachedApi(
+        'estrategia:torre-control:flash',
+        async ({ signal }) => {
+            const res = await api.get('/inteligencia/flash-ejecutivo', {
+                params: { skip_ai: 1 },
+                signal
+            });
+            return res.data;
+        },
+        {
+            ttl: 60_000,
+            onError: (error) => {
+                console.error('Error fetching flash ejecutivo:', error);
+                addToast('Error al cargar la Torre de Control Ejecutiva', 'error');
+            }
+        }
+    );
+
+    // Cargar diagnóstico IA en segundo plano sin bloquear el render operativo
+    const {
+        data: aiOverlay,
+        loading: loadingAi,
+        refetch: refetchAi
+    } = useCachedApi(
+        'estrategia:torre-control:diagnostico-ia',
+        async ({ signal }) => {
+            const refresh = forceRefreshAiRef.current;
+            forceRefreshAiRef.current = false;
+            const res = await api.get('/inteligencia/flash-ejecutivo/diagnostico-ia', {
+                params: refresh ? { refresh: 1 } : {},
+                signal
+            });
+            return res.data;
+        },
+        {
+            ttl: 120_000,
+            enabled: Boolean(flashBaseData)
+        }
+    );
+
+    const flashData = useMemo(() => {
+        if (!flashBaseData) return null;
+        if (aiOverlay?.diagnostico_ia) {
+            return {
+                ...flashBaseData,
+                diagnostico_ia: aiOverlay.diagnostico_ia,
+                diagnostico_ia_fuente: aiOverlay.diagnostico_ia_fuente
+            };
+        }
+        return flashBaseData;
+    }, [flashBaseData, aiOverlay]);
+
+    const {
+        data: reaperturasData,
+        loading: loadingReaperturas,
+        refetch: refetchReaperturas
+    } = useCachedApi(
+        'estrategia:torre-control:reaperturas',
+        async ({ signal }) => {
+            try {
+                const res = await api.get('/bancos/conciliacion/periodos', {
+                    params: { all: '1' },
+                    signal
+                });
+                return { ...(res.data || {}), forbidden: false };
+            } catch (error) {
+                const status = error?.response?.status;
+                if (status === 403 || status === 401) {
+                    return { solicitudes: [], can_approve_reapertura: false, forbidden: true };
+                }
+                throw error;
+            }
+        },
+        {
+            ttl: 45_000,
+            initialData: { solicitudes: [], can_approve_reapertura: false, forbidden: false }
+        }
+    );
+
+    const needsRecordatorioIdLookup = useMemo(() => {
+        if (!canManageRecordatorios) return false;
+        return (flashBaseData?.compromisos_48h || []).some(
+            (c) => String(c.tipo || '').toLowerCase().includes('control de pagos') && !(c.vencimiento_id || c.id || c.recordatorio_vencimiento_id)
+        );
+    }, [canManageRecordatorios, flashBaseData]);
+
+    const {
+        data: recordatoriosPendientes,
+        refetch: refetchRecordatoriosPendientes
+    } = useCachedApi(
+        'estrategia:torre-control:recordatorios-pendientes',
+        async ({ signal }) => {
+            try {
+                const res = await api.get('/operaciones/recordatorios', {
+                    params: {
+                        desde: '2020-01-01',
+                        hasta: offsetDaysStr(2),
+                        estado: 'P'
+                    },
+                    signal
+                });
+                return Array.isArray(res.data) ? res.data : [];
+            } catch (_err) {
+                return [];
+            }
+        },
+        {
+            ttl: 45_000,
+            enabled: needsRecordatorioIdLookup,
+            initialData: []
+        }
+    );
+
     const [periodoVentas, setPeriodoVentas] = useState('ayer'); // 'ayer' | 'hoy'
     const [emailModalOpen, setEmailModalOpen] = useState(false);
     const [emailDestino, setEmailDestino] = useState('');
@@ -30,44 +177,153 @@ export default function EstrategiaTorreControl() {
     const [dossierOpen, setDossierOpen] = useState(false);
     const [dossierPdfSource, setDossierPdfSource] = useState(null);
     const [loadingDossier, setLoadingDossier] = useState(false);
+    const [resolucionComentarios, setResolucionComentarios] = useState({});
+    const [resolvingSolicitudId, setResolvingSolicitudId] = useState(null);
+    const [rechazoModalSol, setRechazoModalSol] = useState(null);
+    const [rechazoComentarioModal, setRechazoComentarioModal] = useState('');
+    const [payingCompromisoKey, setPayingCompromisoKey] = useState(null);
 
     const fetchFlash = async (forceRefreshAi = false) => {
-        setLoading(true);
-        try {
-            const res = await api.get('/inteligencia/flash-ejecutivo', {
-                params: { skip_ai: 1 }
-            });
-            setFlashData(res.data);
-
-            // Cargar diagnóstico IA en segundo plano sin bloquear el render operativo
-            setLoadingAi(true);
-            api.get('/inteligencia/flash-ejecutivo/diagnostico-ia', {
-                params: forceRefreshAi ? { refresh: 1 } : {}
-            }).then((aiRes) => {
-                if (aiRes.data?.diagnostico_ia) {
-                    setFlashData(prev => (prev ? {
-                        ...prev,
-                        diagnostico_ia: aiRes.data.diagnostico_ia,
-                        diagnostico_ia_fuente: aiRes.data.diagnostico_ia_fuente
-                    } : prev));
-                }
-            }).catch(() => {
-                // Conservar diagnóstico fallback local si la IA no está disponible
-            }).finally(() => {
-                setLoadingAi(false);
-            });
-        } catch (error) {
-            console.error('Error fetching flash ejecutivo:', error);
-            addToast('Error al cargar la Torre de Control Ejecutiva', 'error');
-        } finally {
-            setLoading(false);
+        forceRefreshAiRef.current = Boolean(forceRefreshAi);
+        invalidateCachedApi('estrategia:torre-control:');
+        const base = await refetchFlashBase().catch(() => null);
+        if (base) {
+            refetchAi().catch(() => {});
+        }
+        refetchReaperturas().catch(() => {});
+        if (canManageRecordatorios) {
+            refetchRecordatoriosPendientes().catch(() => {});
         }
     };
 
-    useEffect(() => {
-        fetchFlash(false);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    const canApproveReapertura = useMemo(() => {
+        if (reaperturasData?.forbidden) return false;
+        return Boolean(
+            reaperturasData?.can_approve_reapertura ||
+            isAdminUser ||
+            userPermissions.includes('approve_reapertura_conciliacion')
+        );
+    }, [reaperturasData, isAdminUser, userPermissions]);
+
+    const solicitudesPendientes = useMemo(() => {
+        if (reaperturasData?.forbidden) return [];
+        const list = Array.isArray(reaperturasData?.solicitudes) ? reaperturasData.solicitudes : [];
+        return list.filter((s) => String(s.estado || '').toUpperCase() === 'PENDIENTE');
+    }, [reaperturasData]);
+
+    const resolveControlPagoTarget = useCallback((compromiso) => {
+        if (!compromiso) return null;
+        const tipoLower = String(compromiso.tipo || '').toLowerCase();
+        if (!tipoLower.includes('control de pagos')) return null;
+
+        const directId = compromiso.vencimiento_id || compromiso.id || compromiso.recordatorio_vencimiento_id;
+        if (directId) {
+            return { id: directId, forma_pago: compromiso.forma_pago || 'TRANSFERENCIA' };
+        }
+
+        const list = Array.isArray(recordatoriosPendientes) ? recordatoriosPendientes : [];
+        if (!list.length) return null;
+
+        const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const targetDesc = norm(compromiso.descripcion);
+        const targetDate = String(compromiso.fecha || '').slice(0, 10);
+        const targetMonto = Number(compromiso.monto || 0);
+
+        const matches = list.filter((r) => {
+            const expectedDesc = norm(`${r.descripcion || 'Pago fijo'}${r.ubicacion ? ` (${r.ubicacion})` : ''}`);
+            const parts = parseDateOnly(r.vence);
+            const rDate = parts
+                ? `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`
+                : '';
+            return expectedDesc === targetDesc && (!targetDate || rDate === targetDate);
+        });
+        if (!matches.length) return null;
+
+        const exactAmount = matches.find((r) => {
+            const saldo = Number(r.saldo_pendiente ?? r.monto ?? 0);
+            return Math.round(saldo) === Math.round(targetMonto);
+        }) || matches[0];
+
+        return {
+            id: exactAmount.id,
+            forma_pago: exactAmount.forma_pago || exactAmount.observacion || 'TRANSFERENCIA'
+        };
+    }, [recordatoriosPendientes]);
+
+    const submitResolverSolicitud = async (sol, decision, comentarioTexto) => {
+        if (!sol?.id || resolvingSolicitudId) return;
+        const comentario = String(comentarioTexto || '').trim();
+        if (decision === 'RECHAZAR' && comentario.length < 5) {
+            addToast('Ingrese un comentario breve (mínimo 5 caracteres) explicando el rechazo.', 'warning');
+            return;
+        }
+        const fechaLabel = sol.fecha_corte_display || formatDateDMY(sol.fecha_corte);
+        const ok = await confirm(
+            decision === 'APROBAR'
+                ? `¿Aprobar la reapertura del período cerrado al ${fechaLabel} (${sol.banco_nombre || ''} ${sol.cuenta_numero || ''})?`
+                : `¿Rechazar la solicitud de reapertura para el corte ${fechaLabel} (${sol.banco_nombre || ''} ${sol.cuenta_numero || ''})?`,
+            { variant: decision === 'RECHAZAR' ? 'danger' : undefined }
+        );
+        if (!ok) return;
+
+        setResolvingSolicitudId(sol.id);
+        try {
+            const res = await api.post(`/bancos/conciliacion/reaperturas/${sol.id}/resolver`, {
+                decision,
+                comentario
+            });
+            addToast(res.data?.message || 'Solicitud resuelta exitosamente', 'success');
+            setRechazoModalSol(null);
+            setRechazoComentarioModal('');
+            setResolucionComentarios((prev) => {
+                const next = { ...prev };
+                delete next[sol.id];
+                return next;
+            });
+            await fetchFlash(false);
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al resolver la solicitud de reapertura', 'error');
+        } finally {
+            setResolvingSolicitudId(null);
+        }
+    };
+
+    const handleResolverSolicitud = async (sol, decision) => {
+        const inlineComment = String(resolucionComentarios[sol.id] || '').trim();
+        if (decision === 'RECHAZAR' && inlineComment.length < 5) {
+            setRechazoModalSol(sol);
+            setRechazoComentarioModal(inlineComment);
+            return;
+        }
+        await submitResolverSolicitud(sol, decision, inlineComment);
+    };
+
+    const handleMarcarCompromisoPagado = async (compromiso, idxKey) => {
+        if (payingCompromisoKey) return;
+        const target = resolveControlPagoTarget(compromiso);
+        if (!target?.id) {
+            addToast('No se pudo identificar el ID del vencimiento para marcar como pagado.', 'warning');
+            return;
+        }
+        const ok = await confirm(
+            `¿Confirmas marcar como pagado "${compromiso.descripcion}" por $${Number(compromiso.monto || 0).toLocaleString()}?`
+        );
+        if (!ok) return;
+
+        setPayingCompromisoKey(idxKey);
+        try {
+            const res = await api.put(`/operaciones/recordatorios/pagar/${target.id}`, {
+                forma_pago: target.forma_pago || 'TRANSFERENCIA',
+                fecha_cancelacion: todayStr()
+            });
+            addToast(res.data?.message || 'Pago registrado exitosamente', 'success');
+            await fetchFlash(false);
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al registrar el pago en Control de Pagos', 'error');
+        } finally {
+            setPayingCompromisoKey(null);
+        }
+    };
 
     const handleCopiarWhatsApp = () => {
         if (!flashData?.whatsapp_text) return;
@@ -591,23 +847,202 @@ export default function EstrategiaTorreControl() {
                     {/* Compromisos en 48h */}
                     {compromisos.length > 0 && (
                         <div style={{ marginTop: '0.25rem', borderTop: '1px solid var(--border-color)', paddingTop: '0.6rem' }}>
-                            <div style={{ fontSize: '0.78rem', fontWeight: 'bold', color: '#f59e0b', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                                <Clock size={14} /> Pagos Próximos (48 horas y vencidos):
+                            <div style={{ fontSize: '0.78rem', fontWeight: 'bold', color: '#f59e0b', marginBottom: '0.45rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                                    <Clock size={14} /> Pagos Próximos (48 horas y vencidos):
+                                </span>
+                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                                    {compromisos.length} partida(s)
+                                </span>
                             </div>
-                            <ul style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.75rem', color: 'var(--text-muted)', maxHeight: '115px', overflowY: 'auto' }}>
-                                {compromisos.map((c, idx) => (
-                                    <li key={idx} style={{ marginBottom: '0.2rem' }}>
-                                        {c.vencido && (
-                                            <span style={{ color: '#ef4444', fontWeight: 700, marginRight: '0.3rem', fontSize: '0.68rem' }}>[VENCIDO]</span>
-                                        )}
-                                        <strong>{c.tipo}:</strong> {c.descripcion} — <span style={{ color: 'var(--text)', fontWeight: 600 }}>${c.monto?.toLocaleString()}</span> ({formatDateDMY(c.fecha)})
-                                    </li>
-                                ))}
-                            </ul>
+                            <div className="table-responsive" style={{ maxHeight: '190px', overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+                                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '460px' }}>
+                                    <thead style={{ position: 'sticky', top: 0, backgroundColor: 'var(--card-bg)', zIndex: 1 }}>
+                                        <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                            <th style={{ padding: '0.4rem 0.5rem', fontSize: '0.72rem', textAlign: 'left', color: 'var(--text-muted)' }}>TIPO / CONCEPTO</th>
+                                            <th style={{ padding: '0.4rem 0.5rem', fontSize: '0.72rem', textAlign: 'right', color: 'var(--text-muted)' }}>MONTO</th>
+                                            <th style={{ padding: '0.4rem 0.5rem', fontSize: '0.72rem', textAlign: 'center', color: 'var(--text-muted)' }}>VENCE</th>
+                                            {canManageRecordatorios && (
+                                                <th style={{ padding: '0.4rem 0.5rem', fontSize: '0.72rem', textAlign: 'right', color: 'var(--text-muted)' }}>ACCIÓN</th>
+                                            )}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {compromisos.map((c, idx) => {
+                                            const rowKey = `${c.tipo || 'item'}-${c.vencimiento_id || c.id || idx}`;
+                                            const cpTarget = canManageRecordatorios ? resolveControlPagoTarget(c) : null;
+                                            const isPaying = payingCompromisoKey === rowKey;
+                                            return (
+                                                <tr key={rowKey} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '0.78rem' }}>
+                                                    <td style={{ padding: '0.42rem 0.5rem' }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                                            {c.vencido && (
+                                                                <span style={{
+                                                                    fontSize: '0.66rem',
+                                                                    fontWeight: 700,
+                                                                    padding: '0.12rem 0.4rem',
+                                                                    borderRadius: '4px',
+                                                                    backgroundColor: 'rgba(239, 68, 68, 0.16)',
+                                                                    color: '#ef4444'
+                                                                }}>
+                                                                    VENCIDO
+                                                                </span>
+                                                            )}
+                                                            <strong style={{ color: 'var(--text)' }}>{c.tipo}:</strong>
+                                                            <span style={{ color: 'var(--text-muted)' }}>{c.descripcion}</span>
+                                                        </div>
+                                                    </td>
+                                                    <td style={{ padding: '0.42rem 0.5rem', textAlign: 'right', fontWeight: 700, color: 'var(--text)', whiteSpace: 'nowrap' }}>
+                                                        ${Number(c.monto || 0).toLocaleString()}
+                                                    </td>
+                                                    <td style={{ padding: '0.42rem 0.5rem', textAlign: 'center', color: c.vencido ? '#ef4444' : 'var(--text-muted)', whiteSpace: 'nowrap', fontSize: '0.74rem' }}>
+                                                        {formatDateDMY(c.fecha)}
+                                                    </td>
+                                                    {canManageRecordatorios && (
+                                                        <td style={{ padding: '0.42rem 0.5rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                                            {cpTarget?.id ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleMarcarCompromisoPagado(c, rowKey)}
+                                                                    disabled={Boolean(payingCompromisoKey)}
+                                                                    className="btn btn-primary"
+                                                                    style={{ height: '32px', padding: '0 0.65rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#10b981', borderColor: '#10b981' }}
+                                                                >
+                                                                    <Check size={13} /> {isPaying ? 'Pagando...' : 'Marcar Pagado'}
+                                                                </button>
+                                                            ) : (
+                                                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>—</span>
+                                                            )}
+                                                        </td>
+                                                    )}
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     )}
                 </div>
             </div>
+
+            {/* Solicitudes de Reapertura Pendientes (Conciliación Bancaria) */}
+            {!reaperturasData?.forbidden && canApproveReapertura && (
+                <div
+                    className="card glass"
+                    style={{
+                        padding: '0.9rem 1rem',
+                        borderLeft: solicitudesPendientes.length > 0 ? '4px solid #f59e0b' : '4px solid rgba(99, 102, 241, 0.35)'
+                    }}
+                >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: solicitudesPendientes.length > 0 ? '0.65rem' : 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            <ShieldCheck size={17} color={solicitudesPendientes.length > 0 ? '#f59e0b' : 'var(--primary)'} />
+                            <h3 style={{ fontSize: '0.92rem', fontWeight: 700, margin: 0 }}>
+                                Solicitudes de Reapertura Pendientes
+                            </h3>
+                            <span style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                padding: '0.15rem 0.45rem',
+                                borderRadius: '999px',
+                                backgroundColor: solicitudesPendientes.length > 0 ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.14)',
+                                color: solicitudesPendientes.length > 0 ? '#f59e0b' : '#10b981'
+                            }}>
+                                {loadingReaperturas ? '...' : solicitudesPendientes.length}
+                            </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            {solicitudesPendientes.length === 0 && !loadingReaperturas && (
+                                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                    Sin solicitudes pendientes de autorización.
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => navigate('/dashboard/bancos/conciliacion')}
+                                className="btn btn-secondary"
+                                style={{ height: '32px', fontSize: '0.75rem', padding: '0 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            >
+                                Ir a Conciliación <ArrowRight size={13} />
+                            </button>
+                        </div>
+                    </div>
+
+                    {solicitudesPendientes.length > 0 && (
+                        <div className="table-responsive" style={{ border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '800px' }}>
+                                <thead>
+                                    <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                        <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>CUENTA / CORTE</th>
+                                        <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>SOLICITANTE</th>
+                                        <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>MOTIVO</th>
+                                        <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>RESOLUCIÓN</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {solicitudesPendientes.map((sol) => {
+                                        const isResolving = resolvingSolicitudId === sol.id;
+                                        return (
+                                            <tr key={sol.id} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '0.8rem' }}>
+                                                <td style={{ padding: '0.45rem 0.5rem' }}>
+                                                    <div style={{ fontWeight: 700, color: 'var(--text)' }}>
+                                                        {sol.banco_nombre || 'Banco'} · {sol.cuenta_numero || sol.cuenta_nombre}
+                                                    </div>
+                                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                                        Corte: {sol.fecha_corte_display || formatDateDMY(sol.fecha_corte)}
+                                                    </div>
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem' }}>
+                                                    <div style={{ fontWeight: 600 }}>{sol.solicitado_por_nombre || 'Usuario'}</div>
+                                                    {sol.solicitado_at && (
+                                                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                                            {formatDateDMY(sol.solicitado_at)}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem', maxWidth: '280px', color: 'var(--text-muted)' }}>
+                                                    {sol.motivo_solicitud}
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                                        <input
+                                                            type="text"
+                                                            className="form-control"
+                                                            placeholder="Nota (obligatoria si rechaza)..."
+                                                            value={resolucionComentarios[sol.id] || ''}
+                                                            onChange={(e) => setResolucionComentarios((prev) => ({ ...prev, [sol.id]: e.target.value }))}
+                                                            style={{ height: '32px', fontSize: '0.76rem', width: '190px', minWidth: '140px' }}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleResolverSolicitud(sol, 'APROBAR')}
+                                                            disabled={Boolean(resolvingSolicitudId)}
+                                                            className="btn btn-primary"
+                                                            style={{ height: '32px', padding: '0 0.7rem', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.28rem', backgroundColor: '#10b981', borderColor: '#10b981' }}
+                                                        >
+                                                            <Check size={14} /> {isResolving ? 'Procesando...' : 'Aprobar'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleResolverSolicitud(sol, 'RECHAZAR')}
+                                                            disabled={Boolean(resolvingSolicitudId)}
+                                                            className="btn btn-secondary"
+                                                            style={{ height: '32px', padding: '0 0.7rem', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.28rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.45)' }}
+                                                        >
+                                                            <X size={14} /> Rechazar
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Radar Centinela 360° & Pulso Solar / Andelsa */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '0.85rem' }}>
@@ -782,6 +1217,58 @@ export default function EstrategiaTorreControl() {
                         style={{ height: '36px', fontSize: '0.825rem', width: '100%' }}
                     />
                 </div>
+            </Modal>
+
+            {/* Modal para Motivo de Rechazo de Reapertura */}
+            <Modal
+                open={Boolean(rechazoModalSol)}
+                onClose={() => {
+                    if (!resolvingSolicitudId) {
+                        setRechazoModalSol(null);
+                        setRechazoComentarioModal('');
+                    }
+                }}
+                title="Motivo de Rechazo de Reapertura"
+                size="sm"
+                footer={
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={Boolean(resolvingSolicitudId)}
+                            onClick={() => {
+                                setRechazoModalSol(null);
+                                setRechazoComentarioModal('');
+                            }}
+                            style={{ height: '36px', fontSize: '0.825rem' }}
+                        >
+                            Cancelar
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={Boolean(resolvingSolicitudId)}
+                            onClick={() => submitResolverSolicitud(rechazoModalSol, 'RECHAZAR', rechazoComentarioModal)}
+                            style={{ height: '36px', fontSize: '0.825rem', backgroundColor: '#ef4444', borderColor: '#ef4444' }}
+                        >
+                            {resolvingSolicitudId ? 'Rechazando...' : 'Confirmar Rechazo'}
+                        </button>
+                    </div>
+                }
+            >
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.65rem' }}>
+                    Indique el motivo del rechazo para el corte{' '}
+                    <strong>{rechazoModalSol?.fecha_corte_display || formatDateDMY(rechazoModalSol?.fecha_corte)}</strong>{' '}
+                    ({rechazoModalSol?.banco_nombre || ''} {rechazoModalSol?.cuenta_numero || ''}).
+                </div>
+                <textarea
+                    rows={3}
+                    className="form-control"
+                    placeholder="Explique brevemente por qué se rechaza la reapertura (mín. 5 caracteres)..."
+                    value={rechazoComentarioModal}
+                    onChange={(e) => setRechazoComentarioModal(e.target.value)}
+                    style={{ width: '100%', fontSize: '0.825rem' }}
+                />
             </Modal>
 
             {/* Vista Previa Dossier Ejecutivo Semanal PDF (Carta) */}

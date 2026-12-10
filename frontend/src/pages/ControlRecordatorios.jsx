@@ -5,9 +5,7 @@ import {
     Filter, CreditCard, RotateCcw, CalendarClock, Paperclip, Bell, Bot,
     Upload, Camera, Eye, FileText, Loader2
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -1094,11 +1092,12 @@ export default function ControlRecordatorios() {
         }
     };
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (displayRecordatorios.length === 0) {
             addToast('No hay datos en pantalla para exportar', 'warning');
             return;
         }
+        const { XLSX } = await loadXlsx();
         const wsData = displayRecordatorios.map(r => ({
             'ID Principal': r.id_recordatorio,
             'Tipo': r.tipo_operacion || 'CXP',
@@ -1121,12 +1120,13 @@ export default function ControlRecordatorios() {
         addToast('Excel exportado', 'success');
     };
 
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (displayRecordatorios.length === 0) {
             addToast('No hay datos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'landscape',
             unit: 'mm',

@@ -1,4 +1,4 @@
-import { jsPDF } from 'jspdf';
+import { loadJsPdf } from '../../../utils/lazyExport';
 import DesignerService from './DesignerService';
 
 const MM_TO_PX = 3.78; // 96 DPI
@@ -18,6 +18,7 @@ const CheckPdfService = {
      * @returns {Promise<jsPDF>}
      */
     async generatePdf(formato, campos, listaDatos, printerName = null) {
+        const { jsPDF } = await loadJsPdf();
         // Create jsPDF in Letter portrait format (215.9mm x 279.4mm)
         const doc = new jsPDF({
             orientation: 'portrait',
@@ -131,9 +132,10 @@ const CheckPdfService = {
      * para visualizar e imprimir mediante ReportPreviewModal.
      *
      * @param {Object} formato
-     * @returns {jsPDF}
+     * @returns {Promise<jsPDF>}
      */
-    generateCalibrationPdf(formato) {
+    async generateCalibrationPdf(formato) {
+        const { jsPDF } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'portrait',
             unit: 'mm',

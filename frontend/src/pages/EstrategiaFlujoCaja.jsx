@@ -3,8 +3,7 @@ import {
     DollarSign, Calendar, TrendingUp, TrendingDown, AlertTriangle, 
     CheckCircle2, RefreshCw, Layers, ArrowRight, ShieldCheck, ChevronRight, Printer
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -52,11 +51,12 @@ export default function EstrategiaFlujoCaja() {
         return true;
     });
 
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (!timelineFiltrado.length) {
             addToast('No hay días proyectados para generar el PDF', 'warning');
             return;
         }
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
         const pageWidth = doc.internal.pageSize.getWidth();
         const pageHeight = doc.internal.pageSize.getHeight();

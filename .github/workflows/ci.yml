@@ -44,6 +44,9 @@ jobs:
       - name: Run Frontend Lint
         run: pnpm --filter frontend run lint
 
+      - name: Run Frontend Automated Tests
+        run: pnpm --filter frontend test
+
       - name: Run Backend Automated Tests
         run: pnpm --filter backend test
         env:

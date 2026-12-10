@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { Lock, User, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { useToast } from '../components/Toast';
+import SipeBrandLogo from '../components/SipeBrandLogo';
 
 export default function Login() {
     const [username, setUsername] = useState('');
@@ -60,7 +61,9 @@ export default function Login() {
     return (
         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', padding: '1rem' }}>
             <div className="card glass" style={{ width: '100%', maxWidth: '400px' }}>
-                <h2 style={{ textAlign: 'center', marginBottom: '1.5rem', color: 'var(--primary)' }}>SIPE Admin</h2>
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.85rem' }}>
+                    <SipeBrandLogo size={54} title="SIPE Admin" layout="vertical" />
+                </div>
                 <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: isExpired ? '1rem' : '2rem' }}>Inicia sesión para continuar</p>
                 
                 {isExpired && (

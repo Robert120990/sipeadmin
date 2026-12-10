@@ -1,4 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#2563eb"/>
-  <text x="16" y="23" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="white">S</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="sipe-fav-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="52%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <linearGradient id="sipe-fav-s" x1="20" y1="14" x2="44" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#bae6fd"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 4.5C33.4 4.5 34.8 4.85 36.05 5.55L53.2 15.2C55.65 16.58 57.15 19.17 57.15 21.98V42.02C57.15 44.83 55.65 47.42 53.2 48.8L36.05 58.45C33.55 59.85 30.45 59.85 27.95 58.45L10.8 48.8C8.35 47.42 6.85 44.83 6.85 42.02V21.98C6.85 19.17 8.35 16.58 10.8 15.2L27.95 5.55C29.2 4.85 30.6 4.5 32 4.5Z" fill="url(#sipe-fav-bg)"/>
+  <path d="M32 7.2C33.05 7.2 34.08 7.46 35 7.98L50.85 16.9C52.68 17.93 53.8 19.86 53.8 21.96V42.04C53.8 44.14 52.68 46.07 50.85 47.1L35 56.02C33.14 57.07 30.86 57.07 29 56.02L13.15 47.1C11.32 46.07 10.2 44.14 10.2 42.04V21.96C10.2 19.86 11.32 17.93 13.15 16.9L29 7.98C29.92 7.46 30.95 7.2 32 7.2Z" stroke="#67e8f9" stroke-opacity="0.35" stroke-width="1.4"/>
+  <path d="M32 12.8C32 12.8 46.2 26.8 46.2 36.8C46.2 44.75 39.85 51.1 32 51.1C24.15 51.1 17.8 44.75 17.8 36.8C17.8 26.8 32 12.8 32 12.8Z" fill="#0f172a" fill-opacity="0.28" stroke="#67e8f9" stroke-opacity="0.48" stroke-width="1.25"/>
+  <path d="M38.8 26.5C38.8 23.6 35.8 21.8 31.8 21.8C27.8 21.8 25.1 23.85 25.1 26.75C25.1 29.8 27.9 31.05 32.3 32.05C36.6 33.05 39.3 34.4 39.3 37.95C39.3 41.45 36.15 43.9 31.65 43.9C27.45 43.9 24.45 41.8 23.95 38.65" stroke="url(#sipe-fav-s)" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="39.5" cy="21.2" r="2.1" fill="#67e8f9"/>
 </svg>

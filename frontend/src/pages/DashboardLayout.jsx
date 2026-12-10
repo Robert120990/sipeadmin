@@ -7,6 +7,7 @@ import NotificationBell from '../components/NotificationBell';
 import CommandPalette from '../components/CommandPalette';
 import Modal from '../components/Modal';
 import { useToast } from '../components/Toast';
+import SipeBrandLogo from '../components/SipeBrandLogo';
 import { useTickets } from '../context/TicketContext';
 import ColorIcon from '../components/ColorIcon';
 import WorkspaceTabsBar from '../components/workspace/WorkspaceTabsBar';
@@ -1330,6 +1331,7 @@ export default function DashboardLayout() {
             <aside className="sidebar">
                 {isCollapsed ? (
                     <div className="sidebar-collapsed-header">
+                        <SipeBrandLogo size={28} showText={false} style={{ marginBottom: '0.15rem' }} />
                         <div className="sidebar-collapsed-btn-row">
                             <button
                                 type="button"
@@ -1372,9 +1374,9 @@ export default function DashboardLayout() {
                         </div>
                     </div>
                 ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0', marginBottom: '1.5rem', borderBottom: '1px solid var(--border)' }}>
-                        <h2 style={{ margin: 0, fontSize: '1.25rem', overflow: 'hidden', whiteSpace: 'nowrap' }}>SIPE ADMIN</h2>
-                        <div style={{ display: 'flex', gap: '0.25rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0', marginBottom: '1.5rem', borderBottom: '1px solid var(--border)', gap: '0.5rem' }}>
+                        <SipeBrandLogo size={30} title="SIPE" subtitle="ADMIN" compact />
+                        <div style={{ display: 'flex', gap: '0.25rem', flexShrink: 0 }}>
                             <button
                                 onClick={openThemeModal}
                                 style={{ background: 'var(--hover-bg)', border: 'none', color: 'var(--text-muted)', borderRadius: '8px', cursor: 'pointer', padding: '0.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -1640,7 +1642,7 @@ export default function DashboardLayout() {
                 <div className="drawer-overlay" onClick={closeDrawer}>
                     <div className="drawer" onClick={e => e.stopPropagation()}>
                         <div className="drawer-header">
-                            <h2 style={{ margin: 0, color: 'var(--primary)' }}>SIPE Admin</h2>
+                            <SipeBrandLogo size={28} title="SIPE" subtitle="ADMIN" compact />
                             <button className="header-btn" onClick={closeDrawer} aria-label="Cerrar menú">
                                 <X size={20} />
                             </button>

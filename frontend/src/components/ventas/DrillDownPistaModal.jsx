@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
     FileSpreadsheet, AlertTriangle, Search, RefreshCw, AlertCircle 
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXlsx } from '../../utils/lazyExport';
 import Modal from '../Modal';
 
 const moneyFmt = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val || 0);
@@ -17,8 +17,9 @@ export default function DrillDownPistaModal({ drillDownModal, onClose, fecha }) 
 
     if (!drillDownModal) return null;
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (!drillDownModal || !drillDownModal.data?.length) return;
+        const { XLSX } = await loadXlsx();
         const wb = XLSX.utils.book_new();
         const rows = [
             [`DETALLE DE CIERRE DE TURNO: ${drillDownModal.titulo.toUpperCase()}`],

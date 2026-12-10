@@ -3,7 +3,7 @@ import {
     Store, FileSpreadsheet, AlertTriangle, AlertCircle, 
     Layers, Receipt, RefreshCw, Search 
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXlsx } from '../../utils/lazyExport';
 import Modal from '../Modal';
 
 const moneyFmt = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val || 0);
@@ -21,8 +21,9 @@ export default function CorteTiendaModal({ corteModal, onClose }) {
 
     if (!corteModal) return null;
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (!corteModal) return;
+        const { XLSX } = await loadXlsx();
         const wb = XLSX.utils.book_new();
         const rowsCab = [
             [`CORTE DE TIENDA: ${corteModal.empresa}`],

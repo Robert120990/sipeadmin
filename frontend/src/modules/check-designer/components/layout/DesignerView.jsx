@@ -89,8 +89,8 @@ export default function DesignerView(designerState) {
         setZoomLevel(next);
     };
 
-    const handlePrintCalibration = () => {
-        const doc = CheckPdfService.generateCalibrationPdf(formato);
+    const handlePrintCalibration = async () => {
+        const doc = await CheckPdfService.generateCalibrationPdf(formato);
         setCalibrationPdfBlob(doc.output('blob'));
         setShowCalibrationPdf(true);
     };

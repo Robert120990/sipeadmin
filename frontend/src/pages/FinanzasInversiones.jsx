@@ -4,9 +4,7 @@ import {
     Save, FileSpreadsheet, Printer, Trash2, CheckCircle2, 
     XCircle, AlertCircle, ArrowUpRight, ArrowDownRight, Layers, Sparkles
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -372,8 +370,9 @@ export default function FinanzasInversiones() {
     };
 
     // Exportar Cartera a Excel
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (proyectos.length === 0) return;
+        const { XLSX } = await loadXlsx();
         const wsData = proyectos.map(p => ({
             'ID': p.id,
             'Proyecto': p.nombre_proyecto,
@@ -396,12 +395,13 @@ export default function FinanzasInversiones() {
     };
 
     // Exportar Cartera a PDF con ReportPreviewModal
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (proyectos.length === 0) {
             addToast('No hay proyectos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta apaisado completo (Letter landscape: 279.4 x 215.9 mm)
         const doc = new jsPDF({
             orientation: 'landscape',
