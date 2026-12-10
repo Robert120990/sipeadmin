@@ -129,6 +129,7 @@ const getTanquesAutonomia = async () => {
     try {
         const db = getDb();
         if (db) {
+            const cutoff10d = addDaysYMD(getElSalvadorTodayYMD(), -10);
             const [pedidosRows] = await db.query(`
                 SELECT numero_orden, id_estacion, estado,
                        COALESCE(galones_diesel, 0) as galones_diesel,
@@ -136,12 +137,12 @@ const getTanquesAutonomia = async () => {
                        COALESCE(galones_super, 0) as galones_super,
                        COALESCE(galones_ion, 0) as galones_ion
                 FROM portal_pedidos
-                WHERE UPPER(estado) IN ('LIBERADO', 'EN_PROCESO', 'PENDIENTE', 'RETENIDO')
+                WHERE UPPER(estado) IN ('LIBERADO', 'EN_TRANSITO', 'DESPACHADO', 'RETENIDO')
                   AND (
-                      fecha_pedido >= DATE_SUB(CURDATE(), INTERVAL 10 DAY)
-                      OR fecha_solicitada >= DATE_SUB(CURDATE(), INTERVAL 10 DAY)
+                      fecha_pedido >= ?
+                      OR fecha_solicitada >= ?
                   )
-            `);
+            `, [cutoff10d, cutoff10d]);
 
             (pedidosRows || []).forEach(ped => {
                 const empCode = resolveStationEmpCode(ped.id_estacion);
@@ -419,13 +420,13 @@ const calcularSimuladorDGEHM = async (params = {}) => {
 const getAuditoriaMermas = async (desde, hasta) => {
     const accountingDb = await getAccountingDb();
 
-    // Si no se reciben fechas, tomar últimos 7 días
+    // Si no se reciben fechas, tomar últimos 7 días cerrados (hasta ayer SV para excluir turno abierto hoy)
     let dFin = hasta;
     let dInicio = desde;
     if (!dFin || !dInicio) {
         const svToday = getElSalvadorTodayYMD();
-        dFin = svToday;
-        dInicio = addDaysYMD(svToday, -7);
+        dFin = dFin || addDaysYMD(svToday, -1);
+        dInicio = dInicio || addDaysYMD(dFin, -7);
     }
 
     // Ventas acumuladas de cierres

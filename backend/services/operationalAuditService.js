@@ -82,6 +82,7 @@ const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountin
 
             // 1.2 Vales / créditos de pista con antigüedad >= 3 días (72h)
             try {
+                const cutoff72hStr = addDaysYMD(dFin, -3);
                 const [valesRows] = await withRetry(() => accountingDb.query(`
                     SELECT
                         c.branch_id as id_empresa,
@@ -90,25 +91,24 @@ const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountin
                         COALESCE(cu.nombre, CONCAT('Cliente #', COALESCE(cr.cliente_id, 0))) as cliente,
                         COUNT(*) as cantidad_vales,
                         COALESCE(SUM(cr.monto), 0.0) as monto_usd,
-                        DATEDIFF(CURDATE(), c.fecha_turno) as dias_antiguedad
+                        DATEDIFF(?, c.fecha_turno) as dias_antiguedad
                     FROM gas_station_closeouts c
                     JOIN branches b ON c.branch_id = b.id
                     JOIN gas_station_closeout_creditos cr ON c.id = cr.closeout_id
                     LEFT JOIN customers cu ON cr.cliente_id = cu.id
                     LEFT JOIN sales_headers sh
                         ON sh.customer_id = cr.cliente_id
-                       AND sh.branch_id = c.branch_id
                        AND sh.fecha_emision >= c.fecha_turno
                        AND sh.estado = 'emitido'
                     WHERE c.estado = 'cerrado'
                       AND c.branch_id != 12
-                      AND c.fecha_turno BETWEEN ? AND DATE_SUB(CURDATE(), INTERVAL 3 DAY)
+                      AND c.fecha_turno BETWEEN ? AND ?
                       AND sh.id IS NULL
                       AND cr.monto > 0
                     GROUP BY id_empresa, estacion, c.fecha_turno, cliente
                     ORDER BY dias_antiguedad DESC, monto_usd DESC
                     LIMIT 40
-                `, [dInicio]));
+                `, [dFin, dInicio, cutoff72hStr]));
                 valesSinFacturar = (valesRows || []).map(v => ({
                     id_empresa: v.id_empresa,
                     codigo_estacion: resolveStationEmpCode(v.id_empresa),
@@ -127,7 +127,9 @@ const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountin
         pistaRows = [];
     }
 
-    // 1.3 Depósitos bancarios vivos en db_system_rrs (cargo > 0) con fallback a db_sipe_admin.movimientos_bancarios
+    // 1.3 Depósitos bancarios:
+    //     - Si el caller inyecta externalDbParam explícitamente, intentarlo primero y hacer fallback a local db.
+    //     - Por defecto en producción, priorizar Bancos nativo (db_sipe_admin.movimientos_bancarios) antes que externalDb.
     let abonosPorFecha = {};
     let totalAbonosBancosUsd = 0;
     let usingLiveExternalBank = false;
@@ -137,7 +139,30 @@ const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountin
         process.env.NODE_ENV !== 'test' ||
         dbModule.getExternalDb !== defaultGetExternalDb;
 
-    if (canQueryExternal) {
+    const queryLocalBankMovs = async () => {
+        try {
+            const db = getDb();
+            if (!db) return;
+            const [bankMovs] = await db.query(`
+                SELECT fecha, COALESCE(SUM(abono), 0.0) as total_abono
+                FROM movimientos_bancarios
+                WHERE abono > 0 AND fecha BETWEEN ? AND ?
+                  AND deleted_at IS NULL AND transfer_group_id IS NULL
+                GROUP BY fecha
+            `, [dInicio, dFinMas3]);
+
+            (bankMovs || []).forEach(bm => {
+                const fStr = formatYMD(bm.fecha);
+                const val = Number(bm.total_abono || 0);
+                abonosPorFecha[fStr] = (abonosPorFecha[fStr] || 0) + val;
+                totalAbonosBancosUsd += val;
+            });
+        } catch (_errBank) {
+            abonosPorFecha = {};
+        }
+    };
+
+    const queryExternalBankMovs = async () => {
         try {
             const extDb = externalDbParam || await getExternalDb().catch(() => null);
             if (extDb && typeof extDb.query === 'function') {
@@ -164,29 +189,17 @@ const getAuditoriaDineroEnTransito = async ({ dias = 14, accountingDb: accountin
         } catch (_errExtBank) {
             usingLiveExternalBank = false;
         }
-    }
+    };
 
-    if (!usingLiveExternalBank) {
-        try {
-            const db = getDb();
-            if (db) {
-                const [bankMovs] = await db.query(`
-                    SELECT fecha, COALESCE(SUM(abono), 0.0) as total_abono
-                    FROM movimientos_bancarios
-                    WHERE abono > 0 AND fecha BETWEEN ? AND ?
-                      AND deleted_at IS NULL AND transfer_group_id IS NULL
-                    GROUP BY fecha
-                `, [dInicio, dFinMas3]);
-
-                (bankMovs || []).forEach(bm => {
-                    const fStr = formatYMD(bm.fecha);
-                    const val = Number(bm.total_abono || 0);
-                    abonosPorFecha[fStr] = (abonosPorFecha[fStr] || 0) + val;
-                    totalAbonosBancosUsd += val;
-                });
-            }
-        } catch (_errBank) {
-            abonosPorFecha = {};
+    if (externalDbParam) {
+        await queryExternalBankMovs();
+        if (totalAbonosBancosUsd === 0) {
+            await queryLocalBankMovs();
+        }
+    } else {
+        await queryLocalBankMovs();
+        if (totalAbonosBancosUsd === 0 && canQueryExternal) {
+            await queryExternalBankMovs();
         }
     }
 
@@ -408,6 +421,7 @@ const getHomeResumenInteligente = async (user) => {
             try {
                 const db = getDb();
                 if (!db) return null;
+                const cutoff15d = addDaysYMD(getElSalvadorTodayYMD(), -15);
                 const [[pRow]] = await db.query(`
                     SELECT
                         SUM(CASE WHEN UPPER(estado) = 'LIBERADO' THEN 1 ELSE 0 END) as liberados,
@@ -416,9 +430,9 @@ const getHomeResumenInteligente = async (user) => {
                         SUM(CASE WHEN estado_pago = 'PENDIENTE' THEN 1 ELSE 0 END) as pendientes_pago,
                         MAX(sincronizado_at) as ultima_sincronizacion
                     FROM portal_pedidos
-                    WHERE fecha_pedido >= DATE_SUB(CURDATE(), INTERVAL 15 DAY)
-                       OR fecha_solicitada >= DATE_SUB(CURDATE(), INTERVAL 15 DAY)
-                `);
+                    WHERE fecha_pedido >= ?
+                       OR fecha_solicitada >= ?
+                `, [cutoff15d, cutoff15d]);
                 return {
                     liberados: Number(pRow?.liberados || 0),
                     en_proceso: Number(pRow?.en_proceso || 0),

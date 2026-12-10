@@ -102,6 +102,7 @@ const buildLocalAccountBalances = async (today) => {
         accounts.push({
             id: r.id,
             cuenta_bancaria_id: r.id,
+            empresa_id: r.empresa_id || null,
             empresa: r.empresa || '',
             empresa_codigo: r.empresa_codigo || '',
             banco,

@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { 
     Compass, Fuel, DollarSign, ShieldAlert, TrendingUp, CheckCircle2 
 } from 'lucide-react';
+import { getStoredUser } from '../utils/auth';
+import { hasRoutePermission } from '../config/routeRegistry';
 
 const ESTRATEGIA_TABS = [
     { 
@@ -41,6 +43,10 @@ const ESTRATEGIA_TABS = [
 export default function EstrategiaNav() {
     const location = useLocation();
     const navigate = useNavigate();
+    const currentUser = getStoredUser();
+    const visibleTabs = currentUser
+        ? ESTRATEGIA_TABS.filter((tab) => hasRoutePermission(currentUser, tab.path))
+        : ESTRATEGIA_TABS;
 
     return (
         <div 
@@ -75,7 +81,7 @@ export default function EstrategiaNav() {
                 Estrategia:
             </span>
 
-            {ESTRATEGIA_TABS.map((tab) => {
+            {visibleTabs.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = location.pathname === tab.path || 
                     (tab.path === '/dashboard/estrategia/torre-control' && (location.pathname === '/dashboard/estrategia' || location.pathname === '/dashboard/estrategia/'));

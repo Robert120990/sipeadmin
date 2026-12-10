@@ -146,13 +146,14 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
             SELECT fecha_programada, nombre_activo, costo_estimado
             FROM finanzas_planes_mantenimiento
             WHERE fecha_programada BETWEEN ? AND ?
-              AND estado IN ('programado', 'pendiente')
+              AND estado IN ('programado', 'pendiente', 'en_proceso')
         `, [todayStr, fechaFinHorizonteStr]);
         mantenimientosProgramados = mRows;
     } catch (err) {
         console.warn('Error al cargar mantenimientos:', err.message);
     }
 
+    const pumaByDate = new Map();
     try {
         const [pumaRows] = await db.query(`
             SELECT
@@ -162,15 +163,19 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
             FROM portal_pedidos
             WHERE estado_pago IN ('PENDIENTE', 'PARCIAL')
               AND UPPER(estado) IN ('FACTURADO', 'LIBERADO')
-              AND COALESCE(factura_fecha_vencimiento, fecha_solicitada, DATE(fecha_pedido)) BETWEEN ? AND ?
-        `, [todayStr, fechaFinHorizonteStr]);
+              AND COALESCE(factura_fecha_vencimiento, fecha_solicitada, DATE(fecha_pedido)) <= ?
+        `, [fechaFinHorizonteStr]);
         (pumaRows || []).forEach(pr => {
             const m = Number(pr.monto || 0);
             if (m > 0) {
+                const rawYmd = formatDateYMD(pr.fecha_vence) || todayStr;
+                const effectiveYmd = rawYmd < todayStr ? todayStr : rawYmd;
+                const overdueTag = rawYmd < todayStr ? ' [Vencido]' : '';
                 compromisosPumaPendientesUsd += m;
+                pumaByDate.set(effectiveYmd, (pumaByDate.get(effectiveYmd) || 0) + m);
                 recordatoriosPendientes.push({
-                    fecha_vence: pr.fecha_vence,
-                    descripcion: pr.descripcion,
+                    fecha_vence: effectiveYmd,
+                    descripcion: `${pr.descripcion}${overdueTag}`,
                     monto: m
                 });
             }
@@ -179,7 +184,7 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
         // Fallback limpio si portal_pedidos no tiene facturas pendientes
     }
 
-    // 5b. Control de Pagos (web_rc_recordatorios_vencimientos): incorporar saldo pendiente real (descontando abonos parciales)
+    // 5b. Control de Pagos (web_rc_recordatorios_vencimientos): incorporar vencidos + próximos, descontando abonos parciales
     //     separando CXP/GASTO (egresos) y CXC (ingresos)
     const recordatoriosCxcPendientes = [];
     let compromisosControlPagosCxpUsd = 0;
@@ -195,8 +200,8 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
                 LEFT JOIN web_rc_ubicaciones c ON b.id_ubicacion = c.id
                 WHERE b.activo = 1
                   AND a.estado = 'P'
-                  AND a.vencimiento BETWEEN ? AND ?
-            `, [todayStr, fechaFinHorizonteStr]);
+                  AND a.vencimiento <= ?
+            `, [fechaFinHorizonteStr]);
 
             if (Array.isArray(cpRows) && cpRows.length > 0) {
                 const venIds = cpRows.map(r => Number(r.vencimiento_id)).filter(Boolean);
@@ -219,7 +224,7 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
                             `SELECT vencimiento_id, tipo_operacion FROM recordatorios_vencimientos_meta WHERE vencimiento_id IN (${ph})`,
                             venIds
                         );
-                        (mRows || []).forEach(r => metaMap.set(Number(r.vencimiento_id), r.tipo_operacion));
+                        (mRows || []).forEach(r => metaMap.set(Number(r.vencimiento_id), r.tipo_op || r.tipo_operacion));
                     } catch (_eMeta) { /* tabla opcional si aún no existe */ }
                 }
 
@@ -232,20 +237,23 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
                     if (saldoPendiente <= 0) continue;
 
                     const tipoOp = metaMap.get(vid) || abInfo?.tipo_op || 'CXP';
+                    const rawYmd = formatDateYMD(row.fecha_vence) || todayStr;
+                    const effectiveYmd = rawYmd < todayStr ? todayStr : rawYmd;
+                    const overdueTag = rawYmd < todayStr ? ' [Vencido]' : '';
                     const partialTag = pagado > 0 ? ` [Parcial · resta $${saldoPendiente.toFixed(2)}]` : '';
-                    const descLabel = `${row.descripcion || 'Pago programado'}${row.ubicacion ? ` (${row.ubicacion})` : ''}${partialTag}`;
+                    const descLabel = `${row.descripcion || 'Pago programado'}${row.ubicacion ? ` (${row.ubicacion})` : ''}${overdueTag}${partialTag}`;
 
                     if (tipoOp === 'CXC') {
                         compromisosControlPagosCxcUsd += saldoPendiente;
                         recordatoriosCxcPendientes.push({
-                            fecha_vence: row.fecha_vence,
+                            fecha_vence: effectiveYmd,
                             descripcion: descLabel,
                             monto: saldoPendiente
                         });
                     } else {
                         compromisosControlPagosCxpUsd += saldoPendiente;
                         recordatoriosPendientes.push({
-                            fecha_vence: row.fecha_vence,
+                            fecha_vence: effectiveYmd,
                             descripcion: descLabel,
                             monto: saldoPendiente
                         });
@@ -290,8 +298,8 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
 
     const fondoReservaSeguridad = 15000;
 
-    for (let i = 1; i <= horizon; i++) {
-        const dayStr = addDaysYMD(todayStr, i);
+    for (let i = 0; i <= horizon; i++) {
+        const dayStr = i === 0 ? todayStr : addDaysYMD(todayStr, i);
         const [yyyy, mmNum, diaDelMes] = dayStr.split('-').map(Number);
         const dayUtc = new Date(Date.UTC(yyyy, mmNum - 1, diaDelMes, 12, 0, 0));
         const diaSemana = dayUtc.getUTCDay();
@@ -303,9 +311,9 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
         if (diaSemana === 0) factorVenta = 1.05;
         if (diaSemana === 1) factorVenta = 0.90;
 
-        // Ingresos del día (ventas + Cuentas por Cobrar programadas en Control de Pagos)
-        const ingresoCombustible = promedioVentaDiariaCombustible * factorVenta;
-        const ingresoTienda = promedioVentaDiariaTiendas * factorVenta;
+        // En el día i === 0 (HOY en curso) solo se contabilizan cobros/compromisos programados hoy/vencidos, sin inflar con ventas aún sin cerrar
+        const ingresoCombustible = i === 0 ? 0 : promedioVentaDiariaCombustible * factorVenta;
+        const ingresoTienda = i === 0 ? 0 : promedioVentaDiariaTiendas * factorVenta;
         let ingresoCxcRecordatorios = 0;
         recordatoriosCxcPendientes.forEach(r => {
             const rFecha = formatDateYMD(r.fecha_vence);
@@ -315,10 +323,12 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
         });
         const totalIngresosDia = ingresoCombustible + ingresoTienda + ingresoCxcRecordatorios;
 
-        // Egresos del día
+        // Egresos del día (descontando compras facturadas Puma para evitar doble conteo)
         let egresoCombustible = 0;
-        if (diaSemana !== 0) {
-            egresoCombustible = (costoDiarioCombustible * 7) / 6;
+        if (i > 0 && diaSemana !== 0) {
+            const estimadoDia = (costoDiarioCombustible * 7) / 6;
+            const yaFacturadoPumaDia = pumaByDate.get(dayStr) || 0;
+            egresoCombustible = Math.max(0, estimadoDia - yaFacturadoPumaDia);
         }
 
         // Cuotas de préstamos bancarios vencidas este día (respetando mensual/quincenal/semanal y meses cortos)
@@ -401,7 +411,13 @@ const getFlujoCajaProyectado = async (diasHorizonte = 30) => {
                 fecha: dayStr,
                 saldo_proyectado: Math.round(saldoAcumulado),
                 deficit: Math.round(Math.abs(saldoAcumulado)),
-                causa_principal: egresoNomina > 0 ? 'Pago de Planilla Quincenal' : (egresoPrestamos > 0 ? 'Vencimiento de Cuotas Bancarias' : 'Compras de Cisternas de Combustible')
+                causa_principal: egresoNomina > 0
+                    ? 'Pago de Planilla Quincenal'
+                    : (egresoPrestamos > 0
+                        ? 'Vencimiento de Cuotas Bancarias'
+                        : (egresoRecordatorios > 0
+                            ? 'Compromisos Control de Pagos / Quedans / Puma'
+                            : (egresoMantenimientos > 0 ? 'Mantenimientos Programados' : 'Compras de Cisternas de Combustible')))
             });
         } else if (saldoAcumulado < fondoReservaSeguridad) {
             estadoDia = 'reserva_baja';

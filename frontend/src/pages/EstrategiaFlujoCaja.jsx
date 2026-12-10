@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
     DollarSign, Calendar, TrendingUp, TrendingDown, AlertTriangle, 
-    CheckCircle2, RefreshCw, Layers, ArrowRight, ShieldCheck, ChevronRight
+    CheckCircle2, RefreshCw, Layers, ArrowRight, ShieldCheck, ChevronRight, Printer
 } from 'lucide-react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
-import { formatDateDMY } from '../utils/date';
+import ReportPreviewModal from '../components/ReportPreviewModal';
+import { formatDateDMY, todayStr } from '../utils/date';
 import EstrategiaNav from '../components/EstrategiaNav';
 
 export default function EstrategiaFlujoCaja() {
@@ -15,6 +18,10 @@ export default function EstrategiaFlujoCaja() {
     const [forecastData, setForecastData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [filtroEstado, setFiltroEstado] = useState('todos');
+    const [previewOpen, setPreviewOpen] = useState(false);
+    const [pdfSource, setPdfSource] = useState(null);
+    const [totalPages, setTotalPages] = useState(1);
+    const [previewFileName, setPreviewFileName] = useState('');
 
     const fetchForecast = async (dias = horizonte) => {
         setLoading(true);
@@ -44,6 +51,73 @@ export default function EstrategiaFlujoCaja() {
         if (filtroEstado === 'reserva_baja') return t.estado === 'reserva_baja';
         return true;
     });
+
+    const handlePreviewPDF = () => {
+        if (!timelineFiltrado.length) {
+            addToast('No hay días proyectados para generar el PDF', 'warning');
+            return;
+        }
+        const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+
+        doc.setFontSize(13);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(30, 41, 59);
+        doc.text(`PROYECCIÓN DE FLUJO DE CAJA (${horizonte} DÍAS)`, 14, 15);
+
+        doc.setFontSize(8.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+            `Saldo Inicial: $${(kpi.saldo_inicial_bancos || 0).toLocaleString()} | Saldo Mínimo: $${(kpi.saldo_minimo_proyectado || 0).toLocaleString()} | Generado: ${new Date().toLocaleDateString('es-SV')}`,
+            14,
+            21
+        );
+
+        autoTable(doc, {
+            head: [['Fecha', 'Saldo Inicial', 'Ingresos', 'Combustible', 'Prést/Nóm/Mant/Fijos', 'Saldo Final', 'Estado']],
+            body: timelineFiltrado.map(d => {
+                const otrosEg = (d.egresos?.prestamos || 0) + (d.egresos?.nomina || 0) + (d.egresos?.mantenimiento || 0) + (d.egresos?.recordatorios || 0);
+                return [
+                    formatDateDMY(d.fecha),
+                    `$${(d.saldo_inicial ?? 0).toLocaleString()}`,
+                    `+$${(d.ingresos?.total ?? 0).toLocaleString()}`,
+                    `-$${(d.egresos?.combustible ?? 0).toLocaleString()}`,
+                    `-$${otrosEg.toLocaleString()}`,
+                    `$${(d.saldo_final_proyectado ?? 0).toLocaleString()}`,
+                    String(d.estado || 'solvente').toUpperCase()
+                ];
+            }),
+            startY: 26,
+            theme: 'striped',
+            styles: { fontSize: 8, cellPadding: 2 },
+            columnStyles: {
+                1: { halign: 'right' },
+                2: { halign: 'right' },
+                3: { halign: 'right' },
+                4: { halign: 'right' },
+                5: { halign: 'right', fontStyle: 'bold' },
+                6: { halign: 'center' }
+            },
+            headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255] },
+            margin: { left: 14, right: 14, bottom: 15 }
+        });
+
+        const pagesCount = doc.internal.getNumberOfPages();
+        for (let i = 1; i <= pagesCount; i++) {
+            doc.setPage(i);
+            doc.setFontSize(7.5);
+            doc.setTextColor(148, 163, 184);
+            doc.text(`Página ${i} de ${pagesCount}`, pageWidth - 14, pageHeight - 8, { align: 'right' });
+            doc.text('SIPEOFI - Dirección Estratégica', 14, pageHeight - 8);
+        }
+
+        setPdfSource(doc.output('blob'));
+        setTotalPages(pagesCount);
+        setPreviewFileName(`Flujo_Caja_${horizonte}d_${todayStr()}.pdf`);
+        setPreviewOpen(true);
+    };
 
     // Calcular coordenadas SVG para el gráfico de saldo
     const renderMiniChart = () => {
@@ -153,6 +227,15 @@ export default function EstrategiaFlujoCaja() {
                     </div>
 
                     <button 
+                        onClick={handlePreviewPDF}
+                        disabled={!timelineFiltrado.length}
+                        className="btn btn-secondary"
+                        style={{ height: '36px', fontSize: '0.825rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    >
+                        <Printer size={15} /> Vista Previa PDF
+                    </button>
+
+                    <button 
                         onClick={() => fetchForecast(horizonte)}
                         className="btn btn-secondary"
                         style={{ height: '36px', fontSize: '0.825rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
@@ -177,6 +260,11 @@ export default function EstrategiaFlujoCaja() {
                     </div>
                     <div style={{ fontSize: '0.75rem', color: '#10b981' }}>
                         Posición de caja actual
+                        {(kpi.cheques_en_transito_usd ?? 0) > 0 && (
+                            <span style={{ display: 'block', color: '#f59e0b', fontSize: '0.7rem' }}>
+                                Tránsito: ${(kpi.cheques_en_transito_usd || 0).toLocaleString()}
+                            </span>
+                        )}
                     </div>
                 </div>
 
@@ -327,6 +415,11 @@ export default function EstrategiaFlujoCaja() {
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>
                                                 +${(d.ingresos?.total ?? 0).toLocaleString()}
+                                                {(d.ingresos?.cxc_recordatorios ?? 0) > 0 && (
+                                                    <span style={{ display: 'block', fontSize: '0.7rem', color: '#06b6d4', fontWeight: 500 }}>
+                                                        CxC: +${d.ingresos.cxc_recordatorios.toLocaleString()}
+                                                    </span>
+                                                )}
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', color: 'var(--text-muted)' }}>
                                                 -${(d.egresos?.combustible ?? 0).toLocaleString()}
@@ -342,12 +435,17 @@ export default function EstrategiaFlujoCaja() {
                                                         Nómina: -${d.egresos.nomina.toLocaleString()}
                                                     </span>
                                                 )}
+                                                {(d.egresos?.mantenimiento ?? 0) > 0 && (
+                                                    <span style={{ color: '#06b6d4', display: 'block', fontSize: '0.72rem', fontWeight: 600 }}>
+                                                        Mant: -${d.egresos.mantenimiento.toLocaleString()}
+                                                    </span>
+                                                )}
                                                 {(d.egresos?.recordatorios ?? 0) > 0 && (
                                                     <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.72rem' }}>
                                                         Fijos: -${d.egresos.recordatorios.toLocaleString()}
                                                     </span>
                                                 )}
-                                                {(d.egresos?.prestamos ?? 0) === 0 && (d.egresos?.nomina ?? 0) === 0 && (d.egresos?.recordatorios ?? 0) === 0 && (
+                                                {(d.egresos?.prestamos ?? 0) === 0 && (d.egresos?.nomina ?? 0) === 0 && (d.egresos?.mantenimiento ?? 0) === 0 && (d.egresos?.recordatorios ?? 0) === 0 && (
                                                     <span style={{ color: 'var(--text-muted)' }}>$0</span>
                                                 )}
                                             </td>
@@ -381,6 +479,17 @@ export default function EstrategiaFlujoCaja() {
                     </table>
                 </div>
             </div>
+
+            <ReportPreviewModal
+                isOpen={previewOpen}
+                onClose={() => setPreviewOpen(false)}
+                pdfSource={pdfSource}
+                title={`Proyección de Flujo de Caja (${horizonte} días)`}
+                subtitle={`Saldo Mínimo Proyectado: $${(kpi.saldo_minimo_proyectado || 0).toLocaleString()}`}
+                badge="ESTRATEGIA"
+                totalPages={totalPages}
+                fileName={previewFileName}
+            />
         </div>
     );
 }

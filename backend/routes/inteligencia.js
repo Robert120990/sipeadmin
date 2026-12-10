@@ -31,10 +31,27 @@ router.get('/home-resumen', authenticateToken, async (req, res) => {
 // 1. Flash Ejecutivo para Dueños
 router.get('/flash-ejecutivo', authenticateToken, requirePermission(['view_direccion_estrategica', '/dashboard/estrategia/torre-control']), async (req, res) => {
     try {
-        const data = await getFlashEjecutivo();
+        const skipAi = ['1', 'true', 'si', 'yes'].includes(String(req.query.skip_ai || '').trim().toLowerCase());
+        const forceRefreshAi = ['1', 'true', 'si', 'yes'].includes(String(req.query.refresh_ai || '').trim().toLowerCase());
+        const data = await getFlashEjecutivo({ skipAi, forceRefreshAi });
         res.json(data);
     } catch (error) {
         sendSafeError(res, error, 'Error al generar el flash ejecutivo');
+    }
+});
+
+// 1B. Refresco asíncrono del Diagnóstico IA del Flash Ejecutivo
+router.get('/flash-ejecutivo/diagnostico-ia', authenticateToken, requirePermission(['view_direccion_estrategica', '/dashboard/estrategia/torre-control']), async (req, res) => {
+    try {
+        const forceRefreshAi = ['1', 'true', 'si', 'yes'].includes(String(req.query.refresh || '').trim().toLowerCase());
+        const data = await getFlashEjecutivo({ skipAi: false, forceRefreshAi });
+        res.json({
+            fecha: data.fecha,
+            diagnostico_ia: data.diagnostico_ia,
+            diagnostico_ia_fuente: data.diagnostico_ia_fuente
+        });
+    } catch (error) {
+        sendSafeError(res, error, 'Error al obtener diagnóstico IA de Torre de Control');
     }
 });
 

@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { 
     CheckCircle2, RefreshCw, Search, DollarSign, 
-    Copy, Eye, FileText, Receipt, CheckCheck, Clock, AlertTriangle, X
+    Copy, Eye, FileText, Receipt, CheckCheck, Clock, AlertTriangle, X, Printer
 } from 'lucide-react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
-import { formatDateDMY } from '../utils/date';
+import { formatDateDMY, todayStr } from '../utils/date';
 import Modal from '../components/Modal';
+import ReportPreviewModal from '../components/ReportPreviewModal';
 import EstrategiaNav from '../components/EstrategiaNav';
 
 export default function EstrategiaCreditos() {
@@ -25,6 +28,10 @@ export default function EstrategiaCreditos() {
     const [activeTab, setActiveTab] = useState('dtes'); // 'dtes' | 'abonos'
     const [filtroEstadoDte, setFiltroEstadoDte] = useState('todos'); // 'todos' | 'pendientes' | 'abonos' | 'pagados'
     const [searchDte, setSearchDte] = useState('');
+    const [previewOpen, setPreviewOpen] = useState(false);
+    const [pdfSource, setPdfSource] = useState(null);
+    const [totalPages, setTotalPages] = useState(1);
+    const [previewFileName, setPreviewFileName] = useState('');
 
     const fetchCreditos = async () => {
         setLoading(true);
@@ -86,6 +93,69 @@ export default function EstrategiaCreditos() {
         addToast(`Alerta para ${cliente.cliente} copiada al portapapeles`, 'success');
     };
 
+    const handlePreviewPDF = () => {
+        if (!clientesFiltrados.length) {
+            addToast('No hay clientes en la vista actual para exportar', 'warning');
+            return;
+        }
+        const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+
+        doc.setFontSize(13);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(30, 41, 59);
+        doc.text('REPORTE DE CARTERA DE CRÉDITO Y MORA DE FLOTAS', 14, 15);
+
+        doc.setFontSize(8.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+            `Cartera Activa: $${(resumen.total_cartera_activa_usd || 0).toLocaleString()} | Saldo Vencido: $${(resumen.total_saldo_vencido_usd || 0).toLocaleString()} | Generado: ${new Date().toLocaleDateString('es-SV')}`,
+            14,
+            21
+        );
+
+        autoTable(doc, {
+            head: [['Cliente / Flota', 'Empresa', 'Límite', 'Saldo Pend.', 'Vencido', 'Mora (d)', 'Riesgo']],
+            body: clientesFiltrados.map(c => [
+                c.cliente || 'N/A',
+                c.empresa_emisora || 'SIPE',
+                `$${(c.limite_credito || 0).toLocaleString()}`,
+                `$${(c.saldo_pendiente || 0).toLocaleString()}`,
+                `$${(c.saldo_vencido_usd || 0).toLocaleString()}`,
+                `${c.dias_mora || 0}d`,
+                String(c.nivel_riesgo || 'bajo').toUpperCase()
+            ]),
+            startY: 26,
+            theme: 'striped',
+            styles: { fontSize: 8, cellPadding: 2 },
+            columnStyles: {
+                2: { halign: 'right' },
+                3: { halign: 'right', fontStyle: 'bold' },
+                4: { halign: 'right' },
+                5: { halign: 'center' },
+                6: { halign: 'center' }
+            },
+            headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255] },
+            margin: { left: 14, right: 14, bottom: 15 }
+        });
+
+        const pagesCount = doc.internal.getNumberOfPages();
+        for (let i = 1; i <= pagesCount; i++) {
+            doc.setPage(i);
+            doc.setFontSize(7.5);
+            doc.setTextColor(148, 163, 184);
+            doc.text(`Página ${i} de ${pagesCount}`, pageWidth - 14, pageHeight - 8, { align: 'right' });
+            doc.text('SIPEOFI - Control de Crédito y Flotas', 14, pageHeight - 8);
+        }
+
+        setPdfSource(doc.output('blob'));
+        setTotalPages(pagesCount);
+        setPreviewFileName(`Creditos_Flotas_${todayStr()}.pdf`);
+        setPreviewOpen(true);
+    };
+
     // DTEs filtrados en el modal
     const modalDtes = detalleData?.dtes || [];
     const modalAbonos = detalleData?.abonos || [];
@@ -124,13 +194,23 @@ export default function EstrategiaCreditos() {
                     </div>
                 </div>
 
-                <button 
-                    onClick={fetchCreditos}
-                    className="btn btn-primary"
-                    style={{ height: '36px', fontSize: '0.825rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                >
-                    <RefreshCw size={15} /> Actualizar
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button 
+                        onClick={handlePreviewPDF}
+                        disabled={!clientesFiltrados.length}
+                        className="btn btn-secondary"
+                        style={{ height: '36px', fontSize: '0.825rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    >
+                        <Printer size={15} /> Vista Previa PDF
+                    </button>
+                    <button 
+                        onClick={fetchCreditos}
+                        className="btn btn-primary"
+                        style={{ height: '36px', fontSize: '0.825rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    >
+                        <RefreshCw size={15} /> Actualizar
+                    </button>
+                </div>
             </div>
 
             {/* KPI Cards */}
@@ -303,6 +383,11 @@ export default function EstrategiaCreditos() {
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 'bold', color: esCritico ? '#ef4444' : 'var(--text)' }}>
                                                 ${c.saldo_pendiente?.toLocaleString()}
+                                                {(c.saldo_vencido_usd || 0) > 0 && (
+                                                    <span style={{ display: 'block', fontSize: '0.7rem', color: '#ef4444', fontWeight: 600 }}>
+                                                        Vencido: ${c.saldo_vencido_usd.toLocaleString()}
+                                                    </span>
+                                                )}
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', width: '130px' }}>
                                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', marginBottom: '0.2rem' }}>
@@ -835,6 +920,17 @@ export default function EstrategiaCreditos() {
                     )}
                 </div>
             </Modal>
+
+            <ReportPreviewModal
+                isOpen={previewOpen}
+                onClose={() => setPreviewOpen(false)}
+                pdfSource={pdfSource}
+                title="Control de Crédito y Mora de Flotas"
+                subtitle={`Saldo Vencido Total: $${(resumen.total_saldo_vencido_usd || 0).toLocaleString()} USD`}
+                badge="ESTRATEGIA"
+                totalPages={totalPages}
+                fileName={previewFileName}
+            />
         </div>
     );
 }

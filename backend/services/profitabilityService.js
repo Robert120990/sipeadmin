@@ -2,7 +2,7 @@ const dbModule = require('../db');
 const getDb = (...args) => dbModule.getDb(...args);
 const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
 const withRetry = (...args) => dbModule.withRetry(...args);
-const { branchToEmpId, OFFICIAL_ESTACIONES } = require('./consultasCatalog');
+const { branchToEmpId, saasBranchMap, OFFICIAL_ESTACIONES } = require('./consultasCatalog');
 const solarEnergyService = require('./solarEnergyService');
 const { getElSalvadorTodayYMD, addDaysYMD } = require('../utils/dateSv');
 
@@ -45,8 +45,8 @@ const getRentabilidadPorEstacion = async (fechaDesde, fechaHasta, options = {}) 
         dInicio = dInicio || addDaysYMD(dFin, -30);
     }
 
-    const tInicio = new Date(dInicio + 'T00:00:00');
-    const tFin = new Date(dFin + 'T00:00:00');
+    const tInicio = new Date(dInicio + 'T12:00:00Z');
+    const tFin = new Date(dFin + 'T12:00:00Z');
     const numDias = Math.max(1, Math.round((tFin - tInicio) / (1000 * 60 * 60 * 24)) + 1);
     const factorDias = numDias / 30;
 
@@ -144,33 +144,51 @@ const getRentabilidadPorEstacion = async (fechaDesde, fechaHasta, options = {}) 
                 hasRealFuelCosts = true;
             });
 
+            let totalMantSinAsignar = 0;
             const [mantRows] = await db.query(`
-                SELECT empresa_id, COALESCE(SUM(costo_estimado), 0) as total_mant
-                FROM finanzas_planes_mantenimiento
-                WHERE COALESCE(fecha_ejecutada, fecha_programada) BETWEEN ? AND ?
-                  AND estado IN ('completado', 'programado', 'pendiente')
-                GROUP BY empresa_id
+                SELECT m.empresa_id, e.codigo AS empresa_codigo, COALESCE(SUM(m.costo_estimado), 0) as total_mant
+                FROM finanzas_planes_mantenimiento m
+                LEFT JOIN empresas e ON m.empresa_id = e.id
+                WHERE COALESCE(m.fecha_ejecutada, m.fecha_programada) BETWEEN ? AND ?
+                  AND m.estado IN ('completado', 'programado', 'pendiente', 'en_proceso')
+                GROUP BY m.empresa_id, e.codigo
             `, [dInicio, dFin]);
+            const stationCodesSet = new Set((stations || []).map(st => resolveStationEmpCode(st.id_empresa)));
             (mantRows || []).forEach(m => {
-                mantenimientoMap[String(m.empresa_id)] = Number(m.total_mant || 0);
+                const monto = Number(m.total_mant || 0);
+                if (monto <= 0) return;
+                const empCodeCand = resolveStationEmpCode(m.empresa_codigo || saasBranchMap[String(m.empresa_codigo || '')] || m.empresa_id);
+                if (stationCodesSet.has(empCodeCand)) {
+                    mantenimientoMap[empCodeCand] = (mantenimientoMap[empCodeCand] || 0) + monto;
+                } else {
+                    totalMantSinAsignar += monto;
+                }
             });
+            if (totalMantSinAsignar > 0 && stations.length > 0) {
+                const cuotaCorporativa = totalMantSinAsignar / stations.length;
+                stations.forEach(st => {
+                    const stCode = resolveStationEmpCode(st.id_empresa);
+                    mantenimientoMap[stCode] = (mantenimientoMap[stCode] || 0) + cuotaCorporativa;
+                });
+            }
         }
     } catch (_errLocal) {
         // Fallback limpio
     }
 
-    // 4. Nómina real en rh_planillas (agrupada por sucursal si existe, o prorrateada en estaciones activas)
+    // 4. Nómina real en rh_planillas JOIN rh_empleados (donde reside branch_id en Nova SaaS)
     const payrollByBranch = {};
     let totalPayrollFallbackPerStation = 0;
     let hasRealPayroll = false;
     try {
         const [payrollRows] = await withRetry(() => accountingDb.query(`
-            SELECT branch_id, COALESCE(SUM(monto_recibir), 0.0) as total_planilla
-            FROM rh_planillas
-            WHERE COALESCE(estado, 'pendiente') != 'anulada'
-              AND CONCAT(periodo_anio, '-', LPAD(periodo_mes, 2, '0'), '-', CASE WHEN quincena = 1 OR quincena = 'primera' THEN '15' ELSE '28' END)
+            SELECT emp.branch_id AS branch_id, COALESCE(SUM(pl.monto_recibir), 0.0) as total_planilla
+            FROM rh_planillas pl
+            INNER JOIN rh_empleados emp ON pl.empleado_id = emp.id
+            WHERE COALESCE(pl.estado, 'pendiente') != 'anulada'
+              AND CONCAT(pl.periodo_anio, '-', LPAD(pl.periodo_mes, 2, '0'), '-', CASE WHEN pl.quincena = 1 OR pl.quincena = 'primera' THEN '15' ELSE '28' END)
                   BETWEEN ? AND ?
-            GROUP BY branch_id
+            GROUP BY emp.branch_id
         `, [dInicio, dFin]));
         if (Array.isArray(payrollRows) && payrollRows.length > 0) {
             let unassignedSum = 0;
@@ -190,47 +208,80 @@ const getRentabilidadPorEstacion = async (fechaDesde, fechaHasta, options = {}) 
             }
         }
     } catch (_errPayroll) {
-        // Si rh_planillas no tiene branch_id o no está disponible, usar respaldo proporcional
+        // Si rh_empleados no tiene branch_id o no está disponible, usar respaldo proporcional
     }
 
-    // 5. Ahorro energético solar real por estación en el rango
+    // 5. Ahorro energético solar real por estación (incluyendo planta corporativa Andelsa 55 kWp + BESS)
     const solarAhorroByEmp = {};
+    let ahorroSolarCorporativoAndelsa = 0;
     try {
         const solarRango = await solarEnergyService.getSolarAhorroRango(dInicio, dFin);
         const listaSolar = solarRango?.desglose_por_estacion || solarRango?.estaciones || [];
+        const stationCodesSet = new Set((stations || []).map(st => resolveStationEmpCode(st.id_empresa)));
         listaSolar.forEach(item => {
-            const code = resolveStationEmpCode(item.id_empresa || item.saas_branch_id || item.branch_id);
+            const rawRef = item.id_empresa || item.saas_branch_id || item.branch_id;
+            const code = resolveStationEmpCode(rawRef);
             const ahorro = Number(item.total_ahorro_usd ?? item.ahorro_usd ?? 0);
-            if (code && ahorro > 0) {
+            if (ahorro <= 0) return;
+            if (code && stationCodesSet.has(code)) {
                 solarAhorroByEmp[code] = (solarAhorroByEmp[code] || 0) + ahorro;
+            } else {
+                ahorroSolarCorporativoAndelsa += ahorro;
             }
         });
     } catch (_errSolar) {
         // Fallback limpio
     }
 
-    // 6. Ventas de Tienda de conveniencia (sales_headers POS en la sucursal, incluyendo impuestos exactos DTE)
+    // 6. Ventas de Tienda de conveniencia desde POS cerrado (pos_shifts JOIN points_of_sale, sin mezclar DTEs de combustible)
     const tiendasMap = {};
     try {
         const sqlTiendas = `
-            SELECT branch_id as id_empresa,
-                   COALESCE(SUM(total_pagar), 0.0) as total_tienda,
-                   COALESCE(SUM(COALESCE(total_iva, 0) + COALESCE(fovial, 0) + COALESCE(cotrans, 0) + COALESCE(iva_percibido, 0) + COALESCE(iva_retenido, 0)), 0.0) as impuestos_tienda,
-                   COALESCE(SUM(COALESCE(total_gravado, 0) + COALESCE(total_exento, 0) + COALESCE(total_nosujetas, 0)), 0.0) as total_tienda_neto
-            FROM sales_headers
-            WHERE estado = 'emitido' AND fecha_emision BETWEEN ? AND ?
-            GROUP BY branch_id
+            SELECT CASE WHEN p.branch_id = 12 THEN 7 ELSE p.branch_id END as id_empresa,
+                   COALESCE(SUM(s.total_sales), 0.0) as total_tienda
+            FROM pos_shifts s
+            INNER JOIN points_of_sale p ON s.pos_id = p.id
+            WHERE s.status = 'closed'
+              AND (p.nombre LIKE '%Tienda%' OR p.nombre LIKE '%Super%' OR p.nombre LIKE '%Market%')
+              AND DATE(COALESCE(s.closed_at, s.opened_at)) BETWEEN ? AND ?
+            GROUP BY CASE WHEN p.branch_id = 12 THEN 7 ELSE p.branch_id END
         `;
         const [tiendasRows] = await withRetry(() => accountingDb.query(sqlTiendas, [dInicio, dFin]));
-        tiendasRows.forEach(t => {
-            tiendasMap[t.id_empresa] = {
-                bruto: Number(t.total_tienda || 0),
-                impuestos: Number(t.impuestos_tienda || 0),
-                neto: Number(t.total_tienda_neto || 0)
-            };
-        });
+        if (Array.isArray(tiendasRows) && tiendasRows.length > 0) {
+            tiendasRows.forEach(t => {
+                const bruto = Number(t.total_tienda || 0);
+                const neto = bruto / (1 + ivaRate);
+                tiendasMap[t.id_empresa] = {
+                    bruto,
+                    impuestos: Math.max(0, bruto - neto),
+                    neto
+                };
+            });
+        } else {
+            // Fallback para registros DTE puros de tienda o mocks sin pos_shifts
+            const sqlTiendasFallback = `
+                SELECT CASE WHEN s.branch_id = 12 THEN 7 ELSE s.branch_id END as id_empresa,
+                       COALESCE(SUM(s.total_pagar), 0.0) as total_tienda,
+                       COALESCE(SUM(s.total_iva), 0.0) as impuestos_tienda,
+                       COALESCE(SUM(s.total_gravada), 0.0) as total_tienda_neto
+                FROM sales_headers s
+                WHERE s.estado = 'emitido'
+                  AND s.pos_id IS NOT NULL
+                  AND s.fecha_emision BETWEEN ? AND ?
+                GROUP BY CASE WHEN s.branch_id = 12 THEN 7 ELSE s.branch_id END
+            `;
+            const [fbRows] = await withRetry(() => accountingDb.query(sqlTiendasFallback, [dInicio, dFin]));
+            (fbRows || []).forEach(t => {
+                const bruto = Number(t.total_tienda || 0);
+                const impRaw = Number(t.impuestos_tienda || 0);
+                const netoRaw = Number(t.total_tienda_neto || 0);
+                const neto = netoRaw > 0 ? netoRaw : (impRaw > 0 ? Math.max(0, bruto - impRaw) : bruto / (1 + ivaRate));
+                const impuestos = impRaw > 0 ? impRaw : Math.max(0, bruto - neto);
+                tiendasMap[t.id_empresa] = { bruto, impuestos, neto };
+            });
+        }
     } catch (_e) {
-        // Si no hay ventas de tienda registradas
+        // Si no hay cierres de tienda registrados
     }
 
     // 7. Ventas de Lubricantes en cierres de pista cerrados
@@ -311,23 +362,13 @@ const getRentabilidadPorEstacion = async (fechaDesde, fechaHasta, options = {}) 
         const costoFleteCisternas = galonesTotal * fleteUnitario;
 
         const costoBaseCombustible = (gD * cD) + (gR * cR) + (gS * cS) + (gI * cI);
-        let margenCombustible;
-        if (excluirImpuestos) {
-            if (ventaCombustible > 0 && costoBaseCombustible > 0 && hasRealFuelCosts) {
-                margenCombustible = ventaCombustible - costoBaseCombustible - costoFleteCisternas;
-            } else if (ventaCombustible > (costoBaseCombustible + costoFleteCisternas) && ventaCombustible > 0) {
-                margenCombustible = ventaCombustible - costoBaseCombustible - costoFleteCisternas;
-            } else {
-                margenCombustible = Math.max(0, (galonesTotal * 0.28) - costoFleteCisternas);
-            }
-        } else {
-            // Si el precio de venta registrado supera el costo mayorista real, calculamos margen real; si no (ej. precios seed de otro período), aplicamos margen mayorista real o respaldo
-            margenCombustible = ventaCombustible > (costoBaseCombustible + costoFleteCisternas) && ventaCombustible > 0
-                ? (ventaCombustible - costoBaseCombustible - costoFleteCisternas)
-                : (ventaCombustible > costoBaseCombustible && ventaCombustible > 0
-                    ? (ventaCombustible - costoBaseCombustible)
-                    : Math.max(0, (galonesTotal * 0.28) - costoFleteCisternas));
-        }
+        // Si el precio/costo unitario neto registrado es cubierto por la venta (bruta o neta), calculamos margen real;
+        // de lo contrario, aplicamos respaldo operativo estándar ($0.28/gal - flete) sin descontar impuestos dos veces sobre el costo.
+        const margenCombustible = ventaCombustible > (costoBaseCombustible + costoFleteCisternas) && ventaCombustible > 0
+            ? (ventaCombustible - costoBaseCombustible - costoFleteCisternas)
+            : (ventaCombustible > costoBaseCombustible && ventaCombustible > 0
+                ? (ventaCombustible - costoBaseCombustible)
+                : Math.max(0, (galonesTotal * 0.28) - costoFleteCisternas));
 
         // Tiendas (Margen comercial promedio 24% — descontando IVA/FOVIAL/COTRANS/percepciones DTE si toggle activo)
         const tiendaObj = tiendasMap[id] || { bruto: 0, impuestos: 0, neto: 0 };
@@ -359,7 +400,7 @@ const getRentabilidadPorEstacion = async (fechaDesde, fechaHasta, options = {}) 
         const ahorroSolarEstacion = solarAhorroByEmp[empCode] || 0;
         const energiaNetaEstacion = Math.max(180 * factorDias, energiaBrutaEstimada - ahorroSolarEstacion);
         const otrosFijosAdmin = 850 * factorDias;
-        const mantenimientoEstacion = mantenimientoMap[String(id)] || 0;
+        const mantenimientoEstacion = mantenimientoMap[empCode] || 0;
 
         const gastosFijosPeriodo = planillaEstacion + energiaNetaEstacion + otrosFijosAdmin + mantenimientoEstacion;
         const totalGastosOperativos = gastosVariablesPista + gastosFijosPeriodo;
@@ -454,7 +495,8 @@ const getRentabilidadPorEstacion = async (fechaDesde, fechaHasta, options = {}) 
             margen_bruto_total: Math.round(granTotalMargenBruto),
             utilidad_operativa_total: Math.round(granTotalUtilidadNeta),
             flete_total_usd: Math.round(granTotalFleteUsd),
-            ahorro_solar_total_usd: Math.round(granTotalAhorroSolarUsd),
+            ahorro_solar_total_usd: Math.round(granTotalAhorroSolarUsd + ahorroSolarCorporativoAndelsa),
+            ahorro_solar_andelsa_usd: Math.round(ahorroSolarCorporativoAndelsa),
             impuestos_descontados_total_usd: Math.round(granTotalImpuestosDescontados),
             desglose_impuestos: {
                 fovial_usd: Math.round(granTotalFovialUsd),
@@ -468,7 +510,7 @@ const getRentabilidadPorEstacion = async (fechaDesde, fechaHasta, options = {}) 
                 fovial_galon: fovialPerGallon,
                 cotrans_galon: cotransPerGallon
             },
-            fuente_costos: (hasRealFuelCosts || hasRealPayroll || granTotalAhorroSolarUsd > 0) ? 'real_integrado' : 'estimado_estandar',
+            fuente_costos: (hasRealFuelCosts || hasRealPayroll || (granTotalAhorroSolarUsd + ahorroSolarCorporativoAndelsa) > 0) ? 'real_integrado' : 'estimado_estandar',
             margen_neto_promedio_galon: granTotalGalones > 0 ? Math.round((granTotalUtilidadNeta / granTotalGalones) * 1000) / 1000 : 0,
             estaciones_estrella: reporteEstaciones.filter(e => e.clasificacion === 'estrella').length,
             estaciones_en_perdida: reporteEstaciones.filter(e => e.clasificacion === 'en_perdida').length

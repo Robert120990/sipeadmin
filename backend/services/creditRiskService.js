@@ -9,7 +9,10 @@ const getRiesgoCreditoFlotas = async () => {
 
     const accountingDb = await getAccountingDb();
 
-    // 1. Facturas y saldos de clientes a crédito
+    const { getElSalvadorTodayYMD, addDaysYMD, formatDateYMD } = require('../utils/dateSv');
+    const todayStr = getElSalvadorTodayYMD();
+
+    // 1. Facturas y saldos de clientes a crédito (incluyendo saldo vencido exacto por antigüedad de cada DTE)
     const query = `
         SELECT 
             c.id,
@@ -22,6 +25,13 @@ const getRiesgoCreditoFlotas = async () => {
             COALESCE(SUM(s.total_pagar), 0.0) as facturado_credito,
             COALESCE(MAX(p.total_pagado), 0.0) as total_pagado,
             GREATEST(0.0, COALESCE(SUM(s.total_pagar), 0.0) - COALESCE(MAX(p.total_pagado), 0.0)) as saldo_pendiente,
+            COALESCE(SUM(
+                CASE WHEN DATEDIFF(?, s.fecha_emision) > COALESCE(c.dias_credito, 15)
+                          AND s.total_pagar > COALESCE(sp.abonado_dte, 0.0) + 0.01
+                     THEN GREATEST(0.0, s.total_pagar - COALESCE(sp.abonado_dte, 0.0))
+                     ELSE 0.0
+                END
+            ), 0.0) as saldo_vencido_dtes,
             MIN(CASE WHEN s.total_pagar > COALESCE(sp.abonado_dte, 0.0) + 0.01 THEN s.fecha_emision ELSE NULL END) as factura_mas_antigua_pendiente
         FROM customers c
         INNER JOIN companies comp ON c.company_id = comp.id
@@ -41,14 +51,12 @@ const getRiesgoCreditoFlotas = async () => {
         GROUP BY c.id, c.company_id, comp.nombre_comercial, c.nombre_comercial, c.nombre, c.nit, c.nrc, c.dias_credito
         HAVING saldo_pendiente > 0.01
         ORDER BY saldo_pendiente DESC
-        LIMIT 50
+        LIMIT 500
     `;
-    const [rows] = await withRetry(() => accountingDb.query(query));
-    clientes = rows;
+    const [rows] = await withRetry(() => accountingDb.query(query, [todayStr]));
+    clientes = [...(rows || [])];
 
     // 2. Vales de pista no facturados en turnos cerrados (últimos 30 días sin CCF emitido posterior)
-    const { getElSalvadorTodayYMD, addDaysYMD, formatDateYMD } = require('../utils/dateSv');
-    const todayStr = getElSalvadorTodayYMD();
     const valesSince = addDaysYMD(todayStr, -30);
     const valesPistaMap = {};
     try {
@@ -70,6 +78,33 @@ const getRiesgoCreditoFlotas = async () => {
         valesRows.forEach(v => {
             if (v.cliente_id) valesPistaMap[v.cliente_id] = Number(v.total_vales || 0);
         });
+
+        // Incorporar clientes con vales pendientes sin saldo previo en sales_headers
+        const existingIds = new Set(clientes.map(c => Number(c.id)));
+        const missingValeClientIds = Object.keys(valesPistaMap)
+            .map(Number)
+            .filter(id => id > 0 && !existingIds.has(id) && valesPistaMap[id] > 0.01);
+        if (missingValeClientIds.length > 0) {
+            const ph = missingValeClientIds.map(() => '?').join(',');
+            const [extraCusts] = await withRetry(() => accountingDb.query(`
+                SELECT c.id, c.company_id, comp.nombre_comercial as empresa_emisora,
+                       COALESCE(c.nombre_comercial, c.nombre) as cliente_nombre,
+                       c.nit, c.nrc, COALESCE(c.dias_credito, 15) as dias_plazo
+                FROM customers c
+                INNER JOIN companies comp ON c.company_id = comp.id
+                WHERE c.id IN (${ph})
+            `, missingValeClientIds));
+            (extraCusts || []).forEach(ec => {
+                clientes.push({
+                    ...ec,
+                    facturado_credito: 0,
+                    total_pagado: 0,
+                    saldo_pendiente: 0,
+                    saldo_vencido_dtes: 0,
+                    factura_mas_antigua_pendiente: null
+                });
+            });
+        }
     } catch (e) {
         // Opcional si la tabla no está poblada
     }
@@ -104,7 +139,10 @@ const getRiesgoCreditoFlotas = async () => {
         }
 
         totalCarteraCredito += saldo;
-        if (diasMora > 0) totalSaldoVencido += saldo;
+        const saldoVencidoCliente = diasMora > 0
+            ? Math.min(saldoFacturas, Number(c.saldo_vencido_dtes || saldoFacturas))
+            : 0;
+        totalSaldoVencido += saldoVencidoCliente;
 
         // Semáforo de riesgo
         let nivelRiesgo = 'bajo';
@@ -122,14 +160,17 @@ const getRiesgoCreditoFlotas = async () => {
         return {
             id: c.id,
             cliente: c.cliente_nombre,
+            nit: c.nit || '',
+            nrc: c.nrc || '',
             empresa_emisora: c.empresa_emisora,
             limite_credito: Math.round(limite),
             saldo_pendiente: Math.round(saldo * 100) / 100,
+            saldo_vencido_usd: Math.round(saldoVencidoCliente * 100) / 100,
             disponible_credito: Math.round(Math.max(0, limite - saldo)),
             porcentaje_utilizado: porcentajeUtilizado,
             dias_plazo: plazoDias,
             dias_mora: diasMora,
-            fecha_antigua: c.factura_mas_antigua_pendiente ? (c.factura_mas_antigua_pendiente instanceof Date ? c.factura_mas_antigua_pendiente.toISOString().split('T')[0] : String(c.factura_mas_antigua_pendiente).split('T')[0]) : null,
+            fecha_antigua: fechaAntiguaYmd || null,
             nivel_riesgo: nivelRiesgo,
             accion_sugerida: accionSugerida
         };
@@ -151,7 +192,10 @@ const getRiesgoCreditoFlotas = async () => {
 /**
  * Evalúa el estado de pago, porcentaje pagado y mora de un DTE
  */
-const calcularEstadoPagoDte = ({ total_pagar = 0, total_abonado = 0, condicion_operacion = 2, fecha_emision = null, dias_plazo = 15, fecha_referencia = new Date() }) => {
+const calcularEstadoPagoDte = ({ total_pagar = 0, total_abonado = 0, condicion_operacion = 2, fecha_emision = null, dias_plazo = 15, fecha_referencia = null }) => {
+    const { getElSalvadorTodayYMD, formatDateYMD } = require('../utils/dateSv');
+    const refYmd = (fecha_referencia instanceof Date ? formatDateYMD(fecha_referencia) : formatDateYMD(fecha_referencia)) || getElSalvadorTodayYMD();
+    const refNoonUtc = new Date(`${refYmd}T12:00:00Z`);
     const total = Number(total_pagar || 0);
     const abonado = Number(total_abonado || 0);
     const esCredito = Number(condicion_operacion) === 2;
@@ -170,10 +214,11 @@ const calcularEstadoPagoDte = ({ total_pagar = 0, total_abonado = 0, condicion_o
 
     let dias_transcurridos = 0;
     let dias_mora = 0;
-    if (fecha_emision) {
-        const fEmi = new Date(fecha_emision);
+    const emiYmd = formatDateYMD(fecha_emision);
+    if (emiYmd) {
+        const fEmi = new Date(`${emiYmd}T12:00:00Z`);
         if (!isNaN(fEmi.getTime())) {
-            const diff = Math.max(0, fecha_referencia - fEmi);
+            const diff = Math.max(0, refNoonUtc - fEmi);
             dias_transcurridos = Math.floor(diff / (1000 * 60 * 60 * 24));
             if (esCredito && estado_pago !== 'PAGADO' && dias_transcurridos > dias_plazo) {
                 dias_mora = dias_transcurridos - dias_plazo;
@@ -253,7 +298,8 @@ const getDetalleDtesCliente = async (customerId) => {
             GROUP BY sale_id
         ) p ON s.id = p.sale_id
         WHERE s.customer_id = ?
-          AND s.estado != 'invalidado'
+          AND s.condicion_operacion = 2
+          AND s.estado = 'emitido'
         ORDER BY s.fecha_emision DESC, s.id DESC
         LIMIT 250
     `, [customerId]));
@@ -302,7 +348,8 @@ const getDetalleDtesCliente = async (customerId) => {
         '06': 'Otros'
     };
 
-    const today = new Date();
+    const { getElSalvadorTodayYMD, formatDateYMD } = require('../utils/dateSv');
+    const todayYmd = getElSalvadorTodayYMD();
     const plazoDias = Number(cliente.dias_plazo || 15);
 
     let totalFacturado = 0;
@@ -319,7 +366,7 @@ const getDetalleDtesCliente = async (customerId) => {
             condicion_operacion: row.condicion_operacion,
             fecha_emision: row.fecha_emision,
             dias_plazo: plazoDias,
-            fecha_referencia: today
+            fecha_referencia: todayYmd
         });
 
         totalFacturado += calculos.total_pagar;
@@ -345,7 +392,7 @@ const getDetalleDtesCliente = async (customerId) => {
             tipo_dte: tipoCodigo,
             tipo_dte_desc: tipoDesc,
             condicion_operacion: Number(row.condicion_operacion) === 2 ? 'Crédito' : 'Contado',
-            fecha_emision: row.fecha_emision ? (row.fecha_emision instanceof Date ? row.fecha_emision.toISOString().split('T')[0] : String(row.fecha_emision).split('T')[0]) : null,
+            fecha_emision: formatDateYMD(row.fecha_emision) || null,
             hora_emision: row.hora_emision || null,
             sucursal_nombre: row.sucursal_nombre || 'Estación Central',
             total_gravado: Number(row.total_gravado || 0),

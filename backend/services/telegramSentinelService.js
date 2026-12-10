@@ -452,9 +452,10 @@ async function evaluateSentinelAlerts({
             const { getRiesgoCreditoFlotas } = require('./creditRiskService');
             credData = await getRiesgoCreditoFlotas();
         }
-        if (credData?.resumen) {
-            flotasCriticosCount = Number(credData.resumen.clientes_criticos_para_bloqueo || 0);
-            flotasSaldoVencidoUsd = round2(credData.resumen.total_saldo_vencido_usd || 0);
+        const credResumen = credData?.resumen_cartera || credData?.resumen;
+        if (credResumen) {
+            flotasCriticosCount = Number(credResumen.clientes_criticos_para_bloqueo || 0);
+            flotasSaldoVencidoUsd = round2(credResumen.total_saldo_vencido_usd || 0);
             flotasTopCriticos = (credData.clientes || [])
                 .filter(c => c.nivel_riesgo === 'critico' || Number(c.dias_mora || 0) > 0)
                 .slice(0, 4);
