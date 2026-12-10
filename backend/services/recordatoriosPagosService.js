@@ -38,8 +38,14 @@ const STOP_WORDS = new Set([
     'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE', 'SA', 'CV', 'SV'
 ]);
 
-let tablesInitialized = false;
-let initPromise = null;
+const NATIVE_RECORDATORIOS_TABLES = [
+    'recordatorios_vencimientos_meta',
+    'recordatorios_pagos_abonos',
+    'recordatorios_pagos_comprobantes'
+];
+
+const initializedPools = new WeakSet();
+const initPromisesByPool = new WeakMap();
 
 function ensurePagosUploadsDir() {
     if (!fs.existsSync(PAGOS_UPLOADS_DIR)) {
@@ -47,104 +53,279 @@ function ensurePagosUploadsDir() {
     }
 }
 
-async function ensureRecordatoriosPagosTables(db) {
-    if (tablesInitialized) return;
-    if (initPromise) return initPromise;
+async function detectNativeTablesState(db) {
+    const tableSet = new Set();
+    let hasBeneficiario = false;
+    let hasChequeId = false;
+    let migrationApplied = false;
+    let infoSchemaAvailable = false;
 
-    initPromise = (async () => {
+    if (!db || typeof db.query !== 'function') {
+        return {
+            infoSchemaAvailable,
+            tableSet,
+            allNativeTablesPresent: false,
+            hasBeneficiario,
+            hasChequeId,
+            migrationApplied
+        };
+    }
+
+    try {
+        const [tblRows] = await db.query(
+            `SELECT TABLE_NAME
+             FROM INFORMATION_SCHEMA.TABLES
+             WHERE TABLE_SCHEMA = DATABASE()
+               AND TABLE_NAME IN ('recordatorios_vencimientos_meta', 'recordatorios_pagos_abonos', 'recordatorios_pagos_comprobantes')`
+        );
+        if (Array.isArray(tblRows)) {
+            infoSchemaAvailable = true;
+            for (const row of tblRows) {
+                if (row?.TABLE_NAME) tableSet.add(String(row.TABLE_NAME));
+            }
+        }
+    } catch (_) {
+        infoSchemaAvailable = false;
+    }
+
+    if (tableSet.has('recordatorios_pagos_abonos')) {
         try {
-            await db.query(`
-                CREATE TABLE IF NOT EXISTS recordatorios_vencimientos_meta (
-                    vencimiento_id INT PRIMARY KEY,
-                    recordatorio_id INT NOT NULL,
-                    tipo_operacion ENUM('CXP', 'CXC', 'GASTO') NOT NULL DEFAULT 'CXP',
-                    metodo_pago_preferido VARCHAR(50) NULL,
-                    cuenta_bancaria_id INT NULL,
-                    cuenta_label VARCHAR(150) NULL,
-                    tarjeta_ref VARCHAR(100) NULL,
-                    notas_control TEXT NULL,
-                    updated_by VARCHAR(100) NULL,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    INDEX idx_rvm_recordatorio (recordatorio_id),
-                    INDEX idx_rvm_operacion (tipo_operacion)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-            `);
+            const [colRows] = await db.query(
+                `SELECT COLUMN_NAME
+                 FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = 'recordatorios_pagos_abonos'
+                   AND COLUMN_NAME IN ('beneficiario', 'cheque_id')`
+            );
+            const colSet = new Set((colRows || []).map((c) => c?.COLUMN_NAME).filter(Boolean));
+            hasBeneficiario = colSet.has('beneficiario');
+            hasChequeId = colSet.has('cheque_id');
+        } catch (_) {
+            hasBeneficiario = false;
+            hasChequeId = false;
+        }
+    }
 
-            await db.query(`
-                CREATE TABLE IF NOT EXISTS recordatorios_pagos_abonos (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    vencimiento_id INT NOT NULL,
-                    recordatorio_id INT NOT NULL,
-                    ubicacion VARCHAR(120) NULL,
-                    descripcion_ref VARCHAR(150) NULL,
-                    tipo_operacion ENUM('CXP', 'CXC', 'GASTO') NOT NULL DEFAULT 'CXP',
-                    metodo_pago VARCHAR(50) NOT NULL DEFAULT 'TRANSFERENCIA',
-                    cuenta_bancaria_id INT NULL,
-                    cuenta_label VARCHAR(150) NULL,
-                    tarjeta_ref VARCHAR(100) NULL,
-                    beneficiario VARCHAR(150) NULL,
-                    referencia_doc VARCHAR(120) NULL,
-                    fecha_pago DATE NOT NULL,
-                    monto DECIMAL(14,2) NOT NULL DEFAULT 0.00,
-                    notas TEXT NULL,
-                    movimiento_bancario_id INT NULL,
-                    cheque_id INT NULL,
-                    estado_conciliacion ENUM('PENDIENTE', 'CONCILIADO', 'NO_APLICA') NOT NULL DEFAULT 'PENDIENTE',
-                    created_by VARCHAR(100) NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    INDEX idx_rpa_vencimiento (vencimiento_id),
-                    INDEX idx_rpa_recordatorio (recordatorio_id),
-                    INDEX idx_rpa_cuenta_conc (cuenta_bancaria_id, estado_conciliacion, fecha_pago),
-                    INDEX idx_rpa_operacion (tipo_operacion),
-                    INDEX idx_rpa_fecha (fecha_pago),
-                    INDEX idx_rpa_cheque (cheque_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-            `);
+    try {
+        const [migRows] = await db.query(
+            `SELECT version FROM schema_migrations WHERE version = '002_recordatorios_native_tables' LIMIT 1`
+        );
+        migrationApplied = Array.isArray(migRows) && migRows.length > 0;
+    } catch (_) {
+        migrationApplied = false;
+    }
 
-            await db.query(`
-                CREATE TABLE IF NOT EXISTS recordatorios_pagos_comprobantes (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    vencimiento_id INT NOT NULL,
-                    abono_id INT NULL,
-                    nombre_original VARCHAR(255) NOT NULL,
-                    archivo_url VARCHAR(500) NOT NULL,
-                    mime_type VARCHAR(80) NOT NULL DEFAULT 'image/webp',
-                    tamano_bytes INT NOT NULL DEFAULT 0,
-                    ancho INT NULL,
-                    alto INT NULL,
-                    nota VARCHAR(255) NULL,
-                    uploaded_by VARCHAR(100) NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    INDEX idx_rpc_vencimiento (vencimiento_id),
-                    INDEX idx_rpc_abono (abono_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-            `);
+    const allNativeTablesPresent = NATIVE_RECORDATORIOS_TABLES.every((t) => tableSet.has(t));
 
-            // Migración idempotente para columnas beneficiario y cheque_id en tablas ya creadas
-            try {
-                const [cols] = await db.query(
-                    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'recordatorios_pagos_abonos' AND COLUMN_NAME IN ('beneficiario', 'cheque_id')`
-                );
-                const existingCols = new Set((cols || []).map((c) => c.COLUMN_NAME));
-                if (!existingCols.has('beneficiario')) {
-                    await db.query(`ALTER TABLE recordatorios_pagos_abonos ADD COLUMN beneficiario VARCHAR(150) NULL AFTER tarjeta_ref`);
-                }
-                if (!existingCols.has('cheque_id')) {
-                    await db.query(`ALTER TABLE recordatorios_pagos_abonos ADD COLUMN cheque_id INT NULL AFTER movimiento_bancario_id, ADD INDEX idx_rpa_cheque (cheque_id)`);
-                }
-            } catch (migErr) {
-                console.warn('[RecordatoriosPagos] Aviso verificando columnas en recordatorios_pagos_abonos:', migErr.message);
+    return {
+        infoSchemaAvailable,
+        tableSet,
+        allNativeTablesPresent,
+        hasBeneficiario,
+        hasChequeId,
+        migrationApplied
+    };
+}
+
+async function ensureRecordatoriosPagosTables(db) {
+    if (!db || typeof db.query !== 'function') return;
+    if (initializedPools.has(db)) return;
+    if (initPromisesByPool.has(db)) return initPromisesByPool.get(db);
+
+    const promise = (async () => {
+        try {
+            const detected = await detectNativeTablesState(db);
+            if (detected.allNativeTablesPresent && detected.hasBeneficiario && detected.hasChequeId) {
+                initializedPools.add(db);
+                return;
             }
 
-            tablesInitialized = true;
+            if (!detected.tableSet.has('recordatorios_vencimientos_meta')) {
+                await db.query(`
+                    CREATE TABLE IF NOT EXISTS recordatorios_vencimientos_meta (
+                        vencimiento_id INT PRIMARY KEY,
+                        recordatorio_id INT NOT NULL,
+                        tipo_operacion ENUM('CXP', 'CXC', 'GASTO') NOT NULL DEFAULT 'CXP',
+                        metodo_pago_preferido VARCHAR(50) NULL,
+                        cuenta_bancaria_id INT NULL,
+                        cuenta_label VARCHAR(150) NULL,
+                        tarjeta_ref VARCHAR(100) NULL,
+                        notas_control TEXT NULL,
+                        updated_by VARCHAR(100) NULL,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                        INDEX idx_rvm_recordatorio (recordatorio_id),
+                        INDEX idx_rvm_operacion (tipo_operacion)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+                `);
+            }
+
+            if (!detected.tableSet.has('recordatorios_pagos_abonos')) {
+                await db.query(`
+                    CREATE TABLE IF NOT EXISTS recordatorios_pagos_abonos (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        vencimiento_id INT NOT NULL,
+                        recordatorio_id INT NOT NULL,
+                        ubicacion VARCHAR(120) NULL,
+                        descripcion_ref VARCHAR(150) NULL,
+                        tipo_operacion ENUM('CXP', 'CXC', 'GASTO') NOT NULL DEFAULT 'CXP',
+                        metodo_pago VARCHAR(50) NOT NULL DEFAULT 'TRANSFERENCIA',
+                        cuenta_bancaria_id INT NULL,
+                        cuenta_label VARCHAR(150) NULL,
+                        tarjeta_ref VARCHAR(100) NULL,
+                        beneficiario VARCHAR(150) NULL,
+                        referencia_doc VARCHAR(120) NULL,
+                        fecha_pago DATE NOT NULL,
+                        monto DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                        notas TEXT NULL,
+                        movimiento_bancario_id INT NULL,
+                        cheque_id INT NULL,
+                        estado_conciliacion ENUM('PENDIENTE', 'CONCILIADO', 'NO_APLICA') NOT NULL DEFAULT 'PENDIENTE',
+                        created_by VARCHAR(100) NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                        INDEX idx_rpa_vencimiento (vencimiento_id),
+                        INDEX idx_rpa_recordatorio (recordatorio_id),
+                        INDEX idx_rpa_cuenta_conc (cuenta_bancaria_id, estado_conciliacion, fecha_pago),
+                        INDEX idx_rpa_operacion (tipo_operacion),
+                        INDEX idx_rpa_fecha (fecha_pago),
+                        INDEX idx_rpa_cheque (cheque_id)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+                `);
+            }
+
+            if (!detected.tableSet.has('recordatorios_pagos_comprobantes')) {
+                await db.query(`
+                    CREATE TABLE IF NOT EXISTS recordatorios_pagos_comprobantes (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        vencimiento_id INT NOT NULL,
+                        abono_id INT NULL,
+                        nombre_original VARCHAR(255) NOT NULL,
+                        archivo_url VARCHAR(500) NOT NULL,
+                        mime_type VARCHAR(80) NOT NULL DEFAULT 'image/webp',
+                        tamano_bytes INT NOT NULL DEFAULT 0,
+                        ancho INT NULL,
+                        alto INT NULL,
+                        nota VARCHAR(255) NULL,
+                        uploaded_by VARCHAR(100) NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        INDEX idx_rpc_vencimiento (vencimiento_id),
+                        INDEX idx_rpc_abono (abono_id)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+                `);
+            }
+
+            // Migración idempotente para columnas beneficiario y cheque_id en tablas ya creadas
+            if (!detected.hasBeneficiario || !detected.hasChequeId) {
+                try {
+                    const [cols] = await db.query(
+                        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'recordatorios_pagos_abonos' AND COLUMN_NAME IN ('beneficiario', 'cheque_id')`
+                    );
+                    const existingCols = new Set((cols || []).map((c) => c.COLUMN_NAME));
+                    if (!existingCols.has('beneficiario')) {
+                        await db.query(`ALTER TABLE recordatorios_pagos_abonos ADD COLUMN beneficiario VARCHAR(150) NULL AFTER tarjeta_ref`);
+                    }
+                    if (!existingCols.has('cheque_id')) {
+                        await db.query(`ALTER TABLE recordatorios_pagos_abonos ADD COLUMN cheque_id INT NULL AFTER movimiento_bancario_id, ADD INDEX idx_rpa_cheque (cheque_id)`);
+                    }
+                } catch (migErr) {
+                    console.warn('[RecordatoriosPagos] Aviso verificando columnas en recordatorios_pagos_abonos:', migErr.message);
+                }
+            }
+
+            initializedPools.add(db);
         } finally {
-            initPromise = null;
+            initPromisesByPool.delete(db);
         }
     })();
 
-    return initPromise;
+    initPromisesByPool.set(db, promise);
+    return promise;
+}
+
+/**
+ * Expone el estado de consolidación nativa de Recordatorios (tablas creadas por 002_recordatorios_native_tables)
+ * y conteos de preparación sin alterar la operación actual con externalDb.
+ */
+async function getNativeConsolidationStatus(pool) {
+    if (!pool || typeof pool.query !== 'function') {
+        throw new Error('Se requiere un pool de base de datos válido.');
+    }
+
+    const state = await detectNativeTablesState(pool);
+
+    let metaCount = 0;
+    let abonosCount = 0;
+    let vencimientosConAbonos = 0;
+    let abonosPendientesConciliacion = 0;
+    let abonosConciliados = 0;
+    let abonosNoAplica = 0;
+    let comprobantesCount = 0;
+
+    if (state.tableSet.has('recordatorios_vencimientos_meta') || !state.infoSchemaAvailable) {
+        try {
+            const [[row]] = await pool.query('SELECT COUNT(*) AS total FROM recordatorios_vencimientos_meta');
+            metaCount = Number(row?.total || 0);
+        } catch (_) {
+            metaCount = 0;
+        }
+    }
+
+    if (state.tableSet.has('recordatorios_pagos_abonos') || !state.infoSchemaAvailable) {
+        try {
+            const [[row]] = await pool.query(
+                `SELECT
+                    COUNT(*) AS total,
+                    COUNT(DISTINCT vencimiento_id) AS vencimientos_distintos,
+                    COALESCE(SUM(CASE WHEN estado_conciliacion = 'PENDIENTE' THEN 1 ELSE 0 END), 0) AS pendientes,
+                    COALESCE(SUM(CASE WHEN estado_conciliacion = 'CONCILIADO' THEN 1 ELSE 0 END), 0) AS conciliados,
+                    COALESCE(SUM(CASE WHEN estado_conciliacion = 'NO_APLICA' THEN 1 ELSE 0 END), 0) AS no_aplica
+                 FROM recordatorios_pagos_abonos`
+            );
+            abonosCount = Number(row?.total || 0);
+            vencimientosConAbonos = Number(row?.vencimientos_distintos || 0);
+            abonosPendientesConciliacion = Number(row?.pendientes || 0);
+            abonosConciliados = Number(row?.conciliados || 0);
+            abonosNoAplica = Number(row?.no_aplica || 0);
+        } catch (_) {
+            abonosCount = 0;
+        }
+    }
+
+    if (state.tableSet.has('recordatorios_pagos_comprobantes') || !state.infoSchemaAvailable) {
+        try {
+            const [[row]] = await pool.query('SELECT COUNT(*) AS total FROM recordatorios_pagos_comprobantes');
+            comprobantesCount = Number(row?.total || 0);
+        } catch (_) {
+            comprobantesCount = 0;
+        }
+    }
+
+    return {
+        migration_version: '002_recordatorios_native_tables',
+        migration_002_applied: state.migrationApplied,
+        all_native_tables_present: state.allNativeTablesPresent,
+        ready_for_native_consolidation: state.allNativeTablesPresent && state.hasBeneficiario && state.hasChequeId,
+        external_db_mode: 'hybrid_legacy_sync',
+        tables: {
+            recordatorios_vencimientos_meta: state.tableSet.has('recordatorios_vencimientos_meta'),
+            recordatorios_pagos_abonos: state.tableSet.has('recordatorios_pagos_abonos'),
+            recordatorios_pagos_comprobantes: state.tableSet.has('recordatorios_pagos_comprobantes')
+        },
+        columns: {
+            beneficiario: state.hasBeneficiario,
+            cheque_id: state.hasChequeId
+        },
+        counts: {
+            meta_count: metaCount,
+            abonos_count: abonosCount,
+            vencimientos_con_abonos: vencimientosConAbonos,
+            abonos_pendientes_conciliacion: abonosPendientesConciliacion,
+            abonos_conciliados: abonosConciliados,
+            abonos_no_aplica: abonosNoAplica,
+            comprobantes_count: comprobantesCount
+        }
+    };
 }
 
 function normalizeStr(val = '') {
@@ -1343,6 +1524,7 @@ module.exports = {
     VALID_OPERATIONS,
     BANK_RECONCILIABLE_METHODS,
     ensureRecordatoriosPagosTables,
+    getNativeConsolidationStatus,
     normalizeMetodoPago,
     normalizeTipoOperacion,
     getMethodMeta,
