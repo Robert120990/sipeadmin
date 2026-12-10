@@ -1,6 +1,7 @@
 const mysql = require('mysql2/promise');
 const dotenv = require('dotenv');
 const { generateAgentToken } = require('./utils/cryptoVault');
+const { runMigrations } = require('./migrations/migrationRunner');
 
 dotenv.config(); // Standard config works better across environments
 
@@ -2281,6 +2282,8 @@ const initDB = async () => {
         } catch (bancosMigErr) {
             console.error('Migration bancos integrity schema:', bancosMigErr.message);
         }
+
+        await runMigrations(pool);
 
         return pool;
     } catch (error) {

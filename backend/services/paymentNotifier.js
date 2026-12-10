@@ -1,6 +1,13 @@
 const cron = require('node-cron');
 const nodemailer = require('nodemailer');
 const { getDb, getExternalDb } = require('../db');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
+
+let paymentCronTask = null;
 
 /**
  * Format date object into YYYY-MM-DD
@@ -322,23 +329,57 @@ function initPaymentScheduler() {
         return null;
     }
 
+    if (paymentCronTask && typeof paymentCronTask.stop === 'function') {
+        paymentCronTask.stop();
+        paymentCronTask = null;
+    }
+
     // Schedule: 08:00 AM every day
     const cronExpression = '0 8 * * *';
 
+    registerScheduler('paymentNotifier', {
+        cronExpression,
+        timezone: 'America/El_Salvador',
+        status: 'running'
+    });
+
     const scheduledTask = cron.schedule(cronExpression, async () => {
         console.log('[Payment Notifier Cron] Iniciando verificación diaria de pagos que vencen hoy (08:00 AM)...');
+        const startedAt = Date.now();
         try {
             const result = await sendPaymentReminderNotification();
             console.log('[Payment Notifier Cron] Resultado:', result.message || result.reason);
+            recordSchedulerRun('paymentNotifier', {
+                ok: true,
+                durationMs: Date.now() - startedAt,
+                details: { sent: Boolean(result?.sent), count: Number(result?.count || 0) }
+            });
         } catch (err) {
             console.error('[Payment Notifier Cron] Error ejecutando tarea diaria:', err);
+            recordSchedulerRun('paymentNotifier', {
+                ok: false,
+                durationMs: Date.now() - startedAt,
+                error: err
+            });
         }
     }, {
         timezone: 'America/El_Salvador'
     });
 
+    paymentCronTask = scheduledTask;
     console.log('[Payment Notifier] Programador diario de pagos inicializado: 08:00 AM (Zona horaria: America/El_Salvador).');
     return scheduledTask;
+}
+
+/**
+ * Detiene el cron job diario de recordatorios de pago para cierre ordenado.
+ */
+function stopPaymentScheduler() {
+    if (paymentCronTask && typeof paymentCronTask.stop === 'function') {
+        paymentCronTask.stop();
+    }
+    paymentCronTask = null;
+    markSchedulerStopped('paymentNotifier');
 }
 
 module.exports = {
@@ -346,6 +387,7 @@ module.exports = {
     buildPaymentEmailHtml,
     sendPaymentReminderNotification,
     initPaymentScheduler,
+    stopPaymentScheduler,
     formatCurrency,
     formatSpanishDate
 };

@@ -1,8 +1,15 @@
 const cron = require('node-cron');
 const nodemailer = require('nodemailer');
 const dbModule = require('../db');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
 const getDb = (...args) => dbModule.getDb(...args);
 const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
+
+let birthdayCronTask = null;
 
 /**
  * Fetch employees whose birthday matches today (or a specific date)
@@ -253,24 +260,58 @@ function initBirthdayScheduler() {
         return null;
     }
 
+    if (birthdayCronTask && typeof birthdayCronTask.stop === 'function') {
+        birthdayCronTask.stop();
+        birthdayCronTask = null;
+    }
+
     // Schedule: 08:00 AM every day
     // Cron syntax: minute (0), hour (8), day of month (*), month (*), day of week (*)
     const cronExpression = '0 8 * * *';
 
+    registerScheduler('birthdayNotifier', {
+        cronExpression,
+        timezone: 'America/El_Salvador',
+        status: 'running'
+    });
+
     const scheduledTask = cron.schedule(cronExpression, async () => {
         console.log('[Birthday Notifier Cron] Iniciando verificación diaria de cumpleañeros (08:00 AM)...');
+        const startedAt = Date.now();
         try {
             const result = await sendBirthdayNotification();
             console.log('[Birthday Notifier Cron] Resultado:', result.message || result.reason);
+            recordSchedulerRun('birthdayNotifier', {
+                ok: true,
+                durationMs: Date.now() - startedAt,
+                details: { sent: Boolean(result?.sent), count: Number(result?.count || 0) }
+            });
         } catch (err) {
             console.error('[Birthday Notifier Cron] Error ejecutando tarea diaria:', err);
+            recordSchedulerRun('birthdayNotifier', {
+                ok: false,
+                durationMs: Date.now() - startedAt,
+                error: err
+            });
         }
     }, {
         timezone: 'America/El_Salvador'
     });
 
+    birthdayCronTask = scheduledTask;
     console.log('[Birthday Notifier] Programador diario inicializado: 08:00 AM (Zona horaria: America/El_Salvador).');
     return scheduledTask;
+}
+
+/**
+ * Detiene el cron job diario de cumpleañeros para cierre ordenado.
+ */
+function stopBirthdayScheduler() {
+    if (birthdayCronTask && typeof birthdayCronTask.stop === 'function') {
+        birthdayCronTask.stop();
+    }
+    birthdayCronTask = null;
+    markSchedulerStopped('birthdayNotifier');
 }
 
 module.exports = {
@@ -278,5 +319,6 @@ module.exports = {
     buildBirthdayEmailHtml,
     sendBirthdayNotification,
     initBirthdayScheduler,
+    stopBirthdayScheduler,
     formatSpanishDate
 };

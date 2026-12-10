@@ -1,6 +1,11 @@
 const cron = require('node-cron');
 const energyLatamService = require('./energyLatamService');
 const syncDGEHM = require('../sync-dgehm-direct');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
 
 // Sincronización automática continua (cada 30 minutos, 24/7)
 // Zona horaria oficial: America/El_Salvador (UTC-6)
@@ -13,6 +18,8 @@ const AUTO_SYNC_FORMATTED_HOURS = AUTO_SYNC_HOURS.map(h => `${h.toString().padSt
 
 let isSyncInProgress = false;
 let globalIo = null;
+let autoSyncCronTask = null;
+let autoSyncStartupTimer = null;
 let lastSyncMetadata = {
     lastRunAt: null,
     lastScheduledSlot: null,
@@ -149,6 +156,17 @@ async function executeAutoSyncCycle(io = null, source = 'CRON', syncRunners = {}
     }
 
     console.log(`[AutoSync Scheduler] ✅ Ciclo de sincronización [${source}] completado en ${(result.durationMs / 1000).toFixed(1)}s.`);
+    const cycleOk = Boolean(result.pedidos?.success && result.preciosCompetencia?.success);
+    recordSchedulerRun('autoSyncScheduler', {
+        ok: cycleOk,
+        durationMs: result.durationMs,
+        error: cycleOk ? null : (result.pedidos?.error || result.preciosCompetencia?.error || 'Fallo parcial en ciclo'),
+        details: {
+            source,
+            pedidosOk: Boolean(result.pedidos?.success),
+            preciosCompetenciaOk: Boolean(result.preciosCompetencia?.success)
+        }
+    });
     return result;
 }
 
@@ -175,8 +193,29 @@ function initAutoSyncScheduler(io = null) {
 
     if (process.env.NODE_ENV !== 'test' && delegateRemote) {
         console.log(`[AutoSync Scheduler] Programación automática delegada al servidor de automatizaciones 169.58.207.115. Cron local omitido para no recargar el servidor.`);
+        registerScheduler('autoSyncScheduler', {
+            cronExpression: AUTO_SYNC_CRON_EXPRESSION,
+            timezone: AUTO_SYNC_TIMEZONE,
+            status: 'delegated',
+            delegatedTo: '169.58.207.115'
+        });
         return null;
     }
+
+    if (autoSyncStartupTimer) {
+        clearTimeout(autoSyncStartupTimer);
+        autoSyncStartupTimer = null;
+    }
+    if (autoSyncCronTask && typeof autoSyncCronTask.stop === 'function') {
+        autoSyncCronTask.stop();
+        autoSyncCronTask = null;
+    }
+
+    registerScheduler('autoSyncScheduler', {
+        cronExpression: AUTO_SYNC_CRON_EXPRESSION,
+        timezone: AUTO_SYNC_TIMEZONE,
+        status: 'running'
+    });
 
     const scheduledTask = cron.schedule(AUTO_SYNC_CRON_EXPRESSION, async () => {
         const slotHour = new Date().toLocaleTimeString('es-SV', {
@@ -221,7 +260,24 @@ function initAutoSyncScheduler(io = null) {
         startupTimer.unref();
     }
 
+    autoSyncCronTask = scheduledTask;
+    autoSyncStartupTimer = startupTimer;
     return scheduledTask;
+}
+
+/**
+ * Detiene el cron job y el timer inicial de AutoSync para cierre ordenado.
+ */
+function stopAutoSyncScheduler() {
+    if (autoSyncStartupTimer) {
+        clearTimeout(autoSyncStartupTimer);
+        autoSyncStartupTimer = null;
+    }
+    if (autoSyncCronTask && typeof autoSyncCronTask.stop === 'function') {
+        autoSyncCronTask.stop();
+    }
+    autoSyncCronTask = null;
+    markSchedulerStopped('autoSyncScheduler');
 }
 
 /**
@@ -248,5 +304,6 @@ module.exports = {
     AUTO_SYNC_TIMEZONE,
     executeAutoSyncCycle,
     initAutoSyncScheduler,
+    stopAutoSyncScheduler,
     getAutoSyncStatus
 };

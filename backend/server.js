@@ -3,7 +3,11 @@ const cors = require('cors');
 const http = require('http');
 const crypto = require('crypto');
 const dotenv = require('dotenv');
-const { initDB, getDbIfReady, closeAllPools } = require('./db');
+const { initDB, getDbIfReady, getExternalDb, getAccountingDb, closeAllPools } = require('./db');
+const { logger, createRequestLogger } = require('./utils/logger');
+const { getSchedulerSnapshot } = require('./utils/schedulerRegistry');
+const { getGeminiApiKeyCandidates } = require('./services/telegramGeminiService');
+const { checkLocalLlmHealth, isLocalLlmConfigured } = require('./services/localLlmFallbackService');
 const {
     guardProtectedUploadsMiddleware,
     requireSignedOrAuthenticatedRootUpload,
@@ -106,13 +110,14 @@ app.use((req, res, next) => {
     return jsonParserDefault(req, res, next);
 });
 
-// Assign unique Request ID for error tracing and audit logging
+// Assign unique Request ID and structured logger for error/slow-request tracing
 app.use((req, res, next) => {
     const incomingId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'].trim() : '';
     req.id = /^[a-zA-Z0-9._-]{1,64}$/.test(incomingId) ? incomingId : crypto.randomUUID();
     res.setHeader('X-Request-Id', req.id);
     next();
 });
+app.use(createRequestLogger());
 
 // Inject io into request
 app.use((req, res, next) => {
@@ -127,7 +132,7 @@ app.use(autoLogMiddleware());
 const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = rateLimit;
 const jwt = require('jsonwebtoken');
-const { authenticateToken, requireRole, isAdminUser, JWT_SECRET, isUserRevoked, resolveLiveUserAuthState } = require('./middleware/auth');
+const { authenticateToken, requireRole, requirePermission, isAdminUser, JWT_SECRET, isUserRevoked, resolveLiveUserAuthState } = require('./middleware/auth');
 
 io.use(async (socket, next) => {
     const rawToken = socket.handshake.auth?.token ||
@@ -362,9 +367,80 @@ app.get('/api/health', async (req, res) => {
         await db.query('SELECT 1 AS ok');
         return res.status(200).json({ ...basePayload, status: 'ok', db: 'connected' });
     } catch (err) {
-        console.error('[Health] Fallo en verificación MySQL:', err.message);
+        logger.error('Fallo en verificación MySQL /api/health', { requestId: req.id, error: err });
         return res.status(503).json({ ...basePayload, status: 'degraded', db: 'disconnected' });
     }
+});
+
+const probePoolHealth = async (label, resolver, { timeoutMs = 2500 } = {}) => {
+    const startedAt = Date.now();
+    try {
+        const targetPool = await Promise.race([
+            Promise.resolve().then(() => resolver()),
+            new Promise((_, reject) => setTimeout(() => reject(new Error(`Timeout (${timeoutMs}ms) al obtener pool ${label}`)), timeoutMs))
+        ]);
+        if (!targetPool || typeof targetPool.query !== 'function') {
+            return { ok: false, status: 'not_initialized', latencyMs: null };
+        }
+        await Promise.race([
+            targetPool.query('SELECT 1 AS ok'),
+            new Promise((_, reject) => setTimeout(() => reject(new Error(`Timeout (${timeoutMs}ms) en query ${label}`)), timeoutMs))
+        ]);
+        return { ok: true, status: 'connected', latencyMs: Date.now() - startedAt };
+    } catch (err) {
+        return {
+            ok: false,
+            status: 'disconnected',
+            latencyMs: Date.now() - startedAt,
+            error: err.message
+        };
+    }
+};
+
+// Diagnóstico integral protegido (administradores o permiso manage_users)
+app.get('/api/health/diagnostics', authenticateToken, requirePermission('manage_users'), async (req, res) => {
+    const localPool = getDbIfReady();
+    const [localHealth, saasHealth, externalHealth, geminiCandidates, localLlmHealth] = await Promise.all([
+        probePoolHealth('local', () => localPool),
+        localPool
+            ? probePoolHealth('saas', () => getAccountingDb())
+            : Promise.resolve({ ok: false, status: 'not_initialized', latencyMs: null }),
+        localPool
+            ? probePoolHealth('external', () => getExternalDb())
+            : Promise.resolve({ ok: false, status: 'not_initialized', latencyMs: null }),
+        getGeminiApiKeyCandidates().catch(() => []),
+        checkLocalLlmHealth({ timeoutMs: 2000 }).catch((err) => ({
+            configured: isLocalLlmConfigured(),
+            enabled: false,
+            reachable: false,
+            error: err.message
+        }))
+    ]);
+
+    const pools = {
+        local: localHealth,
+        saas: saasHealth,
+        external: externalHealth
+    };
+
+    const allPoolsOk = pools.local.ok && pools.saas.ok && pools.external.ok;
+    const status = pools.local.ok ? (allPoolsOk ? 'ok' : 'degraded') : 'degraded';
+
+    return res.status(200).json({
+        status,
+        timestamp: new Date().toISOString(),
+        uptimeSec: Number(process.uptime().toFixed(2)),
+        memoryUsage: process.memoryUsage(),
+        pools,
+        schedulers: getSchedulerSnapshot(),
+        ai: {
+            gemini: {
+                configured: Array.isArray(geminiCandidates) && geminiCandidates.length > 0,
+                candidateCount: Array.isArray(geminiCandidates) ? geminiCandidates.length : 0
+            },
+            localLlm: localLlmHealth
+        }
+    });
 });
 
 // Health Check público ligero
@@ -396,7 +472,13 @@ app.post('/api/admin/restart-backend', authenticateToken, requireRole('Administr
 // Global error handler sanitizado
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars -- Express requires 4 args to detect error handlers
     const requestId = req?.id || 'no-id';
-    console.error(`[Unhandled Error][${requestId}]:`, err);
+    logger.error('Unhandled server error', {
+        requestId,
+        method: req?.method,
+        path: req?.originalUrl || req?.url,
+        status: err.status || 500,
+        error: err
+    });
     const isDev = process.env.NODE_ENV !== 'production';
     res.status(err.status || 500).json({ 
         message: err.userMessage || 'Error interno del servidor',
@@ -406,11 +488,11 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars -- Expr
 });
 
 // Initialize DB, Schedulers, Telegram Bot and Start Server
-const { initBirthdayScheduler } = require('./services/birthdayNotifier');
-const { initPaymentScheduler } = require('./services/paymentNotifier');
+const { initBirthdayScheduler, stopBirthdayScheduler } = require('./services/birthdayNotifier');
+const { initPaymentScheduler, stopPaymentScheduler } = require('./services/paymentNotifier');
 const { initMibotScheduler, stopMibotScheduler } = require('./services/mibotNotifierService');
 const { initTelegramBot, stopTelegramBot } = require('./services/telegramBotService');
-const { initAutoSyncScheduler } = require('./services/autoSyncScheduler');
+const { initAutoSyncScheduler, stopAutoSyncScheduler } = require('./services/autoSyncScheduler');
 const { initTelegramSentinelScheduler, stopTelegramSentinelScheduler } = require('./services/telegramSentinelService');
 const { initStationDiscrepancyWatcher, stopStationDiscrepancyWatcher } = require('./services/stationDiscrepancyAuditService');
 const { initNasBackupScheduler, stopNasBackupSchedulers } = require('./services/nasBackupService');
@@ -428,6 +510,9 @@ const gracefulShutdown = async (signal, exitCode = 0) => {
     }, 10000);
     if (forceTimer && typeof forceTimer.unref === 'function') forceTimer.unref();
 
+    try { stopBirthdayScheduler(); } catch (_) { /* noop */ }
+    try { stopPaymentScheduler(); } catch (_) { /* noop */ }
+    try { stopAutoSyncScheduler(); } catch (_) { /* noop */ }
     try { stopTelegramBot(); } catch (_) { /* noop */ }
     try { stopMibotScheduler(); } catch (_) { /* noop */ }
     try { stopTelegramSentinelScheduler(); } catch (_) { /* noop */ }
