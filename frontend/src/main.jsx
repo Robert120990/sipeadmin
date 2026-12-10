@@ -32,9 +32,25 @@ window.addEventListener('vite:preloadError', () => {
     window.location.reload();
 });
 
+if (typeof window !== 'undefined' && window.location.search.includes('_reload=')) {
+    try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('_reload')) {
+            url.searchParams.delete('_reload');
+            const nextSearch = url.searchParams.toString();
+            const cleanUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+            window.history.replaceState(null, '', cleanUrl);
+        }
+    } catch (_) {
+        // Ignorar errores al limpiar parámetro temporal
+    }
+}
+
 if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(err => {
+        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+            reg.update().catch(() => {});
+        }).catch(err => {
             console.warn('Service Worker registration failed:', err);
         });
     });

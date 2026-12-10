@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { RefreshCw, AlertTriangle, Sparkles, X } from 'lucide-react';
 
 const CHECK_INTERVAL_MS = 3 * 60 * 1000; // Cada 3 minutos
+const UPDATING_COOLDOWN_MS = 30 * 1000; // 30 segundos de enfriamiento tras aplicar actualización
 const SESSION_UPDATING_KEY = 'sipeadmin_updating_to';
 const SESSION_MINIMIZED_KEY = 'sipeadmin_update_minimized';
 
@@ -64,11 +65,20 @@ export default function UpdateNotifier() {
 
             const releaseKey = remote.buildId ? `${remote.version}:${remote.buildId}` : remote.version;
 
-            // Si el usuario ya pulsó "Actualizar ahora" para esta versión+build específica en esta sesión,
-            // evitar re-mostrar la alerta si el navegador aún tiene recursos en caché
+            // Si el usuario ya pulsó "Actualizar ahora" hace menos de 30s para esta versión+build,
+            // evitar re-mostrar inmediatamente durante la transición; si tras 30s sigue desactualizado, re-avisar.
             try {
-                if (sessionStorage.getItem(SESSION_UPDATING_KEY) === releaseKey) {
-                    return;
+                const rawGuard = sessionStorage.getItem(SESSION_UPDATING_KEY);
+                if (rawGuard) {
+                    let guard = null;
+                    try {
+                        guard = JSON.parse(rawGuard);
+                    } catch {
+                        guard = { key: rawGuard, ts: 0 };
+                    }
+                    if (guard && guard.key === releaseKey && guard.ts && (Date.now() - guard.ts) < UPDATING_COOLDOWN_MS) {
+                        return;
+                    }
                 }
             } catch {
                 // ignorar
@@ -160,22 +170,52 @@ export default function UpdateNotifier() {
         try {
             if (updateInfo.newVersion) {
                 const releaseKey = updateInfo.buildId ? `${updateInfo.newVersion}:${updateInfo.buildId}` : updateInfo.newVersion;
-                sessionStorage.setItem(SESSION_UPDATING_KEY, releaseKey);
+                sessionStorage.setItem(SESSION_UPDATING_KEY, JSON.stringify({ key: releaseKey, ts: Date.now() }));
             }
+
+            if (typeof window !== 'undefined' && 'caches' in window) {
+                const keys = await window.caches.keys();
+                await Promise.all(keys.map((k) => window.caches.delete(k)));
+            }
+
             if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
                 const reg = await navigator.serviceWorker.getRegistration();
-                if (reg?.waiting) {
-                    reg.waiting.postMessage('SKIP_WAITING');
+                if (reg) {
+                    await reg.update().catch(() => {});
+                    if (reg.waiting) {
+                        await new Promise((resolve) => {
+                            let settled = false;
+                            const finish = () => {
+                                if (!settled) {
+                                    settled = true;
+                                    navigator.serviceWorker.removeEventListener('controllerchange', finish);
+                                    resolve();
+                                }
+                            };
+                            navigator.serviceWorker.addEventListener('controllerchange', finish);
+                            setTimeout(finish, 600);
+                            reg.waiting.postMessage('CLEAR_CACHES_AND_SKIP_WAITING');
+                            reg.waiting.postMessage('SKIP_WAITING');
+                        });
+                    } else {
+                        await reg.unregister().catch(() => {});
+                    }
                 }
             }
         } catch (err) {
             console.warn('Error al activar nuevo Service Worker:', err);
         }
 
-        // Breve pausa para que el usuario aprecie la retroalimentación visual antes de la recarga
+        // Forzar recarga limpia sin caché HTTP mediante parámetro temporal _reload (limpiado en main.jsx)
         setTimeout(() => {
-            window.location.reload();
-        }, 350);
+            try {
+                const url = new URL(window.location.href);
+                url.searchParams.set('_reload', String(Date.now()));
+                window.location.replace(url.toString());
+            } catch {
+                window.location.reload();
+            }
+        }, 250);
     };
 
     if (isDev || !updateInfo.available) return null;

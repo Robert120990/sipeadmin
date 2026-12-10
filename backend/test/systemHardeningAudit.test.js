@@ -380,6 +380,18 @@ describe('Auditoría Integral Sistema SIPEOFI — Seguridad, Estabilidad, PWA & 
 
         const viteCode = fs.readFileSync(path.join(__dirname, '../../frontend/vite.config.js'), 'utf8');
         assert.ok(viteCode.includes('preload-helper'));
+        assert.ok(viteCode.includes('__SW_BUILD_ID__'));
+
+        const swCode = fs.readFileSync(path.join(__dirname, '../../frontend/public/sw.js'), 'utf8');
+        assert.ok(swCode.includes("cache: 'no-store'"));
+        assert.ok(swCode.includes('CLEAR_CACHES_AND_SKIP_WAITING'));
+
+        const mainCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/main.jsx'), 'utf8');
+        assert.ok(mainCode.includes("updateViaCache: 'none'"));
+
+        const updaterCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/components/UpdateNotifier.jsx'), 'utf8');
+        assert.ok(updaterCode.includes('caches.keys()'));
+        assert.ok(updaterCode.includes('_reload'));
 
         const annotatorCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/components/tickets/ScreenshotAnnotatorModal.jsx'), 'utf8');
         assert.ok(!annotatorCode.includes('window.prompt('));

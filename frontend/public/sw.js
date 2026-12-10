@@ -8,9 +8,14 @@
  *  - Recursos estáticos de shell (iconos, manifest, favicon): Cache-First.
  */
 
+const SW_APP_VERSION = '__SW_APP_VERSION__';
+const SW_BUILD_ID = '__SW_BUILD_ID__';
+const HAS_STAMPED_BUILD = Boolean(SW_BUILD_ID && !SW_BUILD_ID.startsWith('__SW_'));
+const STATIC_CACHE_NAME = HAS_STAMPED_BUILD ? `sipeadmin-${SW_BUILD_ID}` : null;
 const VERSION_URL = '/version.json';
 
 async function getActiveCacheName() {
+    if (STATIC_CACHE_NAME) return STATIC_CACHE_NAME;
     const keys = await caches.keys();
     const found = keys
         .filter((k) => k.startsWith('sipeadmin-') && k !== 'sipeadmin-unknown')
@@ -22,20 +27,22 @@ async function getActiveCacheName() {
 self.addEventListener('install', (event) => {
     event.waitUntil(
         (async () => {
-            let buildId = 'shell';
-            try {
-                const res = await fetch(VERSION_URL, { cache: 'no-store' });
-                if (res.ok) {
-                    const version = await res.json();
-                    if (version?.buildId) buildId = version.buildId;
+            let buildId = HAS_STAMPED_BUILD ? SW_BUILD_ID : 'shell';
+            if (buildId === 'shell') {
+                try {
+                    const res = await fetch(VERSION_URL, { cache: 'no-store' });
+                    if (res.ok) {
+                        const version = await res.json();
+                        if (version?.buildId) buildId = version.buildId;
+                    }
+                } catch (e) {
+                    // Sin red durante install inicial
                 }
-            } catch (e) {
-                // Sin red durante install inicial
             }
 
             const cacheName = `sipeadmin-${buildId}`;
             const cache = await caches.open(cacheName);
-            await cache.addAll([
+            const shellUrls = [
                 '/',
                 '/index.html',
                 VERSION_URL,
@@ -45,7 +52,15 @@ self.addEventListener('install', (event) => {
                 '/icons/icon-512.png',
                 '/icons/icon-maskable-512.png',
                 '/icons/apple-touch-icon.png',
-            ]);
+            ];
+            await Promise.all(
+                shellUrls.map(async (assetUrl) => {
+                    const res = await fetch(new Request(assetUrl, { cache: 'no-store' }));
+                    if (res && res.ok) {
+                        await cache.put(assetUrl, res);
+                    }
+                })
+            );
             if (!self.registration.active) {
                 self.skipWaiting();
             }
@@ -56,15 +71,17 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         (async () => {
-            let targetCache = null;
-            try {
-                const res = await fetch(VERSION_URL, { cache: 'no-store' });
-                if (res.ok) {
-                    const v = await res.json();
-                    if (v?.buildId) targetCache = `sipeadmin-${v.buildId}`;
+            let targetCache = STATIC_CACHE_NAME;
+            if (!targetCache) {
+                try {
+                    const res = await fetch(VERSION_URL, { cache: 'no-store' });
+                    if (res.ok) {
+                        const v = await res.json();
+                        if (v?.buildId) targetCache = `sipeadmin-${v.buildId}`;
+                    }
+                } catch (e) {
+                    // Modo offline
                 }
-            } catch (e) {
-                // Modo offline
             }
 
             const keys = await caches.keys();
@@ -135,7 +152,11 @@ self.addEventListener('fetch', (event) => {
     // Si falla (offline), entrega el index.html del shell cacheado.
     if (event.request.mode === 'navigate') {
         event.respondWith(
-            fetch(event.request)
+            fetch(new Request(event.request.url, {
+                cache: 'no-store',
+                credentials: 'same-origin',
+                headers: { 'Cache-Control': 'no-cache' }
+            }))
                 .then(async (res) => {
                     if (res && res.ok) {
                         const cacheName = await getActiveCacheName();
@@ -166,6 +187,14 @@ self.addEventListener('fetch', (event) => {
 
 // Mensajes de la app (actualización forzada de versión)
 self.addEventListener('message', (event) => {
+    if (event.data === 'CLEAR_CACHES_AND_SKIP_WAITING') {
+        event.waitUntil(
+            caches.keys()
+                .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+                .finally(() => self.skipWaiting())
+        );
+        return;
+    }
     if (event.data === 'SKIP_WAITING') {
         self.skipWaiting();
     }

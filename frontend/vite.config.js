@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
 import { resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
 
@@ -9,8 +9,8 @@ const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8'))
 const APP_VERSION = pkg.version;
 const APP_BUILD_ID = new Date().toISOString().replace(/[:.]/g, '-');
 
-// Emite dist/version.json con la versión y un buildId único por build.
-// El Service Worker y el UpdateNotifier lo usan para detectar releases nuevos.
+// Emite dist/version.json con la versión y un buildId único por build,
+// y estampa dist/sw.js para que el navegador detecte siempre un Service Worker distinto.
 function versionJsonPlugin() {
     return {
         name: 'version-json',
@@ -27,6 +27,20 @@ function versionJsonPlugin() {
                 JSON.stringify(payload, null, 2)
             );
             console.log(`[version-json] dist/version.json -> v${payload.version} (${payload.buildId})`);
+
+            const swPath = resolve(distDir, 'sw.js');
+            if (existsSync(swPath)) {
+                let swContent = readFileSync(swPath, 'utf8');
+                swContent = swContent
+                    .split('__SW_BUILD_ID__').join(APP_BUILD_ID)
+                    .split('__SW_APP_VERSION__').join(pkg.version);
+                const buildBanner = `/* build: v${pkg.version} (${APP_BUILD_ID}) */\n`;
+                if (!swContent.startsWith('/* build:')) {
+                    swContent = `${buildBanner}${swContent}`;
+                }
+                writeFileSync(swPath, swContent, 'utf8');
+                console.log(`[version-json] dist/sw.js -> stamped v${pkg.version} (${APP_BUILD_ID})`);
+            }
         }
     };
 }
