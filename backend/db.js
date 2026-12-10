@@ -507,7 +507,8 @@ const initDB = async () => {
                 ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
                 ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
                 ['view_ventas', 'Consultar reportes de ventas operativas'],
-                ['/dashboard/consultas/estado-cxc', 'Estado de Cuentas por Cobrar (Nova SIPE)']
+                ['/dashboard/consultas/estado-cxc', 'Estado de Cuentas por Cobrar (Nova SIPE)'],
+                ['/dashboard/consultas/estado-anticipos', 'Estado de Saldos Anticipados (Nova SIPE)']
             ];
 
             for (const [name, desc] of permissionsList) {
@@ -1025,14 +1026,15 @@ const initDB = async () => {
                 ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
                 ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
                 ['view_ventas', 'Consultar reportes de ventas operativas'],
-                ['/dashboard/consultas/estado-cxc', 'Estado de Cuentas por Cobrar (Nova SIPE)']
+                ['/dashboard/consultas/estado-cxc', 'Estado de Cuentas por Cobrar (Nova SIPE)'],
+                ['/dashboard/consultas/estado-anticipos', 'Estado de Saldos Anticipados (Nova SIPE)']
             ];
             for (const [name, desc] of telegramPerms) {
                 await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [name, desc]);
             }
 
             const [adminRoles] = await pool.query("SELECT id FROM roles WHERE name IN ('admin', 'Administrator', 'Administrador', 'Super Admin', 'Superadmin', 'Super Administrador') OR id = 1");
-            const [allTgPerms] = await pool.query("SELECT id FROM permissions WHERE name IN ('manage_telegram', '/dashboard/seguridad/telegram', '/dashboard/consultas/ia-asistente', '/dashboard/operaciones/energia-solar', '/dashboard/configuracion/agentes-ia', '/dashboard/consultas/estado-cxc')");
+            const [allTgPerms] = await pool.query("SELECT id FROM permissions WHERE name IN ('manage_telegram', '/dashboard/seguridad/telegram', '/dashboard/consultas/ia-asistente', '/dashboard/operaciones/energia-solar', '/dashboard/configuracion/agentes-ia', '/dashboard/consultas/estado-cxc', '/dashboard/consultas/estado-anticipos')");
             for (const r of adminRoles) {
                 for (const p of allTgPerms) {
                     await pool.query('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [r.id, p.id]);
@@ -1746,6 +1748,7 @@ const initDB = async () => {
                 ['/dashboard/bancos/check-designer', 'Diseñador de Cheques'],
                 ['/dashboard/consultas/ia-asistente', 'Asistente IA y Copiloto Gerencial'],
                 ['/dashboard/consultas/estado-cxc', 'Estado de Cuentas por Cobrar (Nova SIPE)'],
+                ['/dashboard/consultas/estado-anticipos', 'Estado de Saldos Anticipados (Nova SIPE)'],
                 ['/dashboard/consultas/otras/cumpleanos', 'Consulta de Cumpleañeros'],
                 ['/dashboard/consultas/otras/backup-db-check', 'Verificación de Backups de BD'],
                 ['/dashboard/users', 'Gestión de Usuarios'],

@@ -53,6 +53,7 @@ export const TelegramUsers = lazy(() => import('./TelegramUsers'));
 export const AsistenteIA = lazy(() => import('./AsistenteIA'));
 export const EnergiaSolarAndelsa = lazy(() => import('./EnergiaSolarAndelsa'));
 export const EstadoCxc = lazy(() => import('./EstadoCxc'));
+export const EstadoAnticipos = lazy(() => import('./EstadoAnticipos'));
 export const SupportTickets = lazy(() => import('./SupportTickets'));
 export const ConfiguracionAgentesIA = lazy(() => import('./ConfiguracionAgentesIA'));
 export const ControlNAS = lazy(() => import('./ControlNAS'));

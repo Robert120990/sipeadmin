@@ -32,6 +32,12 @@ export const consultasItemsRoot = [
         path: '/dashboard/consultas/estado-cxc',
         icon: createColorIcon('flat-color-icons:debt'),
         keywords: ['cxc', 'cuentas por cobrar', 'cartera', 'clientes', 'saldos', 'antiguedad', 'mora', 'nova', 'despachos', 'abonos']
+    },
+    {
+        name: 'Estado de Saldos Anticipados',
+        path: '/dashboard/consultas/estado-anticipos',
+        icon: createColorIcon('flat-color-icons:safe'),
+        keywords: ['anticipos', 'prepago', 'saldos', 'clientes', 'consumos', 'despachos', 'depositos', 'nova']
     }
 ];
 

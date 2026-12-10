@@ -67,6 +67,13 @@ const cxcViewPerms = [
     '/dashboard/estrategia/torre-control'
 ];
 
+const anticiposViewPerms = [
+    '/dashboard/consultas/estado-anticipos',
+    '/dashboard/consultas/estado-cxc',
+    '/dashboard/estrategia/creditos',
+    '/dashboard/estrategia/torre-control'
+];
+
 const getCleanStationName = (id, defaultTitulo) => {
     if (!defaultTitulo) return '';
     const upper = defaultTitulo.toUpperCase();
@@ -210,6 +217,7 @@ module.exports = {
     preciosCompetenciaViewPerms,
     genericConsultasPerms,
     cxcViewPerms,
+    anticiposViewPerms,
     getCleanStationName,
     getCleanTiendaName,
     saasBranchMap,

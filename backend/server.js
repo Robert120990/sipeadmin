@@ -271,6 +271,7 @@ const operacionesRoutes = require('./routes/operaciones');
 const consultaPedidosRoutes = require('./routes/consultaPedidos');
 const consultasRoutes = require('./routes/consultas');
 const consultasCxcRoutes = require('./routes/consultasCxcRoutes');
+const consultasAnticiposRoutes = require('./routes/consultasAnticiposRoutes');
 const configRoutes = require('./routes/config');
 const chequesRoutes = require('./routes/cheques');
 const onedriveRoutes = require('./routes/onedrive');
@@ -306,6 +307,7 @@ app.use('/api', catalogosRoutes); // Carriers, Tankers
 app.use('/api', operacionesRoutes); // Dashboard, Operaciones
 app.use('/api/operaciones/consulta-pedidos', consultaPedidosRoutes);
 app.use('/api/consultas/cxc', consultasCxcRoutes);
+app.use('/api/consultas/anticipos', consultasAnticiposRoutes);
 app.use('/api', consultasRoutes); // Ventas, Consultas
 app.use('/api', configRoutes);
 app.use('/api/cheques', chequesRoutes);
