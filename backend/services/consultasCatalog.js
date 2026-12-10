@@ -61,6 +61,12 @@ const genericConsultasPerms = [
     '/dashboard/bancos/reportes/saldos-chequera'
 ];
 
+const cxcViewPerms = [
+    '/dashboard/consultas/estado-cxc',
+    '/dashboard/estrategia/creditos',
+    '/dashboard/estrategia/torre-control'
+];
+
 const getCleanStationName = (id, defaultTitulo) => {
     if (!defaultTitulo) return '';
     const upper = defaultTitulo.toUpperCase();
@@ -203,6 +209,7 @@ module.exports = {
     diferenciasViewPerms,
     preciosCompetenciaViewPerms,
     genericConsultasPerms,
+    cxcViewPerms,
     getCleanStationName,
     getCleanTiendaName,
     saasBranchMap,

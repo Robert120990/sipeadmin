@@ -787,6 +787,7 @@ export default function DashboardLayout() {
     const filteredBancosReportes = useMemo(() => bancosReportes.filter(item => hasPermission(item.path)), [hasPermission]);
     const filteredFinanzasMenu = useMemo(() => finanzasMenu.filter(item => hasPermission(item.path)), [hasPermission]);
     const filteredRrhhMenu = useMemo(() => rrhhMenu.filter(item => hasPermission(item.path)), [hasPermission]);
+    const filteredConsultasRoot = useMemo(() => consultasItemsRoot.filter(item => hasPermission(item.path)), [hasPermission]);
     const filteredEstaciones = useMemo(() => consultasEstaciones.filter(item => hasPermission(item.path)), [hasPermission]);
     const filteredOtras = useMemo(() => consultasOtras.filter(item => hasPermission(item.path)), [hasPermission]);
     const filteredSecurity = useMemo(() => securityItems.filter(item => hasPermission(item.path)), [hasPermission]);
@@ -802,6 +803,7 @@ export default function DashboardLayout() {
             { category: 'Bancos · Reportes', items: filteredBancosReportes },
             { category: 'Finanzas', items: filteredFinanzasMenu },
             { category: 'Recursos Humanos', items: filteredRrhhMenu },
+            { category: 'Consultas', items: filteredConsultasRoot },
             { category: 'Consultas · Estaciones', items: filteredEstaciones },
             { category: 'Consultas · Otras', items: filteredOtras },
             { category: 'Seguridad', items: filteredSecurity },
@@ -829,6 +831,7 @@ export default function DashboardLayout() {
         filteredBancosReportes,
         filteredFinanzasMenu,
         filteredRrhhMenu,
+        filteredConsultasRoot,
         filteredEstaciones,
         filteredOtras,
         filteredSecurity,
@@ -941,6 +944,7 @@ export default function DashboardLayout() {
                 shortLabel: 'Consult.',
                 icon: <ColorIcon icon="flat-color-icons:search" size={20} />,
                 sections: [
+                    { key: 'main', items: filteredConsultasRoot },
                     {
                         key: 'estaciones',
                         title: 'Estaciones',
@@ -987,6 +991,7 @@ export default function DashboardLayout() {
         filteredBancosReportes,
         filteredFinanzasMenu,
         filteredRrhhMenu,
+        filteredConsultasRoot,
         filteredEstaciones,
         filteredOtras,
         filteredSecurity,
@@ -1204,7 +1209,7 @@ export default function DashboardLayout() {
                 )}
 
                 {/* Consultas Section */}
-                {(filteredEstaciones.length > 0 || filteredOtras.length > 0) && (
+                {(filteredConsultasRoot.length > 0 || filteredEstaciones.length > 0 || filteredOtras.length > 0) && (
                     <div>
                         <button className="nav-item" onClick={() => toggleMenu('consultas')} style={{ background: 'none', border: 'none', width: '100%', textAlign: 'left', justifyContent: isCollapsed ? 'center' : 'space-between' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.75rem' }}>
@@ -1215,6 +1220,7 @@ export default function DashboardLayout() {
                         </button>
                         {openMenus.consultas && !isCollapsed && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                                {filteredConsultasRoot.map(item => renderNavItem(item, true))}
                                 {/* Estaciones Submenu */}
                                 {filteredEstaciones.length > 0 && (
                                     <div>

@@ -26,7 +26,14 @@ export const catalogItems = [
     { name: 'Pipas', path: '/dashboard/tankers', icon: createColorIcon('fluent-emoji-flat:oil-drum') },
 ];
 
-export const consultasItemsRoot = [];
+export const consultasItemsRoot = [
+    {
+        name: 'Estado de CXC',
+        path: '/dashboard/consultas/estado-cxc',
+        icon: createColorIcon('flat-color-icons:debt'),
+        keywords: ['cxc', 'cuentas por cobrar', 'cartera', 'clientes', 'saldos', 'antiguedad', 'mora', 'nova', 'despachos', 'abonos']
+    }
+];
 
 export const consultasEstaciones = [
     { name: 'Resumen de Ventas', path: '/dashboard/consultas/estaciones/ventas', icon: createColorIcon('flat-color-icons:document') },
@@ -175,6 +182,7 @@ export const allNavCategories = [
     { title: 'Finanzas', items: finanzasMenu },
     { title: 'Recursos Humanos', items: rrhhMenu },
     { title: 'Operaciones', items: operacionesMenu },
+    { title: 'Consultas', items: consultasItemsRoot },
     { title: 'Consultas - Estaciones', items: consultasEstaciones },
     { title: 'Consultas - Otras', items: consultasOtras },
     { title: 'Seguridad', items: securityItems },
