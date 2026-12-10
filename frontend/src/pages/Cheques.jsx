@@ -5,7 +5,9 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
-import { Hash, FileText, Search, Plus, Calendar, Filter, Save, Trash2, ChevronLeft, ChevronRight, Edit2, CheckCircle, DollarSign, User, Printer, Lock, AlertCircle, Copy, Clock } from 'lucide-react';
+import ConceptoAutocomplete from '../components/ConceptoAutocomplete';
+import CatalogoConceptosModal from '../components/CatalogoConceptosModal';
+import { Hash, FileText, Search, Plus, Calendar, Filter, Save, Trash2, ChevronLeft, ChevronRight, Edit2, CheckCircle, DollarSign, User, Printer, Lock, AlertCircle, Copy, Clock, BookOpen } from 'lucide-react';
 import CheckPdfService from '../modules/check-designer/services/CheckPdfService';
 import DesignerService from '../modules/check-designer/services/DesignerService';
 import { numeroALetras, formatMonto, formatearFechaEnLetras, formatearFechaEnLetrasCorta } from '../utils/numeroALetras';
@@ -156,6 +158,7 @@ export default function Cheques() {
     const [previewBadge, setPreviewBadge] = useState('');
     const [previewFileName, setPreviewFileName] = useState('cheque.pdf');
     const [printingId, setPrintingId] = useState(null);
+    const [showCatalogoConceptos, setShowCatalogoConceptos] = useState(false);
 
     const { addToast } = useToast();
     const { confirm } = useConfirm();
@@ -865,6 +868,15 @@ export default function Cheques() {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setShowCatalogoConceptos(true)}
+                        style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center', height: '36px', padding: '0 0.85rem', fontSize: '0.825rem' }}
+                    >
+                        <BookOpen size={15} />
+                        Catálogo Conceptos
+                    </button>
                     <button className="btn-primary" onClick={() => handleOpenModal()} style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', height: '36px', padding: '0 1rem', fontSize: '0.825rem' }}>
                         <Plus size={16} />
                         Nuevo Cheque
@@ -1220,7 +1232,28 @@ export default function Cheques() {
 
                     <div>
                         <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Concepto</label>
-                        <input type="text" placeholder="Descripción del cheque..." style={{ width: '100%', height: '36px', fontSize: '0.825rem', textTransform: 'uppercase', color: formData.cheque_anulado ? 'var(--danger)' : 'var(--text)' }} value={formData.concepto} onChange={e => setFormData({ ...formData, concepto: e.target.value.toUpperCase() })} disabled={formData.cheque_anulado} />
+                        {(() => {
+                            const pool = modalCuentas.length > 0 ? modalCuentas : cuentas;
+                            const activeAcc = findMatchingCuenta(pool, {
+                                empresaId: formData.id_empresa,
+                                numeroCuenta: formData.numero_cuenta
+                            });
+                            return (
+                                <ConceptoAutocomplete
+                                    value={formData.concepto}
+                                    onChange={(val) => setFormData(prev => ({ ...prev, concepto: val }))}
+                                    disabled={formData.cheque_anulado}
+                                    placeholder="Descripción del cheque..."
+                                    inputStyle={{ color: formData.cheque_anulado ? 'var(--danger)' : 'var(--text)' }}
+                                    context={{
+                                        cuenta_bancaria_id: activeAcc?.corr || undefined,
+                                        banco_codigo: activeAcc?.banco_codigo || undefined,
+                                        signo: 'CARGO',
+                                        monto: formData.valor ? Number(formData.valor) : undefined
+                                    }}
+                                />
+                            );
+                        })()}
                     </div>
 
                     <div>
@@ -1285,6 +1318,11 @@ export default function Cheques() {
                 fileName={previewFileName}
                 totalPages={1}
                 footerInfo="Impresión oficial de cheque en formato Carta completo"
+            />
+
+            <CatalogoConceptosModal
+                open={showCatalogoConceptos}
+                onClose={() => setShowCatalogoConceptos(false)}
             />
 
             <style dangerouslySetInnerHTML={{ __html: `

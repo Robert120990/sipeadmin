@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import {
     ArrowRightLeft, Landmark, Search, Filter, Save, Trash2,
     Download, RefreshCw, AlertCircle, Paperclip,
     Upload, Sparkles, Camera, FileText, X, ChevronLeft, ChevronRight,
-    Scale, Building2, Printer
+    Scale, Building2, Printer, BookOpen
 } from 'lucide-react';
 import api from '../services/api';
 import { socket } from '../services/socket';
@@ -15,6 +13,8 @@ import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import ReceiptViewerModal from '../components/ReceiptViewerModal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
+import ConceptoAutocomplete from '../components/ConceptoAutocomplete';
+import CatalogoConceptosModal from '../components/CatalogoConceptosModal';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
 import { sanitizeSpreadsheetRows } from '../utils/exportSanitizer';
 import { compressReceiptFile, formatBytes } from '../utils/receiptCompressor';
@@ -165,6 +165,7 @@ export default function TransferenciasBancarias() {
         badge: 'TRANSFERENCIA',
         fileName: 'transferencia_interna.pdf'
     });
+    const [showCatalogoConceptos, setShowCatalogoConceptos] = useState(false);
 
     // Tracking OCR / Guards
     const dirtyFieldsRef = useRef(new Set());
@@ -505,8 +506,9 @@ export default function TransferenciasBancarias() {
     }, [fetchNextCorrelativo]);
 
     // Generar PDF Carta oficial del comprobante de transferencia interna (ReportPreviewModal)
-    const openTransferPdfPreview = useCallback((tr) => {
+    const openTransferPdfPreview = useCallback(async (tr) => {
         if (!tr) return;
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
         const pageW = doc.internal.pageSize.getWidth();
         const code = tr.transfer_group_id || tr.codigo_transferencia || 'TFB';
@@ -659,7 +661,7 @@ export default function TransferenciasBancarias() {
 
             if (openPdfAfter) {
                 const fullConcept = [conceptoGeneral, conceptoDetalle].map(s => String(s || '').trim().toUpperCase()).filter(Boolean).join(' — ');
-                openTransferPdfPreview({
+                await openTransferPdfPreview({
                     transfer_group_id: assignedCode,
                     fecha_ymd: fecha,
                     fecha_display: fecha,
@@ -722,11 +724,12 @@ export default function TransferenciasBancarias() {
         }
     };
 
-    const handleExportExcel = () => {
+    const handleExportExcel = async () => {
         if (transferencias.length === 0) {
             addToast('No hay transferencias para exportar', 'warning');
             return;
         }
+        const { XLSX } = await loadXlsx();
         const rows = transferencias.map(t => ({
             Correlativo: t.transfer_group_id,
             Fecha: t.fecha_display || t.fecha_ymd,
@@ -791,6 +794,14 @@ export default function TransferenciasBancarias() {
                     </p>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ height: '36px', padding: '0 0.85rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                        onClick={() => setShowCatalogoConceptos(true)}
+                    >
+                        <BookOpen size={15} /> Catálogo Conceptos
+                    </button>
                     <button
                         type="button"
                         className="btn-secondary"
@@ -1135,19 +1146,34 @@ export default function TransferenciasBancarias() {
                             Concepto General / Detalle
                         </label>
                         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                            <input
-                                type="text"
+                            <ConceptoAutocomplete
                                 value={conceptoGeneral}
-                                onChange={e => setConceptoGeneral(e.target.value.toUpperCase())}
+                                onChange={(val) => setConceptoGeneral(val)}
+                                onSelectMeta={(item) => {
+                                    if (item?.cod_cta && !String(codCta || '').trim()) {
+                                        setCodCta(item.cod_cta);
+                                    }
+                                }}
+                                context={{
+                                    cuenta_bancaria_id: cuentaDebitarId || selectedDebitAcc?.corr || selectedDebitAcc?.id || undefined,
+                                    banco_codigo: selectedDebitAcc?.banco_codigo || undefined,
+                                    signo: 'CARGO',
+                                    monto: monto ? Number(monto) : undefined
+                                }}
                                 placeholder="MOVIMIENTO POR TRANSFERENCIA BANCARIA"
-                                style={{ flex: '1 1 210px', height: '36px', fontSize: '0.825rem', textTransform: 'uppercase' }}
+                                wrapperStyle={{ flex: '1 1 210px', minWidth: 0 }}
                             />
-                            <input
-                                type="text"
+                            <ConceptoAutocomplete
                                 value={conceptoDetalle}
-                                onChange={e => setConceptoDetalle(e.target.value.toUpperCase())}
+                                onChange={(val) => setConceptoDetalle(val)}
+                                context={{
+                                    cuenta_bancaria_id: cuentaDebitarId || selectedDebitAcc?.corr || selectedDebitAcc?.id || undefined,
+                                    banco_codigo: selectedDebitAcc?.banco_codigo || undefined,
+                                    signo: 'CARGO',
+                                    monto: monto ? Number(monto) : undefined
+                                }}
                                 placeholder="Detalle adicional (opcional)..."
-                                style={{ flex: '1 1 200px', height: '36px', fontSize: '0.825rem', textTransform: 'uppercase' }}
+                                wrapperStyle={{ flex: '1 1 200px', minWidth: 0 }}
                             />
                         </div>
                     </div>
@@ -1697,6 +1723,11 @@ export default function TransferenciasBancarias() {
                 badge={previewMeta.badge}
                 pdfSource={previewPdfBlob}
                 fileName={previewMeta.fileName}
+            />
+
+            <CatalogoConceptosModal
+                open={showCatalogoConceptos}
+                onClose={() => setShowCatalogoConceptos(false)}
             />
         </div>
     );

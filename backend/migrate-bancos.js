@@ -14,6 +14,7 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const { initDB, getDb, getExternalDb, withTransaction, closeAllPools } = require('./db');
 const { computeMovementFingerprint, round2 } = require('./services/bancosIntegrityService');
+const { normalizeConceptText } = require('./services/conceptosPredictivosService');
 const { getElSalvadorTodayYMD } = require('./utils/dateSv');
 
 const STANDARD_REMESAS = [
@@ -251,6 +252,39 @@ async function migrateBanks(options = {}) {
         'es_pago_contado, TRIM(fue_noemitido) AS fue_noemitido, TRIM(num_partida) AS num_partida ' +
         'FROM vouchers ORDER BY llave'
     );
+
+    // Bloque opcional de solo lectura sobre externalDb para catálogo de conceptos (si existe en RRS)
+    const extConceptos = [];
+    const seenExtConceptNorms = new Set();
+    for (const sourceTable of ['catalogo_conceptos', 'conceptos']) {
+        try {
+            const [rows] = await externalDb.query(`SELECT * FROM ${sourceTable}`);
+            if (Array.isArray(rows) && rows.length > 0) {
+                for (const r of rows) {
+                    const descripcion = trimOrEmpty(r?.descripcion || r?.concepto || r?.nombre).toUpperCase().slice(0, 255);
+                    const descripcionNorm = normalizeConceptText(descripcion);
+                    if (!descripcionNorm || seenExtConceptNorms.has(descripcionNorm)) continue;
+                    seenExtConceptNorms.add(descripcionNorm);
+
+                    const rawTipo = trimOrEmpty(r?.tipo_movimiento || r?.tipo).toUpperCase();
+                    const tipoMovimiento = ['CARGO', 'ABONO', 'AMBOS'].includes(rawTipo) ? rawTipo : 'AMBOS';
+
+                    extConceptos.push({
+                        codigo: trimOrNull(r?.codigo || r?.cod_concepto || (r?.id !== undefined ? String(r.id) : null)),
+                        descripcion,
+                        descripcion_norm: descripcionNorm,
+                        banco_codigo: trimOrNull(r?.banco_codigo || r?.cod_banco),
+                        tipo_movimiento: tipoMovimiento,
+                        cod_cta: trimOrNull(r?.cod_cta || r?.cuenta_contable),
+                        palabras_clave: trimOrNull(r?.palabras_clave)
+                    });
+                }
+                break;
+            }
+        } catch (_) {
+            // Tabla opcional inexistente en db_system_rrs; continuar sin interrumpir
+        }
+    }
 
     const [[movCountRow]] = await db.query('SELECT COUNT(*) AS cnt FROM movimientos_bancarios');
     const [[chqCountRow]] = await db.query('SELECT COUNT(*) AS cnt FROM cheques');
@@ -654,6 +688,7 @@ async function migrateBanks(options = {}) {
         `omitidos huérfanos: ${chequeSkippedOrphan}, fecha NULL: ${chequeNullDates}).\n`
     );
 
+    let importedConceptosCount = 0;
     if (dryRun) {
         logger.log('[6/6] Modo --dry-run activo: no se eliminaron ni insertaron registros.');
     } else {
@@ -714,6 +749,87 @@ async function migrateBanks(options = {}) {
                 'cheques'
             );
         });
+
+        if (extConceptos.length > 0) {
+            try {
+                const [existingConcepts] = await db.query(
+                    'SELECT codigo, descripcion_norm FROM catalogo_conceptos'
+                );
+                const usedCodes = new Set();
+                const usedNorms = new Set();
+                let maxCodeNum = 0;
+
+                for (const ec of (Array.isArray(existingConcepts) ? existingConcepts : [])) {
+                    const cod = trimOrEmpty(ec.codigo);
+                    if (cod) {
+                        usedCodes.add(cod);
+                        if (/^\d+$/.test(cod)) {
+                            const n = parseInt(cod, 10);
+                            if (n > maxCodeNum) maxCodeNum = n;
+                        }
+                    }
+                    const norm = trimOrEmpty(ec.descripcion_norm);
+                    if (norm) usedNorms.add(norm);
+                }
+
+                const newConceptRows = [];
+                for (const c of extConceptos) {
+                    if (usedNorms.has(c.descripcion_norm)) continue;
+                    usedNorms.add(c.descripcion_norm);
+
+                    let cod = c.codigo ? c.codigo.slice(0, 20) : '';
+                    if (/^\d+$/.test(cod) && cod.length < 4) {
+                        cod = cod.padStart(4, '0');
+                    }
+                    if (!cod || usedCodes.has(cod)) {
+                        maxCodeNum += 1;
+                        cod = String(maxCodeNum).padStart(4, '0');
+                        while (usedCodes.has(cod)) {
+                            maxCodeNum += 1;
+                            cod = String(maxCodeNum).padStart(4, '0');
+                        }
+                    } else if (/^\d+$/.test(cod)) {
+                        const n = parseInt(cod, 10);
+                        if (n > maxCodeNum) maxCodeNum = n;
+                    }
+                    usedCodes.add(cod);
+
+                    newConceptRows.push([
+                        cod,
+                        c.descripcion,
+                        c.descripcion_norm,
+                        c.banco_codigo,
+                        c.tipo_movimiento,
+                        c.cod_cta,
+                        c.palabras_clave,
+                        1
+                    ]);
+                }
+
+                if (newConceptRows.length > 0) {
+                    importedConceptosCount = await insertInBatches(
+                        db,
+                        'catalogo_conceptos',
+                        [
+                            'codigo',
+                            'descripcion',
+                            'descripcion_norm',
+                            'banco_codigo',
+                            'tipo_movimiento',
+                            'cod_cta',
+                            'palabras_clave',
+                            'activo'
+                        ],
+                        newConceptRows,
+                        batchSize,
+                        logger,
+                        'conceptos'
+                    );
+                }
+            } catch (errConc) {
+                logger.warn('  - Importación opcional de conceptos omitida:', errConc.message);
+            }
+        }
     }
 
     const elapsedMs = Date.now() - startTime;
@@ -750,6 +866,10 @@ async function migrateBanks(options = {}) {
             normalizedAppliedDates: chequeNormalizedAppliedDates,
             skippedOrphan: chequeSkippedOrphan,
             nullDates: chequeNullDates
+        },
+        conceptos: {
+            source: extConceptos.length,
+            imported: importedConceptosCount
         },
         elapsedMs
     };

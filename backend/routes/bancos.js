@@ -296,6 +296,12 @@ const movimientosManagePerms = [
     'manage_movimientos'
 ];
 
+// --- Catálogo de Conceptos Bancarios + Texto Predictivo ---
+router.use('/conceptos', require('./conceptos'));
+
+// --- Cierre Contable Asistido (Pre-Partidas Bancarias) ---
+router.use('/cierre-contable', require('./cierreContable'));
+
 // --- Cuentas Bancarias ---
 router.get('/catalogos', authenticateToken, requirePermission(bancosViewPerms), async (req, res) => {
     const { id_empresa } = req.query;

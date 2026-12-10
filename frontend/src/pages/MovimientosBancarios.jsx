@@ -1,16 +1,19 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXlsx } from '../utils/lazyExport';
 import api from '../services/api';
 import { socket } from '../services/socket';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
 import ReceiptViewerModal from '../components/ReceiptViewerModal';
+import ConceptoAutocomplete from '../components/ConceptoAutocomplete';
+import CatalogoConceptosModal from '../components/CatalogoConceptosModal';
+import CierreContableModal from '../components/CierreContableModal';
 import {
     Landmark, FileText, Search, Plus, Calendar, Filter, Save, Trash2,
     Download, ChevronLeft, ChevronRight, AlertCircle, Edit2, ArrowDownCircle,
     ArrowUpCircle, CheckCircle, Lock, ArrowLeftRight, Copy, Clock,
-    Paperclip, Upload, Sparkles, Eye, X, Loader2, Camera
+    Paperclip, Upload, Sparkles, Eye, X, Loader2, Camera, BookOpen, BookCheck
 } from 'lucide-react';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
 import { buildCanonicalTipoRemesaOptions } from '../utils/tipoRemesaUtils';
@@ -221,6 +224,8 @@ export default function MovimientosBancarios() {
     const [viewerIdx, setViewerIdx] = useState(0);
     const [viewerTitle, setViewerTitle] = useState('Visualizador de Comprobantes');
     const [viewerAllowDelete, setViewerAllowDelete] = useState(false);
+    const [showCatalogoConceptos, setShowCatalogoConceptos] = useState(false);
+    const [showCierreContable, setShowCierreContable] = useState(false);
 
     // OCR Non-Overwrite & Guard Refs
     const dirtyFieldsRef = useRef(new Set());
@@ -1535,12 +1540,13 @@ export default function MovimientosBancarios() {
         return filteredMovements.slice(start, start + itemsPerPage);
     }, [filteredMovements, currentPage]);
 
-    const handleExportExcel = () => {
+    const handleExportExcel = async () => {
         if (!filteredMovements.length) {
             addToast('No hay movimientos para exportar', 'warning');
             return;
         }
         try {
+            const { XLSX } = await loadXlsx();
             const rows = filteredMovements.map(m => ({
                 Fecha: m.fecha || '',
                 'Fecha Aplicado': m.fecha_aplicado || '',
@@ -1900,6 +1906,24 @@ export default function MovimientosBancarios() {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setShowCatalogoConceptos(true)}
+                        style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center', height: '36px', padding: '0 0.85rem', fontSize: '0.825rem' }}
+                    >
+                        <BookOpen size={15} />
+                        Catálogo Conceptos
+                    </button>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setShowCierreContable(true)}
+                        style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center', height: '36px', padding: '0 0.85rem', fontSize: '0.825rem' }}
+                    >
+                        <BookCheck size={15} />
+                        Pre-Partidas Contables
+                    </button>
                     <button
                         type="button"
                         className="btn-secondary"
@@ -2474,14 +2498,56 @@ export default function MovimientosBancarios() {
                     {/* Concepto */}
                     <div>
                         <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Concepto / Descripción</label>
-                        <input
-                            type="text"
-                            placeholder="Descripción del movimiento..."
-                            style={{ width: '100%', height: '36px', fontSize: '0.825rem', textTransform: 'uppercase' }}
-                            value={formData.concepto}
-                            onChange={e => { markDirty('concepto'); setFormData(prev => ({ ...prev, concepto: e.target.value.toUpperCase() })); }}
-                            required
-                        />
+                        {(() => {
+                            const isInlineTransfer = !editingMovement && isTransferTipo(formData.cod_remesa);
+                            const activeCuenta = isInlineTransfer
+                                ? modalDebAcc
+                                : findMatchingCuenta(cuentas, {
+                                    cuentaId: formData.cuenta_bancaria_id,
+                                    empresaId: formData.id_empresa,
+                                    numeroCuenta: formData.numero_cuenta
+                                });
+                            const signoCtx = isInlineTransfer
+                                ? 'CARGO'
+                                : resolveMovementTipo(formData.cod_remesa, formData.tipo);
+                            return (
+                                <ConceptoAutocomplete
+                                    value={formData.concepto}
+                                    onChange={(val) => {
+                                        markDirty('concepto');
+                                        setFormData(prev => ({ ...prev, concepto: val }));
+                                    }}
+                                    onSelectMeta={(item) => {
+                                        if (!item) return;
+                                        setFormData(prev => {
+                                            const next = { ...prev };
+                                            if (item.cod_cta && !String(prev.cod_cta || '').trim()) {
+                                                next.cod_cta = item.cod_cta;
+                                            }
+                                            if (!String(prev.cod_remesa || '').trim() && (item.tipo_remesa_codigo || item.tipo_remesa_id)) {
+                                                const matchedRemesa = remesasRef.current.find(r =>
+                                                    (item.tipo_remesa_codigo && String(r.id).toUpperCase() === String(item.tipo_remesa_codigo).toUpperCase()) ||
+                                                    (item.tipo_remesa_id && String(r.raw_id || r.id) === String(item.tipo_remesa_id))
+                                                );
+                                                if (matchedRemesa) {
+                                                    next.cod_remesa = matchedRemesa.id;
+                                                    next.tipo = resolveMovementTipo(matchedRemesa.id, prev.tipo);
+                                                }
+                                            }
+                                            return next;
+                                        });
+                                    }}
+                                    context={{
+                                        cuenta_bancaria_id: formData.cuenta_bancaria_id || activeCuenta?.corr || undefined,
+                                        banco_codigo: activeCuenta?.banco_codigo || undefined,
+                                        signo: signoCtx,
+                                        monto: formData.monto ? Number(formData.monto) : undefined
+                                    }}
+                                    placeholder="Descripción del movimiento..."
+                                    required
+                                />
+                            );
+                        })()}
                     </div>
 
                     {/* Existing Receipts when Editing */}
@@ -2727,12 +2793,27 @@ export default function MovimientosBancarios() {
                         </div>
                         <div>
                             <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Concepto / Descripción</label>
-                            <input
-                                type="text"
-                                placeholder="Concepto de la transferencia..."
-                                style={{ width: '100%', height: '38px', fontSize: '0.825rem', textTransform: 'uppercase' }}
+                            <ConceptoAutocomplete
                                 value={transferData.concepto}
-                                onChange={e => { markTransferDirty('concepto'); setTransferData(prev => ({ ...prev, concepto: e.target.value.toUpperCase() })); }}
+                                onChange={(val) => {
+                                    markTransferDirty('concepto');
+                                    setTransferData(prev => ({ ...prev, concepto: val }));
+                                }}
+                                onSelectMeta={(item) => {
+                                    if (!item) return;
+                                    setTransferData(prev => ({
+                                        ...prev,
+                                        cod_cta: String(prev.cod_cta || '').trim() ? prev.cod_cta : (item.cod_cta || '')
+                                    }));
+                                }}
+                                context={{
+                                    cuenta_bancaria_id: transferData.cuenta_debitar_id || transferDebAcc?.corr || undefined,
+                                    banco_codigo: transferDebAcc?.banco_codigo || undefined,
+                                    signo: 'CARGO',
+                                    monto: transferData.monto ? Number(transferData.monto) : undefined
+                                }}
+                                placeholder="Concepto de la transferencia..."
+                                inputStyle={{ height: '38px' }}
                             />
                         </div>
                     </div>
@@ -2979,6 +3060,21 @@ export default function MovimientosBancarios() {
                 initialIndex={viewerIdx}
                 title={viewerTitle}
                 onDelete={viewerAllowDelete ? handleDeleteComprobante : null}
+            />
+
+            <CatalogoConceptosModal
+                open={showCatalogoConceptos}
+                onClose={() => setShowCatalogoConceptos(false)}
+            />
+
+            <CierreContableModal
+                open={showCierreContable}
+                onClose={() => setShowCierreContable(false)}
+                cuentas={cuentas}
+                initialCuentaId={(cuentas.find((c) => String(c.numero_cuenta || c.numero) === String(filters.numero_cuenta))?.id) || ''}
+                initialFechaDesde={filters.desde}
+                initialFechaHasta={filters.hasta}
+                onContabilizado={() => fetchMovements()}
             />
 
             <style dangerouslySetInnerHTML={{ __html: `

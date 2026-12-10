@@ -3,6 +3,7 @@ import api from '../services/api';
 import Modal from './Modal';
 import ReceiptViewerModal from './ReceiptViewerModal';
 import MibotProgramarModal from './MibotProgramarModal';
+import ConceptoAutocomplete from './ConceptoAutocomplete';
 import { useConfirm } from './ConfirmDialog';
 import { useToast } from './Toast';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
@@ -1930,14 +1931,19 @@ export default function ControlPagosModal({
                                                                     ))}
                                                                 </select>
                                                             )}
-                                                            <input
-                                                                type="text"
+                                                            <ConceptoAutocomplete
                                                                 maxLength={255}
                                                                 className="form-control"
-                                                                style={{ height: '27px', fontSize: '0.69rem', padding: '0.12rem 0.45rem', width: '100%' }}
+                                                                uppercase={false}
+                                                                inputStyle={{ height: '32px', fontSize: '0.75rem', padding: '0.15rem 0.45rem', width: '100%' }}
                                                                 placeholder="Nota / concepto..."
                                                                 value={m.nota || ''}
-                                                                onChange={e => updateManualBatchField(m.tempId, { nota: e.target.value })}
+                                                                onChange={(val) => updateManualBatchField(m.tempId, { nota: val })}
+                                                                context={{
+                                                                    cuenta_bancaria_id: resolveNumericCuentaId(m.cuenta_bancaria_id) || undefined,
+                                                                    signo: tipoOperacion === 'CXC' ? 'ABONO' : 'CARGO',
+                                                                    monto: m.monto ? Number(m.monto) : undefined
+                                                                }}
                                                             />
                                                         </div>
                                                     );
@@ -2374,16 +2380,21 @@ export default function ControlPagosModal({
                                     <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
                                         NOTA / CONCEPTO DEL ABONO
                                     </label>
-                                    <input
-                                        type="text"
+                                    <ConceptoAutocomplete
                                         maxLength={300}
                                         className="form-control"
-                                        style={{ height: '38px', fontSize: '0.8rem', width: '100%' }}
+                                        uppercase={false}
+                                        inputStyle={{ height: '38px', fontSize: '0.8rem', width: '100%' }}
                                         placeholder="Ej. Anticipo 50% por trabajo, saldo final..."
                                         value={notas}
-                                        onChange={e => {
-                                            setNotas(e.target.value);
+                                        onChange={(val) => {
+                                            setNotas(val);
                                             markDirty('notas');
+                                        }}
+                                        context={{
+                                            cuenta_bancaria_id: resolveNumericCuentaId(cuentaBancariaId) || undefined,
+                                            signo: tipoOperacion === 'CXC' ? 'ABONO' : 'CARGO',
+                                            monto: montoAbono ? Number(montoAbono) : undefined
                                         }}
                                     />
                                 </div>
