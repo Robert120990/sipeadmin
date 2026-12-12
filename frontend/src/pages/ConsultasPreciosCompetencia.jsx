@@ -17,6 +17,7 @@ import ReportPreviewModal from '../components/ReportPreviewModal';
 import dgehmEstacionesList from '../data/dgehm_estaciones.json';
 import socket from '../services/socket';
 import { todayStr, offsetDaysStr } from '../utils/date';
+import { matchesCompetenciaSearch } from '../utils/competenciaSearchUtils';
 
 const ConsultasPreciosCompetencia = () => {
     const [activeTab, setActiveTab] = useState('actuales'); // 'actuales' | 'historial' | 'bi'
@@ -408,12 +409,10 @@ const ConsultasPreciosCompetencia = () => {
         return map;
     }, [data]);
 
-    // Filter current data
+    // Filter current data (accent-insensitive & 1-typo tolerant for long tokens)
     const filteredCurrentData = useMemo(() => {
         return data.filter(item => {
-            const matchesSearch = 
-                item.titulo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                item.estacion?.toLowerCase().includes(searchTerm.toLowerCase());
+            const matchesSearch = matchesCompetenciaSearch(searchTerm, item.titulo, item.estacion);
             const matchesBrand = selectedBrand === 'ALL' || extractBrand(item.estacion) === selectedBrand;
             
             if (!matchesSearch || !matchesBrand) return false;
@@ -439,21 +438,16 @@ const ConsultasPreciosCompetencia = () => {
 
     // Filter history data
     const filteredHistorialData = useMemo(() => {
-        return historialData.filter(item => {
-            return (
-                item.estacion?.toLowerCase().includes(historialSearch.toLowerCase()) ||
-                item.estacion_propia?.toLowerCase().includes(historialSearch.toLowerCase())
-            );
-        });
+        return historialData.filter(item =>
+            matchesCompetenciaSearch(historialSearch, item.estacion, item.estacion_propia)
+        );
     }, [historialData, historialSearch]);
 
     // Filter monitored stations in manage modal
     const filteredMonitoredList = useMemo(() => {
         return estacionesMonitoreadas.filter(item => {
             const matchBranch = selectedBranchFilter === 'ALL' || String(item.id_estacion) === String(selectedBranchFilter);
-            const matchSearch = !searchMonitored || 
-                item.competencia.toLowerCase().includes(searchMonitored.toLowerCase()) ||
-                (item.estacion_sistema || '').toLowerCase().includes(searchMonitored.toLowerCase());
+            const matchSearch = matchesCompetenciaSearch(searchMonitored, item.competencia, item.estacion_sistema);
             return matchBranch && matchSearch;
         });
     }, [estacionesMonitoreadas, selectedBranchFilter, searchMonitored]);
@@ -1008,8 +1002,25 @@ const ConsultasPreciosCompetencia = () => {
                                                     </div>
                                                 </td>
                                                 <td style={{ padding: '0.85rem 1rem', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                                                        <Calendar size={13} /> {item.modificacion || '-'}
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                                        <Calendar size={13} />
+                                                        <span>{item.modificacion || '-'}</span>
+                                                        {item.fuente_precio === 'historial' && (
+                                                            <span
+                                                                title={`Precio respaldado desde último reporte histórico (${item.fecha_ultimo_reporte || item.modificacion || 'sin fecha'})`}
+                                                                style={{
+                                                                    fontSize: '0.66rem',
+                                                                    padding: '0.1rem 0.4rem',
+                                                                    borderRadius: '10px',
+                                                                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                                                                    color: 'var(--warning)',
+                                                                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                                                                    fontWeight: 600
+                                                                }}
+                                                            >
+                                                                Último reportado
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </td>
 

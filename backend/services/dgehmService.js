@@ -3,6 +3,10 @@
 
 const path = require('path');
 const fs = require('fs');
+const {
+    fetchLatestHistoryByStation,
+    mergeSnapshotPreservingPrevious
+} = require('./competenciaPricesService');
 
 // Lazy puppeteer loader (supports local and Vercel serverless)
 let _puppeteer = null;
@@ -288,14 +292,23 @@ const syncDgehmWithDatabase = async (targetDb = null) => {
     }
 
     const today = new Date().toISOString().split('T')[0];
+    const [existingSnap] = await db.query('SELECT * FROM web_precios_competencia').catch(() => [[]]);
+    const latestHistoryRows = await fetchLatestHistoryByStation(db).catch(() => []);
+    const snapshotRowsToSave = mergeSnapshotPreservingPrevious({
+        incomingRows: matchedRows,
+        mappedStations: dbEstaciones,
+        existingSnapshotRows: existingSnap,
+        latestHistoryRows
+    });
+
     const conn = await db.getConnection();
     await conn.beginTransaction();
 
     try {
-        // 1. Update current snapshot
+        // 1. Update current snapshot (preserving omitted stations from prior snapshot/history)
         await conn.query('DELETE FROM web_precios_competencia');
         const insertSql = 'INSERT INTO web_precios_competencia (estacion, modificacion, super_c, regular_c, ion_c, diesel_c, super_a, regular_a, ion_a, diesel_a) VALUES ?';
-        const snapshotValues = matchedRows.map(r => [
+        const snapshotValues = snapshotRowsToSave.map(r => [
             r.estacion, r.modificacion, r.super_c, r.regular_c, r.ion_c, r.diesel_c,
             r.super_a, r.regular_a, r.ion_a, r.diesel_a
         ]);

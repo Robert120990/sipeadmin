@@ -10,13 +10,17 @@ const {
     preciosEstacionViewPerms,
     preciosCompetenciaViewPerms
 } = require('../services/consultasCatalog');
+const {
+    getLatestCompetenciaRows,
+    fetchLatestHistoryByStation,
+    mergeSnapshotPreservingPrevious
+} = require('../services/competenciaPricesService');
 
 function registerConsultasCompetenciaRoutes(router, { getPreciosEstacionData }) {
 router.get('/consultas/estaciones/precios-competencia', authenticateToken, requirePermission(preciosCompetenciaViewPerms), async (req, res) => {
     try {
         const localDb = await getDb();
-        const query = `SELECT c.titulo, a.estacion, a.modificacion, a.super_c, a.regular_c, a.ion_c, a.diesel_c, a.super_a, a.regular_a, a.ion_a, a.diesel_a, IFNULL(b.es_propia, 0) as es_propia FROM web_precios_competencia a INNER JOIN web_estaciones_competencia b ON a.estacion = b.competencia INNER JOIN web_consolidado c ON b.id_estacion = c.id_empresa AND c.grupo = 'ESTACION' ORDER BY c.titulo, b.es_propia DESC, a.estacion`;
-        const [rows] = await withRetry(() => localDb.query(query));
+        const rows = await getLatestCompetenciaRows(localDb, { withRetryFn: withRetry });
         const [meta] = await withRetry(() => localDb.query('SELECT MAX(created_at) as ultima_validacion FROM web_precios_competencia_historial'));
         res.json({
             data: rows,
@@ -257,14 +261,14 @@ router.post('/consultas/estaciones/precios-competencia/upload', express.json({ l
         }
         const localDb = await getDb();
         const [existingSnap] = await localDb.query('SELECT * FROM web_precios_competencia').catch(() => [[]]);
+        const [mappedStations] = await localDb.query('SELECT competencia FROM web_estaciones_competencia').catch(() => [[]]);
+        const latestHistoryRows = await fetchLatestHistoryByStation(localDb, withRetry).catch(() => []);
         const normExact = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 ]/gi, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
         const existingMap = new Map(existingSnap.map(r => [normExact(r.estacion), r]));
 
         const conn = await localDb.getConnection();
         await conn.beginTransaction();
         try {
-            await conn.query('DELETE FROM web_precios_competencia');
-            const insertSql = 'INSERT INTO web_precios_competencia (estacion, modificacion, super_c, regular_c, ion_c, diesel_c, super_a, regular_a, ion_a, diesel_a) VALUES ?';
             const cleanNum = (val) => {
                 const s = String(val ?? '');
                 const cleaned = s.replace(/[^0-9.-]/g, '');
@@ -288,12 +292,23 @@ router.post('/consultas/estaciones/precios-competencia/upload', express.json({ l
                     diesel_a: cleanNum(row.diesel_a)
                 };
             });
-            const values = normalizedData.map(row => [
+            const snapshotRowsToSave = mergeSnapshotPreservingPrevious({
+                incomingRows: normalizedData,
+                mappedStations,
+                existingSnapshotRows: existingSnap,
+                latestHistoryRows
+            });
+
+            await conn.query('DELETE FROM web_precios_competencia');
+            const insertSql = 'INSERT INTO web_precios_competencia (estacion, modificacion, super_c, regular_c, ion_c, diesel_c, super_a, regular_a, ion_a, diesel_a) VALUES ?';
+            const values = snapshotRowsToSave.map(row => [
                 row.estacion, row.modificacion, row.super_c, row.regular_c,
                 row.ion_c, row.diesel_c, row.super_a,
                 row.regular_a, row.ion_a, row.diesel_a
             ]);
-            await conn.query(insertSql, [values]);
+            if (values.length > 0) {
+                await conn.query(insertSql, [values]);
+            }
 
             // Save to history
             for (const row of normalizedData) {
@@ -385,16 +400,12 @@ router.get('/consultas/estaciones/precios-competencia/bi-analytics', authenticat
     try {
         const localDb = await getDb();
         
-        // 1. Current data with station details
-        const queryCurrent = `
-            SELECT c.titulo as estacion_propia, a.estacion, a.modificacion,
-                   a.super_c, a.regular_c, a.ion_c, a.diesel_c,
-                   a.super_a, a.regular_a, a.ion_a, a.diesel_a
-            FROM web_precios_competencia a
-            INNER JOIN web_estaciones_competencia b ON a.estacion = b.competencia
-            INNER JOIN web_consolidado c ON b.id_estacion = c.id_empresa AND c.grupo = 'ESTACION'
-        `;
-        const [currentRows] = await withRetry(() => localDb.query(queryCurrent));
+        // 1. Current data with station details (preserving latest reported prices from history fallback)
+        const rawLatestRows = await getLatestCompetenciaRows(localDb, { withRetryFn: withRetry });
+        const currentRows = rawLatestRows.map(r => ({
+            ...r,
+            estacion_propia: r.titulo
+        }));
 
         // Helper to extract brand
         const extractBrand = (name) => {

@@ -240,9 +240,9 @@
     "semantic_hash": ""
   },
   "backend/services/dgehmService.js": {
-    "mtime": 1794841897.9981763,
-    "seen": 1794842054.3297257,
-    "ast_hash": "5a65bc4301f6aca0723e6319d0067155",
+    "mtime": 1797086209.9036734,
+    "seen": 1797086264.6560798,
+    "ast_hash": "b1dda564512c298732dffa1026c3559b",
     "semantic_hash": ""
   },
   "backend/services/energyLatamService.js": {
@@ -288,9 +288,9 @@
     "semantic_hash": ""
   },
   "backend/sync-dgehm-direct.js": {
-    "mtime": 1794841863.819142,
-    "seen": 1794842054.3297257,
-    "ast_hash": "9ff1811d83e6f04ced100da50820c178",
+    "mtime": 1797086193.5154757,
+    "seen": 1797086264.6560798,
+    "ast_hash": "14e943d67bbed5a11d4982260d518cba",
     "semantic_hash": ""
   },
   "backend/test/analisisDescuadre.test.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797008246.9740126,
-    "seen": 1797082712.4983766,
-    "ast_hash": "076f00481b6a9b9c990baaf662de9125",
+    "mtime": 1797082724.0509849,
+    "seen": 1797086264.6560798,
+    "ast_hash": "9f2df1b85b922756ecb36ff47ccdf6e1",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -726,9 +726,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConsultasPreciosCompetencia.jsx": {
-    "mtime": 1796789533.2353063,
-    "seen": 1796789782.1875355,
-    "ast_hash": "f8c30b3f3cbffed3243be735036892f7",
+    "mtime": 1797086193.8867283,
+    "seen": 1797086264.6560798,
+    "ast_hash": "36da13a6196686e648a95242c7f07394",
     "semantic_hash": ""
   },
   "frontend/src/pages/ControlRecordatorios.jsx": {
@@ -1458,9 +1458,9 @@
     "semantic_hash": ""
   },
   "backend/routes/consultasCompetenciaRoutes.js": {
-    "mtime": 1796789487.4947202,
-    "seen": 1796789782.186477,
-    "ast_hash": "f886482ae7498bbbcf465c6c9a4d679e",
+    "mtime": 1797086193.328245,
+    "seen": 1797086264.6550722,
+    "ast_hash": "da27f11c70bb4b3d4f62a3fbae64352f",
     "semantic_hash": ""
   },
   "backend/services/consultasCatalog.js": {
@@ -3494,6 +3494,48 @@
   "backend/uploads/pagos/pago_501_1797082663343_ae406198209b.webp": {
     "mtime": 1797082663.343769,
     "seen": 1797082712.4995499,
+    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "semantic_hash": ""
+  },
+  "backend/services/competenciaPricesService.js": {
+    "mtime": 1797086172.1393924,
+    "seen": 1797086264.6560798,
+    "ast_hash": "bc8f053932996683b63cbce6f5c3e2c2",
+    "semantic_hash": ""
+  },
+  "backend/test/competenciaLatestPrices.test.js": {
+    "mtime": 1797086210.3950548,
+    "seen": 1797086264.6560798,
+    "ast_hash": "4a5e9340f9dd560bb36beebc1f6ebf6b",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/competenciaSearchUtils.js": {
+    "mtime": 1797086172.3063831,
+    "seen": 1797086264.6560798,
+    "ast_hash": "c13c013a67a0fc20179d06042d1fe088",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1797086222068_0688372a6a4b.pdf": {
+    "mtime": 1797086222.0689552,
+    "seen": 1797086264.6560798,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1797086222068_2443babf08ad.pdf": {
+    "mtime": 1797086222.0689552,
+    "seen": 1797086264.6560798,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1797086222069_ac5c181d1f15.pdf": {
+    "mtime": 1797086222.0689552,
+    "seen": 1797086264.6560798,
+    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+    "semantic_hash": ""
+  },
+  "backend/uploads/pagos/pago_501_1797086222069_cc21a1670dbc.webp": {
+    "mtime": 1797086222.0704305,
+    "seen": 1797086264.6560798,
     "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   }

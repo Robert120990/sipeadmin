@@ -7,6 +7,10 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.join(__dirname, '.env') });
 
 const { getDb } = require('./db');
+const {
+    fetchLatestHistoryByStation,
+    mergeSnapshotPreservingPrevious
+} = require('./services/competenciaPricesService');
 
 const logFile = path.join(__dirname, 'logs', 'dgehm_sync.log');
 const ensureLogDir = () => {
@@ -264,6 +268,7 @@ async function syncDGEHM(io = null) {
     const localDb = await getDb();
     const [mappedStations] = await localDb.query('SELECT competencia FROM web_estaciones_competencia');
     const [existingSnap] = await localDb.query('SELECT * FROM web_precios_competencia').catch(() => [[]]);
+    const latestHistoryRows = await fetchLatestHistoryByStation(localDb).catch(() => []);
 
     const matchedRows = matchStationsToCatalog(parsedRows, mappedStations, existingSnap);
     writeLog(`3. Estaciones coincidentes en catálogo local: ${matchedRows.length} de ${mappedStations.length}`);
@@ -271,13 +276,20 @@ async function syncDGEHM(io = null) {
         throw new Error('No se encontraron coincidencias de nombres entre DGEHM y la base de datos');
     }
 
+    const snapshotRowsToSave = mergeSnapshotPreservingPrevious({
+        incomingRows: matchedRows,
+        mappedStations,
+        existingSnapshotRows: existingSnap,
+        latestHistoryRows
+    });
+
     const today = new Date().toISOString().split('T')[0];
     const conn = await localDb.getConnection();
     await conn.beginTransaction();
     try {
         await conn.query('DELETE FROM web_precios_competencia');
         const insertSql = 'INSERT INTO web_precios_competencia (estacion, modificacion, super_c, regular_c, ion_c, diesel_c, super_a, regular_a, ion_a, diesel_a) VALUES ?';
-        const values = matchedRows.map(r => [
+        const values = snapshotRowsToSave.map(r => [
             r.estacion, r.modificacion,
             r.super_c, r.regular_c, r.ion_c, r.diesel_c,
             r.super_a, r.regular_a, r.ion_a, r.diesel_a
