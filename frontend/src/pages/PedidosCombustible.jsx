@@ -13,7 +13,7 @@ import api from '../services/api';
 import { socket } from '../services/socket';
 import { todayStr } from '../utils/date';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
-import { formatDurationDays, roundDurationDays } from '../utils/pedidoDurationUtils';
+import { formatDurationDays, roundDurationDays, projectDurationEndDate } from '../utils/pedidoDurationUtils';
 
 export default function PedidosCombustible() {
     const { addToast } = useToast();
@@ -90,7 +90,7 @@ export default function PedidosCombustible() {
     const [selectedEstacion, setSelectedEstacion] = useState('');
     const [fechaConsulta, setFechaConsulta] = useState('');
     const [turnoConsulta, setTurnoConsulta] = useState(null);
-    const [datosMeta, setDatosMeta] = useState({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '' });
+    const [datosMeta, setDatosMeta] = useState({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '', fechaHoraCierre: '' });
     const [isLoading, setIsLoading] = useState(false);
     const [fechaPedido, setFechaPedido] = useState('');
     const [previsualizar, setPrevisualizar] = useState(true);
@@ -110,7 +110,7 @@ export default function PedidosCombustible() {
     const [inventario2, setInventario2] = useState([]);
     const [fechaConsulta2, setFechaConsulta2] = useState('');
     const [turnoConsulta2, setTurnoConsulta2] = useState(null);
-    const [datosMeta2, setDatosMeta2] = useState({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '' });
+    const [datosMeta2, setDatosMeta2] = useState({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '', fechaHoraCierre: '' });
     const [promedios2, setPromedios2] = useState({ D: 0, R: 0, S: 0, I: 0 });
     const [programados2, setProgramados2] = useState([]);
     const [isLoading2, setIsLoading2] = useState(false);
@@ -936,7 +936,8 @@ export default function PedidosCombustible() {
             setDatosMeta({
                 fechaHoraLabel: resT.data?.fecha_hora_label || '',
                 horaDatos: resT.data?.hora_datos || '',
-                fechaCierreLabel: resT.data?.fecha_hora_cierre_label || ''
+                fechaCierreLabel: resT.data?.fecha_hora_cierre_label || '',
+                fechaHoraCierre: resT.data?.fecha_hora_cierre || resT.data?.fecha_hora_datos || ''
             });
             const effectiveDate = resT.data?.fecha ? String(resT.data.fecha).split('T')[0] : queryDate;
             if (effectiveDate) {
@@ -965,7 +966,7 @@ export default function PedidosCombustible() {
         } else if (!selectedEstacion) {
             setInventario([]);
             setTurnoConsulta(null);
-            setDatosMeta({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '' });
+            setDatosMeta({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '', fechaHoraCierre: '' });
             if (fechaServidor) setFechaConsulta(fechaServidor);
             setPromedios({ D: 0, R: 0, S: 0, I: 0 });
             setProgramados([]);
@@ -1004,32 +1005,29 @@ export default function PedidosCombustible() {
             let durDias = 0;
             if (prom > 0) durDias = Math.max(0, (invActual + prog - res) / prom);
 
-            const durDiasRedondeados = roundDurationDays(durDias);
-            let fechaDur = "";
-            let nomDia = "";
-            if (durDias > 0 && fechaConsulta) {
-                const cleanDate = fechaConsulta.includes('T') ? fechaConsulta.split('T')[0] : fechaConsulta;
-                const parts = cleanDate.split('-').map(Number);
-                if (parts.length === 3) {
-                    const [y, m, d] = parts;
-                    const target = new Date(y, m - 1, d + durDiasRedondeados);
-                    fechaDur = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
-                    const days = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
-                    nomDia = days[target.getDay()];
-                }
-            }
+            const proj = projectDurationEndDate({
+                baseDate: fechaConsulta,
+                duracionDias: durDias,
+                turno: turnoConsulta,
+                fechaHoraCierre: datosMeta.fechaHoraCierre || datosMeta.horaDatos,
+                todayDate: fechaServidor
+            });
+            const durDiasRedondeados = proj.durDiasRedondeados;
+            const fechaDur = proj.endDate;
+            const nomDia = proj.dayName;
 
             let nivel = 0;
             if (cap > 0) nivel = (invActual + prog) / cap;
 
             return {
                 capacidad: cap, reserva: res, inventario: invActual, promedio: prom, programado: prog,
-                duracionDias: durDias, duracionDiasRedondeados: durDiasRedondeados, duracionFecha: fechaDur, duracionDiaNom: nomDia, nivelTanque: nivel
+                duracionDias: durDias, duracionDiasRedondeados: durDiasRedondeados, duracionFecha: fechaDur, duracionDiaNom: nomDia,
+                duracionInicioFecha: proj.startDate, duracionDiaCerrado: proj.dayCompleted, nivelTanque: nivel
             };
         };
 
         return { D: buildCol('D'), R: buildCol('R'), S: buildCol('S'), I: buildCol('I'), meta: promedios?.meta || null };
-    }, [inventario, promedios, programados, previsualizar, comp, fechaConsulta]);
+    }, [inventario, promedios, programados, previsualizar, comp, fechaConsulta, turnoConsulta, datosMeta, fechaServidor]);
 
     const fetchOperationalData2 = async (est, baseDate = fechaServidor || fechaConsulta, options = {}) => {
         const { showSuccessToast = false } = options || {};
@@ -1037,7 +1035,7 @@ export default function PedidosCombustible() {
             setInventario2([]);
             setFechaConsulta2('');
             setTurnoConsulta2(null);
-            setDatosMeta2({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '' });
+            setDatosMeta2({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '', fechaHoraCierre: '' });
             setPromedios2({ D: 0, R: 0, S: 0, I: 0 });
             setProgramados2([]);
             return;
@@ -1050,7 +1048,8 @@ export default function PedidosCombustible() {
             setDatosMeta2({
                 fechaHoraLabel: resT.data?.fecha_hora_label || '',
                 horaDatos: resT.data?.hora_datos || '',
-                fechaCierreLabel: resT.data?.fecha_hora_cierre_label || ''
+                fechaCierreLabel: resT.data?.fecha_hora_cierre_label || '',
+                fechaHoraCierre: resT.data?.fecha_hora_cierre || resT.data?.fecha_hora_datos || ''
             });
             const effectiveDate = resT.data?.fecha ? String(resT.data.fecha).split('T')[0] : baseDate;
             setFechaConsulta2(effectiveDate);
@@ -1081,7 +1080,7 @@ export default function PedidosCombustible() {
             setInventario2([]);
             setFechaConsulta2('');
             setTurnoConsulta2(null);
-            setDatosMeta2({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '' });
+            setDatosMeta2({ fechaHoraLabel: '', horaDatos: '', fechaCierreLabel: '', fechaHoraCierre: '' });
             setPromedios2({ D: 0, R: 0, S: 0, I: 0 });
             setProgramados2([]);
         }
@@ -1123,32 +1122,29 @@ export default function PedidosCombustible() {
             let durDias = 0;
             if (prom > 0) durDias = Math.max(0, (invActual + prog - res) / prom);
 
-            const durDiasRedondeados = roundDurationDays(durDias);
-            let fechaDur = "";
-            let nomDia = "";
-            if (durDias > 0 && refDate2) {
-                const cleanDate = refDate2.includes('T') ? refDate2.split('T')[0] : refDate2;
-                const parts = cleanDate.split('-').map(Number);
-                if (parts.length === 3) {
-                    const [y, m, d] = parts;
-                    const target = new Date(y, m - 1, d + durDiasRedondeados);
-                    fechaDur = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
-                    const days = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
-                    nomDia = days[target.getDay()];
-                }
-            }
+            const proj = projectDurationEndDate({
+                baseDate: refDate2,
+                duracionDias: durDias,
+                turno: turnoConsulta2,
+                fechaHoraCierre: datosMeta2.fechaHoraCierre || datosMeta2.horaDatos,
+                todayDate: fechaServidor
+            });
+            const durDiasRedondeados = proj.durDiasRedondeados;
+            const fechaDur = proj.endDate;
+            const nomDia = proj.dayName;
 
             let nivel = 0;
             if (cap > 0) nivel = (invActual + prog) / cap;
 
             return {
                 capacidad: cap, reserva: res, inventario: invActual, promedio: prom, programado: prog,
-                duracionDias: durDias, duracionDiasRedondeados: durDiasRedondeados, duracionFecha: fechaDur, duracionDiaNom: nomDia, nivelTanque: nivel
+                duracionDias: durDias, duracionDiasRedondeados: durDiasRedondeados, duracionFecha: fechaDur, duracionDiaNom: nomDia,
+                duracionInicioFecha: proj.startDate, duracionDiaCerrado: proj.dayCompleted, nivelTanque: nivel
             };
         };
 
         return { D: buildCol('D'), R: buildCol('R'), S: buildCol('S'), I: buildCol('I'), meta: promedios2?.meta || null };
-    }, [esCompartido, selectedEstacion2, inventario2, comp2, previsualizar, promedios2, programados2, fechaConsulta2, fechaConsulta]);
+    }, [esCompartido, selectedEstacion2, inventario2, comp2, previsualizar, promedios2, programados2, fechaConsulta2, fechaConsulta, turnoConsulta2, datosMeta2, fechaServidor]);
 
     // Helpers de semáforo y estilización visual para la tabla operacional
     const getDuracionBadge = (dias, cap) => {
@@ -1426,9 +1422,12 @@ export default function PedidosCombustible() {
                                     const borderLeft = t === 'D' ? '2px solid rgba(245,158,11,0.3)' : t === 'R' ? '2px solid rgba(16,185,129,0.3)' : t === 'S' ? '2px solid rgba(239,68,68,0.3)' : '2px solid rgba(139,92,246,0.3)';
                                     const hasVal = m.duracionDias > 0 && m.duracionFecha;
                                     const badge = getDuracionBadge(m.duracionDias, m.capacidad);
+                                    const fechaTooltip = hasVal
+                                        ? `Cubre ${m.duracionDiasRedondeados ?? roundDurationDays(m.duracionDias)} día(s): del ${fmtDateArray(m.duracionInicioFecha)} al ${fmtDateArray(m.duracionFecha)} (${m.duracionDiaCerrado ? 'a partir del día siguiente al cierre' : 'incluye el día en curso'})`
+                                        : undefined;
                                     return (
                                         <td key={t} style={{ textAlign: 'center', padding: '0.45rem 0.65rem', borderBottom: '1px solid var(--border)', borderLeft }}>
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'center' }}>
+                                            <div title={fechaTooltip} style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'center' }}>
                                                 <div style={{
                                                     minWidth: '85px',
                                                     minHeight: '24px',

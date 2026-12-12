@@ -17,6 +17,7 @@ const solarEnergyService = require('../services/solarEnergyService');
 const salesHourlyService = require('../services/salesHourlyService');
 const recordatoriosPagosService = require('../services/recordatoriosPagosService');
 const { signUploadUrl } = require('../utils/uploadSigner');
+const { projectDurationEndDate } = require('../utils/pedidoDurationUtils');
 
 const vencimientosViewPerms = [
     '/dashboard',
@@ -916,21 +917,21 @@ router.get('/operaciones/pedidos-programados/consolidado', authenticateToken, re
                 }
 
                 let fechaStr = "";
-                if (durDias > 0 && refTankDate) {
-                    const parts = refTankDate.split('-').map(Number);
-                    if (parts.length === 3) {
-                        const [y, m, d] = parts;
-                        const target = new Date(Date.UTC(y, m - 1, d + Math.floor(durDias), 12, 0, 0));
-                        const dd = String(target.getUTCDate()).padStart(2, '0');
-                        const mm = String(target.getUTCMonth() + 1).padStart(2, '0');
-                        const yyyy = target.getUTCFullYear();
-                        const days = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
-                        fechaStr = `${dd}/${mm}/${yyyy} (${days[target.getUTCDay()]})`;
-                    }
+                const proj = projectDurationEndDate({
+                    baseDate: refTankDate,
+                    duracionDias: durDias,
+                    turno: tanquesData.turno,
+                    fechaHoraCierre: tanquesData.fecha_hora_cierre || tanquesData.fecha_hora_datos || tanquesData.hora_datos,
+                    todayDate: fechaActual
+                });
+                if (proj.endDate) {
+                    const [yyyy, mm, dd] = proj.endDate.split('-');
+                    fechaStr = `${dd}/${mm}/${yyyy} (${proj.dayName.toLowerCase()})`;
                 }
 
                 return {
                     durDias,
+                    durDiasRedondeados: proj.durDiasRedondeados,
                     fechaStr,
                     inventario: tk.lectura,
                     capacidad: tk.capacidad,

@@ -207,4 +207,133 @@ describe('Validación integral ADM-0015 / ADM-0020 / ADM-0021 / ADM-0022', () =>
         assert.equal(conPermiso.cumpleanos_hoy.length, 1);
         assert.equal(conPermiso.cumpleanos_hoy[0].nombre, 'Ana Gómez');
     });
+
+    it('ADM-0032: projectDurationEndDate cuenta el día en curso (ej. sábado T1 + 3d = lunes 14) y alinea estaciones con cierre previo', async () => {
+        const modUrl = pathToFileURL(path.resolve(__dirname, '../../frontend/src/utils/pedidoDurationUtils.js')).href;
+        const esm = await import(modUrl);
+        const cjs = require('../utils/pedidoDurationUtils');
+
+        const cases = [
+            // Caso real ADM-0032 (Puma Miraflores 12/12/2026 06:42 AM T1, hoy sábado 12/12/2026)
+            {
+                name: 'Puma Miraflores T1 matutino Diesel 3.0 (3d)',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 3.0,
+                    turno: '1',
+                    fechaHoraCierre: '2026-12-12 06:42:40',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-12', endDate: '2026-12-14', dayName: 'LUNES', dayCompleted: false }
+            },
+            {
+                name: 'Puma Miraflores T1 matutino Regular 3.8 (4d)',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 3.8,
+                    turno: '1',
+                    fechaHoraCierre: '2026-12-12 06:42:40',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 4, startDate: '2026-12-12', endDate: '2026-12-15', dayName: 'MARTES', dayCompleted: false }
+            },
+            {
+                name: 'Puma Miraflores T1 matutino Super 3.4 (3d)',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 3.4,
+                    turno: '1',
+                    fechaHoraCierre: '2026-12-12 06:42:40',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-12', endDate: '2026-12-14', dayName: 'LUNES', dayCompleted: false }
+            },
+            {
+                name: 'Cobertura crítica 0.4d (0d) y 1.0d (1d) terminan el mismo día en curso',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 0.4,
+                    turno: '1',
+                    fechaHoraCierre: '2026-12-12 06:42:40',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 0, startDate: '2026-12-12', endDate: '2026-12-12', dayName: 'SÁBADO', dayCompleted: false }
+            },
+            {
+                name: 'Cobertura exactamente 1.0d en turno matutino termina el mismo sábado',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 1.0,
+                    turno: '1',
+                    fechaHoraCierre: '2026-12-12 06:42:40',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 1, startDate: '2026-12-12', endDate: '2026-12-12', dayName: 'SÁBADO', dayCompleted: false }
+            },
+            // Simetría entre estaciones con cierre de ayer (Poliedro T3 y 14 Avenida T2)
+            {
+                name: 'Shell Poliedro cierre T3 ayer (11/12 cerrado hoy 06:25 AM), 3d => lunes 14',
+                input: {
+                    baseDate: '2026-12-11',
+                    duracionDias: 3.0,
+                    turno: '3',
+                    fechaHoraCierre: '2026-12-12 06:25:16',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-12', endDate: '2026-12-14', dayName: 'LUNES', dayCompleted: true }
+            },
+            {
+                name: 'Shell 14 Avenida cierre T2 ayer (11/12 20:24), 3d => lunes 14',
+                input: {
+                    baseDate: '2026-12-11',
+                    duracionDias: 3.0,
+                    turno: '2',
+                    fechaHoraCierre: '2026-12-11 20:24:00',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-12', endDate: '2026-12-14', dayName: 'LUNES', dayCompleted: true }
+            },
+            // Turno final del mismo día vs turno vespertino (estaciones de 2 o 3 turnos)
+            {
+                name: 'Puma Miraflores T2 nocturno mismo día (21:58 >= 18:00), 3d => dom 13..mar 15',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 3.0,
+                    turno: '2',
+                    fechaHoraCierre: '2026-12-12 21:58:08',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-13', endDate: '2026-12-15', dayName: 'MARTES', dayCompleted: true }
+            },
+            {
+                name: 'Puma San Martín II T2 vespertino mismo día (15:23 < 18:00), 3d => sab 12..lun 14',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 3.0,
+                    turno: '2',
+                    fechaHoraCierre: '2026-12-12 15:23:55',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-12', endDate: '2026-12-14', dayName: 'LUNES', dayCompleted: false }
+            },
+            {
+                name: 'Puma San Martín II T3 cierre final mismo día (22:15), 3d => dom 13..mar 15',
+                input: {
+                    baseDate: '2026-12-12',
+                    duracionDias: 3.0,
+                    turno: '3',
+                    fechaHoraCierre: '2026-12-12 22:15:37',
+                    todayDate: '2026-12-12'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-13', endDate: '2026-12-15', dayName: 'MARTES', dayCompleted: true }
+            }
+        ];
+
+        for (const c of cases) {
+            const esmRes = esm.projectDurationEndDate(c.input);
+            const cjsRes = cjs.projectDurationEndDate(c.input);
+            assert.deepEqual(esmRes, c.expected, `ESM falló en: ${c.name}`);
+            assert.deepEqual(cjsRes, c.expected, `CJS falló en: ${c.name}`);
+        }
+    });
 });
