@@ -21,7 +21,7 @@ router.get('/consultas/estaciones/precios-competencia', authenticateToken, requi
     try {
         const localDb = await getDb();
         const rows = await getLatestCompetenciaRows(localDb, { withRetryFn: withRetry });
-        const [meta] = await withRetry(() => localDb.query('SELECT MAX(created_at) as ultima_validacion FROM web_precios_competencia_historial'));
+        const [meta] = await withRetry(() => localDb.query("SELECT DATE_FORMAT(MAX(created_at), '%Y-%m-%d %H:%i:%s') as ultima_validacion FROM web_precios_competencia_historial"));
         res.json({
             data: rows,
             ultimaValidacion: meta[0]?.ultima_validacion || null,
@@ -387,7 +387,7 @@ router.get('/consultas/estaciones/precios-competencia/historial', authenticateTo
             query += ' AND (h.estacion LIKE ? OR c.titulo LIKE ?)';
             params.push(`%${estacion}%`, `%${estacion}%`);
         }
-        query += ' ORDER BY h.fecha_registro DESC, h.estacion ASC LIMIT 500';
+        query += ' ORDER BY h.fecha_registro DESC, h.estacion ASC LIMIT 2000';
 
         const [rows] = await withRetry(() => localDb.query(query, params));
         res.json(rows);

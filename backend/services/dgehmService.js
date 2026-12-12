@@ -3,6 +3,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const { getElSalvadorTodayYMD } = require('../utils/dateSv');
 const {
     fetchLatestHistoryByStation,
     mergeSnapshotPreservingPrevious
@@ -291,7 +292,7 @@ const syncDgehmWithDatabase = async (targetDb = null) => {
         throw new Error('No se encontraron coincidencias entre las estaciones de la DGEHM y el catálogo local.');
     }
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getElSalvadorTodayYMD();
     const [existingSnap] = await db.query('SELECT * FROM web_precios_competencia').catch(() => [[]]);
     const latestHistoryRows = await fetchLatestHistoryByStation(db).catch(() => []);
     const snapshotRowsToSave = mergeSnapshotPreservingPrevious({

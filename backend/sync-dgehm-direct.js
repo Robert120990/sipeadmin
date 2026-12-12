@@ -7,6 +7,7 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.join(__dirname, '.env') });
 
 const { getDb } = require('./db');
+const { getElSalvadorTodayYMD } = require('./utils/dateSv');
 const {
     fetchLatestHistoryByStation,
     mergeSnapshotPreservingPrevious
@@ -283,7 +284,7 @@ async function syncDGEHM(io = null) {
         latestHistoryRows
     });
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getElSalvadorTodayYMD();
     const conn = await localDb.getConnection();
     await conn.beginTransaction();
     try {

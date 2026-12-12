@@ -67,3 +67,39 @@ export function matchesCompetenciaSearch(query, ...fields) {
         return false;
     });
 }
+
+/**
+ * Formatea una marca de tiempo SV (`YYYY-MM-DD HH:mm:ss` proveniente de DATE_FORMAT MySQL)
+ * sin aplicar un segundo desfase UTC (-6h), o un ISO UTC real en zona America/El_Salvador.
+ */
+export function formatSvDateTimeLabel(raw) {
+    if (!raw) return '';
+    if (raw instanceof Date) {
+        if (isNaN(raw.getTime())) return '';
+        return new Intl.DateTimeFormat('es-SV', {
+            timeZone: 'America/El_Salvador',
+            dateStyle: 'short',
+            timeStyle: 'short'
+        }).format(raw);
+    }
+    const str = String(raw).trim();
+    if (!str) return '';
+
+    // Cadenas MySQL locales SV sin sufijo Z ni offset horario
+    const sqlLocal = str.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (sqlLocal) {
+        const [, year, month, day, hourStr, minute] = sqlLocal;
+        const hour24 = Number(hourStr);
+        const ampm = hour24 >= 12 ? 'p. m.' : 'a. m.';
+        const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+        return `${day}/${month}/${year}, ${String(hour12).padStart(2, '0')}:${minute} ${ampm}`;
+    }
+
+    const dt = new Date(str);
+    if (isNaN(dt.getTime())) return str;
+    return new Intl.DateTimeFormat('es-SV', {
+        timeZone: 'America/El_Salvador',
+        dateStyle: 'short',
+        timeStyle: 'short'
+    }).format(dt);
+}

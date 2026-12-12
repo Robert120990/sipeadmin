@@ -17,7 +17,7 @@ import ReportPreviewModal from '../components/ReportPreviewModal';
 import dgehmEstacionesList from '../data/dgehm_estaciones.json';
 import socket from '../services/socket';
 import { todayStr, offsetDaysStr } from '../utils/date';
-import { matchesCompetenciaSearch } from '../utils/competenciaSearchUtils';
+import { matchesCompetenciaSearch, formatSvDateTimeLabel } from '../utils/competenciaSearchUtils';
 
 const ConsultasPreciosCompetencia = () => {
     const [activeTab, setActiveTab] = useState('actuales'); // 'actuales' | 'historial' | 'bi'
@@ -96,9 +96,8 @@ const ConsultasPreciosCompetencia = () => {
             const rows = Array.isArray(res.data) ? res.data : (res.data?.data || []);
             setData(rows);
             if (res.data && res.data.ultimaValidacion) {
-                const dateObj = new Date(res.data.ultimaValidacion);
                 setLastSyncInfo({
-                    date: dateObj.toLocaleString('es-SV', { dateStyle: 'short', timeStyle: 'short' }),
+                    date: formatSvDateTimeLabel(res.data.ultimaValidacion),
                     count: rows.length
                 });
             } else if (rows.length > 0 && rows[0].modificacion) {
@@ -115,12 +114,12 @@ const ConsultasPreciosCompetencia = () => {
         }
     };
 
-    const fetchHistorial = async () => {
+    const fetchHistorial = async (overrideDesde = historialDesde, overrideHasta = historialHasta) => {
         try {
             setHistorialLoading(true);
             const params = {};
-            if (historialDesde) params.desde = historialDesde;
-            if (historialHasta) params.hasta = historialHasta;
+            if (overrideDesde) params.desde = overrideDesde;
+            if (overrideHasta) params.hasta = overrideHasta;
             const res = await api.get('/consultas/estaciones/precios-competencia/historial', { params });
             setHistorialData(res.data || []);
         } catch (error) {
@@ -178,7 +177,7 @@ const ConsultasPreciosCompetencia = () => {
             const { message, count, totalConfigured, totalDgehm, totalDGEHM } = res.data;
             addToast(message || `Sincronización exitosa: ${count} de ${totalConfigured} estaciones actualizadas.`, 'success');
             setLastSyncInfo({
-                date: new Date().toLocaleString(),
+                date: formatSvDateTimeLabel(new Date()),
                 count,
                 totalConfigured,
                 totalDgehm: totalDGEHM || totalDgehm
@@ -453,8 +452,11 @@ const ConsultasPreciosCompetencia = () => {
     }, [estacionesMonitoreadas, selectedBranchFilter, searchMonitored]);
 
     const setQuickRange = (days) => {
-        setHistorialDesde(offsetDaysStr(-days));
-        setHistorialHasta(todayStr());
+        const nextDesde = offsetDaysStr(-days);
+        const nextHasta = todayStr();
+        setHistorialDesde(nextDesde);
+        setHistorialHasta(nextHasta);
+        fetchHistorial(nextDesde, nextHasta);
     };
 
     const exportToExcel = () => {
@@ -903,23 +905,23 @@ const ConsultasPreciosCompetencia = () => {
                     <div className="card glass table-responsive" style={{ padding: 0 }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem', minWidth: '950px' }}>
                             <thead>
-                                <tr style={{ backgroundColor: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                                <tr style={{ backgroundColor: 'var(--hover-bg)', borderBottom: '1px solid var(--border)' }}>
                                     <th colSpan={3} style={{ padding: '0.85rem 1rem', textAlign: 'left', color: 'var(--primary)', fontWeight: 'bold' }}>DETALLE GENERAL</th>
                                     {(serviceFilter === 'ALL' || serviceFilter === 'SC') && (
-                                        <th colSpan={4} style={{ padding: '0.5rem', textAlign: 'center', backgroundColor: 'rgba(34, 197, 94, 0.08)', borderLeft: '1px solid rgba(255,255,255,0.1)', color: '#22c55e', fontWeight: 'bold' }}>SERVICIO COMPLETO</th>
+                                        <th colSpan={4} style={{ padding: '0.5rem', textAlign: 'center', backgroundColor: 'rgba(34, 197, 94, 0.08)', borderLeft: '1px solid var(--border)', color: '#16a34a', fontWeight: 'bold' }}>SERVICIO COMPLETO</th>
                                     )}
                                     {(serviceFilter === 'ALL' || serviceFilter === 'AS') && (
-                                        <th colSpan={4} style={{ padding: '0.5rem', textAlign: 'center', backgroundColor: 'rgba(59, 130, 246, 0.08)', borderLeft: '1px solid rgba(255,255,255,0.1)', color: '#3b82f6', fontWeight: 'bold' }}>AUTO SERVICIO</th>
+                                        <th colSpan={4} style={{ padding: '0.5rem', textAlign: 'center', backgroundColor: 'rgba(59, 130, 246, 0.08)', borderLeft: '1px solid var(--border)', color: '#2563eb', fontWeight: 'bold' }}>AUTO SERVICIO</th>
                                     )}
                                 </tr>
-                                <tr style={{ textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.1)', backgroundColor: 'rgba(0,0,0,0.2)' }}>
+                                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)', backgroundColor: 'var(--bg-secondary)' }}>
                                     <th style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase' }}>Estación Propia</th>
                                     <th style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase' }}>Competencia / Registro</th>
                                     <th style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase', width: '170px' }}>Modificación</th>
                                     
                                     {(serviceFilter === 'ALL' || serviceFilter === 'SC') && (
                                         <>
-                                            <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right', borderLeft: '1px solid rgba(255,255,255,0.05)' }}>Super</th>
+                                            <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right', borderLeft: '1px solid var(--border)' }}>Super</th>
                                             <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right' }}>Regular</th>
                                             <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right' }}>Ion Dies</th>
                                             <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right' }}>Diesel</th>
@@ -928,7 +930,7 @@ const ConsultasPreciosCompetencia = () => {
 
                                     {(serviceFilter === 'ALL' || serviceFilter === 'AS') && (
                                         <>
-                                            <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right', borderLeft: '1px solid rgba(255,255,255,0.1)' }}>Super</th>
+                                            <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right', borderLeft: '1px solid var(--border)' }}>Super</th>
                                             <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right' }}>Regular</th>
                                             <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right' }}>Ion Dies</th>
                                             <th style={{ padding: '0.6rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.7rem', textAlign: 'right' }}>Diesel</th>
@@ -976,11 +978,11 @@ const ConsultasPreciosCompetencia = () => {
 
                                         return (
                                             <tr 
-                                                key={idx} 
+                                                key={`${item.titulo}-${item.estacion}`} 
                                                 className="table-row-hover" 
                                                 style={{ 
-                                                    borderBottom: '1px solid rgba(255,255,255,0.05)',
-                                                    backgroundColor: isPropia ? 'rgba(99, 102, 241, 0.05)' : 'transparent'
+                                                    borderBottom: '1px solid var(--border)',
+                                                    backgroundColor: isPropia ? 'rgba(99, 102, 241, 0.06)' : 'transparent'
                                                 }}
                                             >
                                                 <td style={{ padding: '0.85rem 1rem' }}>
@@ -991,11 +993,11 @@ const ConsultasPreciosCompetencia = () => {
                                                         <MapPin size={14} color="var(--text-muted)" />
                                                         <span style={{ fontWeight: isPropia ? 'bold' : 'normal' }}>{item.estacion}</span>
                                                         {isPropia ? (
-                                                            <span style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem', borderRadius: '10px', backgroundColor: 'rgba(99, 102, 241, 0.18)', color: '#818cf8', fontWeight: 'bold', border: '1px solid rgba(99, 102, 241, 0.3)', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                                                            <span style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem', borderRadius: '10px', backgroundColor: 'rgba(99, 102, 241, 0.18)', color: 'var(--primary)', fontWeight: 'bold', border: '1px solid rgba(99, 102, 241, 0.3)', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
                                                                 <ShieldCheck size={11} /> PROPIA
                                                             </span>
                                                         ) : (
-                                                            <span style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem', borderRadius: '10px', backgroundColor: 'rgba(255, 255, 255, 0.05)', color: 'var(--text-muted)' }}>
+                                                            <span style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem', borderRadius: '10px', backgroundColor: 'var(--hover-bg)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}>
                                                                 {extractBrand(item.estacion)}
                                                             </span>
                                                         )}
@@ -1027,16 +1029,16 @@ const ConsultasPreciosCompetencia = () => {
                                                 {/* SC Values */}
                                                 {(serviceFilter === 'ALL' || serviceFilter === 'SC') && (
                                                     <>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.02)', borderLeft: '1px solid rgba(255,255,255,0.05)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.03)', borderLeft: '1px solid var(--border)' }}>
                                                             {renderCell(item.super_c, own?.super_c)}
                                                         </td>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.02)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.03)' }}>
                                                             {renderCell(item.regular_c, own?.regular_c)}
                                                         </td>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.02)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.03)' }}>
                                                             {renderCell(item.ion_c, own?.ion_c)}
                                                         </td>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.02)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(34, 197, 94, 0.03)' }}>
                                                             {renderCell(item.diesel_c, own?.diesel_c)}
                                                         </td>
                                                     </>
@@ -1045,16 +1047,16 @@ const ConsultasPreciosCompetencia = () => {
                                                 {/* AS Values */}
                                                 {(serviceFilter === 'ALL' || serviceFilter === 'AS') && (
                                                     <>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.02)', borderLeft: '1px solid rgba(255,255,255,0.1)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.03)', borderLeft: '1px solid var(--border)' }}>
                                                             {renderCell(item.super_a, own?.super_a, true)}
                                                         </td>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.02)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.03)' }}>
                                                             {renderCell(item.regular_a, own?.regular_a, true)}
                                                         </td>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.02)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.03)' }}>
                                                             {renderCell(item.ion_a, own?.ion_a, true)}
                                                         </td>
-                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.02)' }}>
+                                                        <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right', backgroundColor: 'rgba(59, 130, 246, 0.03)' }}>
                                                             {renderCell(item.diesel_a, own?.diesel_a, true)}
                                                         </td>
                                                     </>
@@ -1110,7 +1112,7 @@ const ConsultasPreciosCompetencia = () => {
                                 value={historialHasta} 
                                 onChange={(e) => setHistorialHasta(e.target.value)} 
                             />
-                            <button onClick={fetchHistorial} className="btn-primary" style={{ padding: '0.4rem 0.85rem', fontSize: '0.85rem' }}>
+                            <button onClick={() => fetchHistorial()} className="btn-primary" style={{ padding: '0.4rem 0.85rem', fontSize: '0.85rem' }}>
                                 Filtrar
                             </button>
                         </div>
@@ -1126,17 +1128,17 @@ const ConsultasPreciosCompetencia = () => {
                     <div className="card glass table-responsive" style={{ padding: 0 }}>
                         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem', minWidth: '900px' }}>
                             <thead>
-                                <tr style={{ backgroundColor: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                                <tr style={{ backgroundColor: 'var(--bg-secondary)', borderBottom: '1px solid var(--border)' }}>
                                     <th style={{ padding: '0.85rem 1rem', textAlign: 'left', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase' }}>Fecha Registro</th>
                                     <th style={{ padding: '0.85rem 1rem', textAlign: 'left', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase' }}>Estación Propia</th>
                                     <th style={{ padding: '0.85rem 1rem', textAlign: 'left', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase' }}>Competencia</th>
                                     <th style={{ padding: '0.85rem 1rem', textAlign: 'left', color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase', width: '160px' }}>Modificación</th>
-                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#3b82f6', fontSize: '0.75rem', textTransform: 'uppercase' }}>Super (AS)</th>
-                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#3b82f6', fontSize: '0.75rem', textTransform: 'uppercase' }}>Regular (AS)</th>
-                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#3b82f6', fontSize: '0.75rem', textTransform: 'uppercase' }}>Diesel (AS)</th>
-                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#22c55e', fontSize: '0.75rem', textTransform: 'uppercase' }}>Super (SC)</th>
-                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#22c55e', fontSize: '0.75rem', textTransform: 'uppercase' }}>Regular (SC)</th>
-                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#22c55e', fontSize: '0.75rem', textTransform: 'uppercase' }}>Diesel (SC)</th>
+                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#2563eb', fontSize: '0.75rem', textTransform: 'uppercase' }}>Super (AS)</th>
+                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#2563eb', fontSize: '0.75rem', textTransform: 'uppercase' }}>Regular (AS)</th>
+                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#2563eb', fontSize: '0.75rem', textTransform: 'uppercase' }}>Diesel (AS)</th>
+                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#16a34a', fontSize: '0.75rem', textTransform: 'uppercase' }}>Super (SC)</th>
+                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#16a34a', fontSize: '0.75rem', textTransform: 'uppercase' }}>Regular (SC)</th>
+                                    <th style={{ padding: '0.85rem 0.75rem', textAlign: 'right', color: '#16a34a', fontSize: '0.75rem', textTransform: 'uppercase' }}>Diesel (SC)</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1148,8 +1150,8 @@ const ConsultasPreciosCompetencia = () => {
                                         </td>
                                     </tr>
                                 ) : filteredHistorialData.length > 0 ? (
-                                    filteredHistorialData.map((item, idx) => (
-                                        <tr key={idx} className="table-row-hover" style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                                    filteredHistorialData.map((item) => (
+                                        <tr key={item.id || `${item.fecha_registro}-${item.estacion}`} className="table-row-hover" style={{ borderBottom: '1px solid var(--border)' }}>
                                             <td style={{ padding: '0.8rem 1rem', fontWeight: 'bold' }}>
                                                 {item.fecha_registro}
                                             </td>
@@ -1216,15 +1218,15 @@ const ConsultasPreciosCompetencia = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                                         <div>
                                             <p style={{ fontSize: '0.78rem', textTransform: 'uppercase', color: 'var(--text-muted)', margin: 0, fontWeight: 'bold' }}>SUPERIOR (AS)</p>
-                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#ef4444' }}>{mc(biData.promediosMercado.super_a)}</h2>
+                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#ef4444' }}>{mc(biData?.promediosMercado?.super_a)}</h2>
                                             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Promedio Mercado</span>
                                         </div>
                                         <div style={{ padding: '0.5rem', borderRadius: '8px', backgroundColor: 'rgba(239, 68, 68, 0.1)' }}>
                                             <Fuel size={20} color="#ef4444" />
                                         </div>
                                     </div>
-                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.05)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                        Mín: <strong>{mc(biData.rankingExtremos.super_a.min.val)}</strong> | Máx: <strong>{mc(biData.rankingExtremos.super_a.max.val)}</strong>
+                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        Mín: <strong>{mc(biData?.rankingExtremos?.super_a?.min?.val)}</strong> | Máx: <strong>{mc(biData?.rankingExtremos?.super_a?.max?.val)}</strong>
                                     </div>
                                 </div>
 
@@ -1232,15 +1234,15 @@ const ConsultasPreciosCompetencia = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                                         <div>
                                             <p style={{ fontSize: '0.78rem', textTransform: 'uppercase', color: 'var(--text-muted)', margin: 0, fontWeight: 'bold' }}>REGULAR (AS)</p>
-                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#f59e0b' }}>{mc(biData.promediosMercado.regular_a)}</h2>
+                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#f59e0b' }}>{mc(biData?.promediosMercado?.regular_a)}</h2>
                                             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Promedio Mercado</span>
                                         </div>
                                         <div style={{ padding: '0.5rem', borderRadius: '8px', backgroundColor: 'rgba(245, 158, 11, 0.1)' }}>
                                             <Fuel size={20} color="#f59e0b" />
                                         </div>
                                     </div>
-                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.05)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                        Mín: <strong>{mc(biData.rankingExtremos.regular_a.min.val)}</strong> | Máx: <strong>{mc(biData.rankingExtremos.regular_a.max.val)}</strong>
+                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        Mín: <strong>{mc(biData?.rankingExtremos?.regular_a?.min?.val)}</strong> | Máx: <strong>{mc(biData?.rankingExtremos?.regular_a?.max?.val)}</strong>
                                     </div>
                                 </div>
 
@@ -1248,15 +1250,15 @@ const ConsultasPreciosCompetencia = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                                         <div>
                                             <p style={{ fontSize: '0.78rem', textTransform: 'uppercase', color: 'var(--text-muted)', margin: 0, fontWeight: 'bold' }}>DIÉSEL (AS)</p>
-                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#3b82f6' }}>{mc(biData.promediosMercado.diesel_a)}</h2>
+                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#3b82f6' }}>{mc(biData?.promediosMercado?.diesel_a)}</h2>
                                             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Promedio Mercado</span>
                                         </div>
                                         <div style={{ padding: '0.5rem', borderRadius: '8px', backgroundColor: 'rgba(59, 130, 246, 0.1)' }}>
                                             <Fuel size={20} color="#3b82f6" />
                                         </div>
                                     </div>
-                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.05)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                        Mín: <strong>{mc(biData.rankingExtremos.diesel_a.min.val)}</strong> | Máx: <strong>{mc(biData.rankingExtremos.diesel_a.max.val)}</strong>
+                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        Mín: <strong>{mc(biData?.rankingExtremos?.diesel_a?.min?.val)}</strong> | Máx: <strong>{mc(biData?.rankingExtremos?.diesel_a?.max?.val)}</strong>
                                     </div>
                                 </div>
 
@@ -1264,21 +1266,21 @@ const ConsultasPreciosCompetencia = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                                         <div>
                                             <p style={{ fontSize: '0.78rem', textTransform: 'uppercase', color: 'var(--text-muted)', margin: 0, fontWeight: 'bold' }}>ESTACIONES</p>
-                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#10b981' }}>{biData.totalEstaciones}</h2>
+                                            <h2 style={{ fontSize: '1.8rem', margin: '0.4rem 0 0 0', color: '#10b981' }}>{biData?.totalEstaciones || 0}</h2>
                                             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Monitoreadas en Vivo</span>
                                         </div>
                                         <div style={{ padding: '0.5rem', borderRadius: '8px', backgroundColor: 'rgba(16, 185, 129, 0.1)' }}>
                                             <Activity size={20} color="#10b981" />
                                         </div>
                                     </div>
-                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.05)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                        Registros en Historial: <strong>{biData.totalHistorialRegistros}</strong>
+                                    <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        Registros en Historial: <strong>{biData?.totalHistorialRegistros || 0}</strong>
                                     </div>
                                 </div>
                             </div>
 
                             {/* Dynamic Pattern Insights */}
-                            {biData.insights && biData.insights.length > 0 && (
+                            {biData?.insights && biData.insights.length > 0 && (
                                 <div className="card glass" style={{ padding: '1.25rem' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
                                         <Sparkles size={18} color="var(--primary)" />
@@ -1286,12 +1288,12 @@ const ConsultasPreciosCompetencia = () => {
                                     </div>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '1rem' }}>
                                         {biData.insights.map((ins, idx) => (
-                                            <div key={idx} style={{ padding: '0.85rem 1rem', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                                            <div key={idx} style={{ padding: '0.85rem 1rem', borderRadius: '8px', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
                                                 <div style={{ fontWeight: 'bold', fontSize: '0.85rem', marginBottom: '0.25rem', color: 'var(--primary)' }}>
                                                     {ins.title}
                                                 </div>
                                                 <p style={{ fontSize: '0.82rem', margin: 0, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                                                    {ins.description.replace(/\*\*(.*?)\*\*/g, '$1')}
+                                                    {String(ins.description || '').replace(/\*\*(.*?)\*\*/g, '$1')}
                                                 </p>
                                             </div>
                                         ))}
@@ -1331,19 +1333,19 @@ const ConsultasPreciosCompetencia = () => {
                                     </div>
 
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                                        {biData.marcas.map((m, idx) => {
+                                        {(biData?.marcas || []).map((m, idx) => {
                                             const val = m[biFuelType] || 0;
-                                            const maxVal = Math.max(...biData.marcas.map(x => x[biFuelType] || 0), 5.5);
+                                            const maxVal = Math.max(...(biData?.marcas || []).map(x => x[biFuelType] || 0), 5.5);
                                             const widthPct = val > 0 ? Math.min(100, Math.max(15, (val / maxVal) * 100)) : 0;
                                             const brandColor = m.brand === 'Texaco' ? '#ef4444' : m.brand === 'Puma' ? '#10b981' : m.brand === 'Uno' ? '#f59e0b' : m.brand === 'Shell' ? '#eab308' : '#6366f1';
 
                                             return (
-                                                <div key={idx}>
+                                                <div key={m.brand || idx}>
                                                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: '0.25rem' }}>
                                                         <span style={{ fontWeight: 'bold' }}>{m.brand} ({m.count} est.)</span>
                                                         <span style={{ fontWeight: 'bold', color: brandColor }}>{mc(val)}</span>
                                                     </div>
-                                                    <div style={{ height: '8px', width: '100%', backgroundColor: 'rgba(255,255,255,0.05)', borderRadius: '4px', overflow: 'hidden' }}>
+                                                    <div style={{ height: '8px', width: '100%', backgroundColor: 'var(--hover-bg)', borderRadius: '4px', overflow: 'hidden' }}>
                                                         <div style={{ height: '100%', width: `${widthPct}%`, backgroundColor: brandColor, borderRadius: '4px', transition: 'width 0.5s ease-out' }}></div>
                                                     </div>
                                                 </div>
@@ -1361,59 +1363,59 @@ const ConsultasPreciosCompetencia = () => {
 
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                                         {/* Super */}
-                                        <div style={{ padding: '0.75rem', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
+                                        <div style={{ padding: '0.75rem', borderRadius: '6px', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
                                             <div style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#ef4444', textTransform: 'uppercase', marginBottom: '0.35rem' }}>Gasolina Superior (AS)</div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                                                 <div>
-                                                    <span style={{ color: '#22c55e', fontWeight: 'bold' }}>↓ Más barata: </span>
-                                                    <span>{biData.rankingExtremos.super_a.min.station || '-'}</span>
+                                                    <span style={{ color: '#16a34a', fontWeight: 'bold' }}>↓ Más barata: </span>
+                                                    <span>{biData?.rankingExtremos?.super_a?.min?.station || '-'}</span>
                                                 </div>
-                                                <span style={{ fontWeight: 'bold', color: '#22c55e' }}>{mc(biData.rankingExtremos.super_a.min.val)}</span>
+                                                <span style={{ fontWeight: 'bold', color: '#16a34a' }}>{mc(biData?.rankingExtremos?.super_a?.min?.val)}</span>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginTop: '0.2rem' }}>
                                                 <div>
                                                     <span style={{ color: '#ef4444', fontWeight: 'bold' }}>↑ Más alta: </span>
-                                                    <span>{biData.rankingExtremos.super_a.max.station || '-'}</span>
+                                                    <span>{biData?.rankingExtremos?.super_a?.max?.station || '-'}</span>
                                                 </div>
-                                                <span style={{ fontWeight: 'bold', color: '#ef4444' }}>{mc(biData.rankingExtremos.super_a.max.val)}</span>
+                                                <span style={{ fontWeight: 'bold', color: '#ef4444' }}>{mc(biData?.rankingExtremos?.super_a?.max?.val)}</span>
                                             </div>
                                         </div>
 
                                         {/* Regular */}
-                                        <div style={{ padding: '0.75rem', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
-                                            <div style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#f59e0b', textTransform: 'uppercase', marginBottom: '0.35rem' }}>Gasolina Regular (AS)</div>
+                                        <div style={{ padding: '0.75rem', borderRadius: '6px', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
+                                            <div style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#d97706', textTransform: 'uppercase', marginBottom: '0.35rem' }}>Gasolina Regular (AS)</div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                                                 <div>
-                                                    <span style={{ color: '#22c55e', fontWeight: 'bold' }}>↓ Más barata: </span>
-                                                    <span>{biData.rankingExtremos.regular_a.min.station || '-'}</span>
+                                                    <span style={{ color: '#16a34a', fontWeight: 'bold' }}>↓ Más barata: </span>
+                                                    <span>{biData?.rankingExtremos?.regular_a?.min?.station || '-'}</span>
                                                 </div>
-                                                <span style={{ fontWeight: 'bold', color: '#22c55e' }}>{mc(biData.rankingExtremos.regular_a.min.val)}</span>
+                                                <span style={{ fontWeight: 'bold', color: '#16a34a' }}>{mc(biData?.rankingExtremos?.regular_a?.min?.val)}</span>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginTop: '0.2rem' }}>
                                                 <div>
                                                     <span style={{ color: '#ef4444', fontWeight: 'bold' }}>↑ Más alta: </span>
-                                                    <span>{biData.rankingExtremos.regular_a.max.station || '-'}</span>
+                                                    <span>{biData?.rankingExtremos?.regular_a?.max?.station || '-'}</span>
                                                 </div>
-                                                <span style={{ fontWeight: 'bold', color: '#ef4444' }}>{mc(biData.rankingExtremos.regular_a.max.val)}</span>
+                                                <span style={{ fontWeight: 'bold', color: '#ef4444' }}>{mc(biData?.rankingExtremos?.regular_a?.max?.val)}</span>
                                             </div>
                                         </div>
 
                                         {/* Diesel */}
-                                        <div style={{ padding: '0.75rem', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
-                                            <div style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#3b82f6', textTransform: 'uppercase', marginBottom: '0.35rem' }}>Diésel (AS)</div>
+                                        <div style={{ padding: '0.75rem', borderRadius: '6px', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
+                                            <div style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#2563eb', textTransform: 'uppercase', marginBottom: '0.35rem' }}>Diésel (AS)</div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
                                                 <div>
-                                                    <span style={{ color: '#22c55e', fontWeight: 'bold' }}>↓ Más barato: </span>
-                                                    <span>{biData.rankingExtremos.diesel_a.min.station || '-'}</span>
+                                                    <span style={{ color: '#16a34a', fontWeight: 'bold' }}>↓ Más barato: </span>
+                                                    <span>{biData?.rankingExtremos?.diesel_a?.min?.station || '-'}</span>
                                                 </div>
-                                                <span style={{ fontWeight: 'bold', color: '#22c55e' }}>{mc(biData.rankingExtremos.diesel_a.min.val)}</span>
+                                                <span style={{ fontWeight: 'bold', color: '#16a34a' }}>{mc(biData?.rankingExtremos?.diesel_a?.min?.val)}</span>
                                             </div>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginTop: '0.2rem' }}>
                                                 <div>
                                                     <span style={{ color: '#ef4444', fontWeight: 'bold' }}>↑ Más alto: </span>
-                                                    <span>{biData.rankingExtremos.diesel_a.max.station || '-'}</span>
+                                                    <span>{biData?.rankingExtremos?.diesel_a?.max?.station || '-'}</span>
                                                 </div>
-                                                <span style={{ fontWeight: 'bold', color: '#ef4444' }}>{mc(biData.rankingExtremos.diesel_a.max.val)}</span>
+                                                <span style={{ fontWeight: 'bold', color: '#ef4444' }}>{mc(biData?.rankingExtremos?.diesel_a?.max?.val)}</span>
                                             </div>
                                         </div>
                                     </div>

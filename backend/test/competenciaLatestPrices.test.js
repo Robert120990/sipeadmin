@@ -150,7 +150,7 @@ describe('Precios de Competencia — Últimos Reportados y Búsqueda Tolerante',
 
     it('matchesCompetenciaSearch encuentra estaciones sin acentos y tolera errores de 1 letra en términos largos ("andalucia" / "andalucio")', async () => {
         const modUrl = pathToFileURL(path.resolve(__dirname, '../../frontend/src/utils/competenciaSearchUtils.js')).href;
-        const { normalizeSearchText, matchesCompetenciaSearch } = await import(modUrl);
+        const { normalizeSearchText, matchesCompetenciaSearch, formatSvDateTimeLabel } = await import(modUrl);
 
         assert.equal(normalizeSearchText('TEXACO ANDALUCÍA'), 'texaco andalucia');
         assert.equal(matchesCompetenciaSearch('andalucia', 'PUMA MIRAFLORES', 'TEXACO ANDALUCÍA'), true);
@@ -160,5 +160,10 @@ describe('Precios de Competencia — Últimos Reportados y Búsqueda Tolerante',
         assert.equal(matchesCompetenciaSearch('desvio', 'PUMA EL DESVÍO', 'PUMA EL DESVIO'), true);
         assert.equal(matchesCompetenciaSearch('chalchuapa', 'PUMA MIRAFLORES', 'TEXACO ANDALUCÍA'), false);
         assert.equal(matchesCompetenciaSearch('andaluxiaxyz', 'PUMA MIRAFLORES', 'TEXACO ANDALUCÍA'), false);
+
+        assert.equal(formatSvDateTimeLabel('2026-12-12 08:30:15'), '12/12/2026, 08:30 a. m.');
+        assert.equal(formatSvDateTimeLabel('2026-12-12 14:05:00'), '12/12/2026, 02:05 p. m.');
+        assert.equal(formatSvDateTimeLabel('2026-12-12 00:10:00'), '12/12/2026, 12:10 a. m.');
+        assert.equal(formatSvDateTimeLabel(''), '');
     });
 });
