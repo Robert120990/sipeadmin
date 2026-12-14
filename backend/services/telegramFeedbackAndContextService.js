@@ -15,6 +15,11 @@ const {
 } = require('./telegramSessionStore');
 const { pruneProductivityWizards } = require('./telegramProductivityService');
 const { prunePendingReceiptPayments } = require('./telegramReceiptPaymentService');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
 
 /**
  * Mapa en memoria para seguimiento de comentarios de mejora pendientes por usuario
@@ -161,11 +166,27 @@ const pruneBotMemoryMaps = (maxEntries = MAX_BOT_MAP_ENTRIES) => {
 
 const startBotMemorySweeper = () => {
     if (process.env.NODE_ENV === 'test' || memorySweeperInterval) return;
+    registerScheduler('botMemorySweeper', {
+        cronExpression: `interval:${Math.round(BOT_MEMORY_SWEEP_INTERVAL_MS / 1000)}s`,
+        timezone: 'America/El_Salvador',
+        status: 'running'
+    });
     memorySweeperInterval = setInterval(() => {
+        const startedAt = Date.now();
         try {
-            pruneBotMemoryMaps(MAX_BOT_MAP_ENTRIES);
-        } catch (_) {
+            const stats = pruneBotMemoryMaps(MAX_BOT_MAP_ENTRIES);
+            recordSchedulerRun('botMemorySweeper', {
+                ok: true,
+                durationMs: Date.now() - startedAt,
+                details: stats
+            });
+        } catch (err) {
             // Ignorar errores transitorios en limpieza periódica
+            recordSchedulerRun('botMemorySweeper', {
+                ok: false,
+                durationMs: Date.now() - startedAt,
+                error: err
+            });
         }
     }, BOT_MEMORY_SWEEP_INTERVAL_MS);
     if (memorySweeperInterval && typeof memorySweeperInterval.unref === 'function') {
@@ -178,6 +199,7 @@ const stopBotMemorySweeper = () => {
         clearInterval(memorySweeperInterval);
         memorySweeperInterval = null;
     }
+    markSchedulerStopped('botMemorySweeper');
 };
 
 /**

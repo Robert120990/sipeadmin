@@ -6,6 +6,11 @@ const dbModule = require('../db');
 const getDb = (...args) => dbModule.getDb(...args);
 const getExternalDb = (...args) => dbModule.getExternalDb(...args);
 const { signUploadUrl } = require('../utils/uploadSigner');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
 const { escapeHtml } = require('./telegramTextAndDates');
 const { saveTelegramSession } = require('./telegramSessionStore');
 const {
@@ -2648,16 +2653,38 @@ function initMibotScheduler(io = null) {
 
     console.log('[MiBot] Planificador personal de Telegram inicializado (verificación cada minuto, zona America/El_Salvador).');
 
+    registerScheduler('mibotScheduler', {
+        cronExpression: '* * * * *',
+        timezone: MIBOT_TIMEZONE,
+        status: 'running'
+    });
+    registerScheduler('mibotDigestScheduler', {
+        cronExpression: '30 7 * * *',
+        timezone: MIBOT_TIMEZONE,
+        status: 'running'
+    });
+
     mibotCronTask = cron.schedule('* * * * *', async () => {
         if (isMibotTickRunning) return;
         isMibotTickRunning = true;
+        const startedAt = Date.now();
         try {
             const result = await processDueMibotSchedules();
             if (result.processed > 0 || result.snoozedProcessed > 0) {
                 console.log(`[MiBot] Despachados: ${result.processed} programación(es), ${result.snoozedProcessed} pospuesto(s).`);
             }
+            recordSchedulerRun('mibotScheduler', {
+                ok: true,
+                durationMs: Date.now() - startedAt,
+                details: { processed: Number(result?.processed || 0), snoozedProcessed: Number(result?.snoozedProcessed || 0) }
+            });
         } catch (err) {
             console.error('[MiBot] Error en ciclo del planificador:', err.message);
+            recordSchedulerRun('mibotScheduler', {
+                ok: false,
+                durationMs: Date.now() - startedAt,
+                error: err
+            });
         } finally {
             isMibotTickRunning = false;
         }
@@ -2667,13 +2694,24 @@ function initMibotScheduler(io = null) {
         mibotDigestCronTask = cron.schedule('30 7 * * *', async () => {
             if (isMibotDigestRunning) return;
             isMibotDigestRunning = true;
+            const startedAt = Date.now();
             try {
                 const res = await processMorningAgendaDigest();
                 if (res.sent > 0) {
                     console.log(`[MiBot Digest] Resumen matutino enviado a ${res.sent} usuario(s).`);
                 }
+                recordSchedulerRun('mibotDigestScheduler', {
+                    ok: true,
+                    durationMs: Date.now() - startedAt,
+                    details: { sent: Number(res?.sent || 0), skipped: Number(res?.skipped || 0) }
+                });
             } catch (err) {
                 console.error('[MiBot Digest] Error enviando resumen matutino:', err.message);
+                recordSchedulerRun('mibotDigestScheduler', {
+                    ok: false,
+                    durationMs: Date.now() - startedAt,
+                    error: err
+                });
             } finally {
                 isMibotDigestRunning = false;
             }
@@ -2696,6 +2734,9 @@ function stopMibotScheduler() {
         mibotDigestCronTask.stop();
     }
     mibotDigestCronTask = null;
+
+    markSchedulerStopped('mibotScheduler');
+    markSchedulerStopped('mibotDigestScheduler');
 }
 
 module.exports = {

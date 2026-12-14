@@ -2,6 +2,7 @@ const mysql = require('mysql2/promise');
 const dotenv = require('dotenv');
 const { generateAgentToken } = require('./utils/cryptoVault');
 const { runMigrations } = require('./migrations/migrationRunner');
+const { logger } = require('./utils/logger');
 
 dotenv.config(); // Standard config works better across environments
 
@@ -509,7 +510,79 @@ const initDB = async () => {
                 ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
                 ['view_ventas', 'Consultar reportes de ventas operativas'],
                 ['/dashboard/consultas/estado-cxc', 'Estado de Cuentas por Cobrar (Nova SIPE)'],
-                ['/dashboard/consultas/estado-anticipos', 'Estado de Saldos Anticipados (Nova SIPE)']
+                ['/dashboard/consultas/estado-anticipos', 'Estado de Saldos Anticipados (Nova SIPE)'],
+                ['/dashboard', 'Panel principal operativo'],
+                ['/dashboard/tutoriales', 'Centro de Tutoriales y Guías Paso a Paso'],
+                ['/dashboard/carriers', 'Catálogo de Transportistas'],
+                ['/dashboard/tankers', 'Catálogo de Pipas'],
+                ['/dashboard/consultas/estaciones/ventas', 'Resumen de Ventas de Estaciones'],
+                ['/dashboard/consultas/estaciones/lubricantes', 'Venta de Lubricantes'],
+                ['/dashboard/consultas/estaciones/resumen-cierre', 'Resumen de Cierre de Pista'],
+                ['/dashboard/consultas/estaciones/diferencias-combustible', 'Diferencias de Combustible'],
+                ['/dashboard/consultas/estaciones/precios', 'Precios de Estación'],
+                ['/dashboard/consultas/estaciones/precios-competencia', 'Precios de la Competencia (DGEHM)'],
+                ['/dashboard/consultas/otras/cumpleanos', 'Consulta de Cumpleañeros'],
+                ['/dashboard/consultas/otras/backup-db-check', 'Verificación de Backups de BD'],
+                ['/dashboard/consultas/saldos-bancos', 'Consulta de Saldos Bancarios'],
+                ['/dashboard/consultas/saldos-chequera', 'Consulta de Saldos de Chequera'],
+                ['/dashboard/operaciones/pedidos', 'Pedidos de Combustible'],
+                ['/dashboard/operaciones/pedidos-programados', 'Pedidos Programados'],
+                ['/dashboard/operaciones/recordatorios', 'Control de Pagos y Recordatorios'],
+                ['/dashboard/operaciones/tareas', 'Gestión de Tareas'],
+                ['/dashboard/bancos/cuentas', 'Cuentas Bancarias'],
+                ['/dashboard/bancos/movimientos', 'Movimientos Bancarios'],
+                ['/dashboard/bancos/conciliacion', 'Conciliación Bancaria'],
+                ['/dashboard/bancos/cheques', 'Gestión de Cheques'],
+                ['/dashboard/bancos/cheques-contado', 'Cheques al Contado'],
+                ['/dashboard/bancos/check-designer', 'Diseñador de Cheques'],
+                ['/dashboard/bancos/impresion-cheques', 'Impresión de Cheques'],
+                ['/dashboard/bancos/conceptos', 'Catálogo de Conceptos Bancarios'],
+                ['/dashboard/bancos/cierre-contable', 'Cierre Contable y Prepartidas'],
+                ['/dashboard/bancos/reportes/saldos-bancos', 'Reporte de Saldos Consolidados en Bancos'],
+                ['/dashboard/bancos/reportes/saldos-chequera', 'Reporte de Saldos en Chequeras'],
+                ['/dashboard/bancos/reportes/impresion-cheques', 'Reporte e Impresión de Cheques por Rango'],
+                ['/dashboard/bancos/reportes/cheques-fecha', 'Reporte de Cheques por Rango de Fecha'],
+                ['/dashboard/bancos/reportes/movimientos-fecha', 'Reporte de Movimientos Bancarios por Rango de Fecha'],
+                ['/dashboard/estrategia/torre-control', 'Torre de Control Ejecutiva y Flash Diario'],
+                ['/dashboard/estrategia/combustible', 'Inteligencia de Combustible y Compras DGEHM'],
+                ['/dashboard/estrategia/flujo-caja', 'Flujo de Caja Predictivo'],
+                ['/dashboard/estrategia/mermas', 'Auditoría de Mermas y Descalibración de Pista'],
+                ['/dashboard/estrategia/rentabilidad', 'Rentabilidad Operativa por Estación'],
+                ['/dashboard/estrategia/creditos', 'Control de Riesgo de Crédito y Flotas'],
+                ['/dashboard/finanzas/resumen', 'Resumen Financiero y Vencimientos'],
+                ['/dashboard/finanzas/prestamos', 'Préstamos y Créditos'],
+                ['/dashboard/finanzas/calculadora', 'Calculadora de Amortización'],
+                ['/dashboard/finanzas/inversiones', 'Evaluador de Inversiones y ROI'],
+                ['/dashboard/finanzas/planes-mantenimiento', 'Planes de Mantenimiento'],
+                ['/dashboard/finanzas/asesor', 'Asesor Financiero y Proyecciones IA'],
+                ['/dashboard/rrhh/planillas', 'Acceso al módulo de Planillas RRHH'],
+                ['/dashboard/users', 'Gestión de Usuarios'],
+                ['/dashboard/permissions', 'Gestión de Roles y Permisos'],
+                ['/dashboard/bitacora', 'Bitácora de Auditoría'],
+                ['/dashboard/seguridad/bitacora', 'Bitácora de Auditoría (Seguridad)'],
+                ['/dashboard/seguridad/cambios', 'Consulta de Cambios en GitHub'],
+                ['/dashboard/seguridad/nas', 'Panel de Control NAS y Respaldos'],
+                ['manage_bancos', 'Gestionar bancos y catálogos bancarios'],
+                ['view_bancos', 'Consultar bancos y movimientos bancarios'],
+                ['manage_cuentas', 'Gestionar cuentas bancarias'],
+                ['manage_movimientos', 'Gestionar movimientos bancarios'],
+                ['manage_movimientos_bancarios', 'Gestionar movimientos bancarios y cierre contable'],
+                ['manage_cheques', 'Gestionar cheques bancarios'],
+                ['manage_conciliacion', 'Gestionar conciliación y cierre contable'],
+                ['view_conciliacion_bancaria', 'Consultar conciliaciones bancarias'],
+                ['manage_conciliacion_bancaria', 'Conciliar y desconciliar movimientos bancarios'],
+                ['manage_pedidos', 'Gestionar pedidos de combustible y sincronización'],
+                ['manage_recordatorios', 'Gestionar recordatorios y control de pagos'],
+                ['manage_tasks', 'Gestionar tareas y asignaciones'],
+                ['manage_finanzas_prestamos', 'Gestionar préstamos financieros'],
+                ['manage_finanzas_pagos', 'Registrar y eliminar pagos de préstamos financieros'],
+                ['manage_finanzas_inversiones', 'Gestionar proyectos de inversión y presupuestos'],
+                ['manage_finanzas_mantenimiento', 'Programar y gestionar mantenimientos'],
+                ['manage_nas_backups', 'Configurar servidores NAS y respaldos'],
+                ['view_direccion_estrategica', 'Acceso transversal a Dirección Estratégica'],
+                ['view_rrhh_planillas', 'Consultar y exportar planillas de RRHH'],
+                ['pay_rrhh_planillas', 'Autorizar y registrar pagos de planillas de RRHH'],
+                ['view_github_changes', 'Ver cambios y commits de GitHub']
             ];
 
             for (const [name, desc] of permissionsList) {
@@ -1781,7 +1854,52 @@ const initDB = async () => {
                 ['manage_precios_competencia', 'Gestionar precios de competencia y sincronización DGEHM'],
                 ['manage_finanzas_asesor', 'Gestionar consultas en Asesor Financiero IA'],
                 ['manage_backup_db', 'Consultar estado y verificación de respaldos OneDrive'],
-                ['view_ventas', 'Consultar reportes de ventas operativas']
+                ['view_ventas', 'Consultar reportes de ventas operativas'],
+                ['/dashboard/bancos/cierre-contable', 'Cierre Contable y Prepartidas'],
+                ['/dashboard/bancos/conceptos', 'Catálogo de Conceptos Bancarios'],
+                ['/dashboard/bancos/impresion-cheques', 'Impresión de Cheques'],
+                ['/dashboard/bancos/reportes/cheques-fecha', 'Reporte de Cheques por Rango de Fecha'],
+                ['/dashboard/bancos/reportes/impresion-cheques', 'Reporte e Impresión de Cheques por Rango'],
+                ['/dashboard/bancos/reportes/movimientos-fecha', 'Reporte de Movimientos Bancarios por Rango de Fecha'],
+                ['/dashboard/bancos/reportes/saldos-bancos', 'Reporte de Saldos Consolidados en Bancos'],
+                ['/dashboard/bancos/reportes/saldos-chequera', 'Reporte de Saldos en Chequeras'],
+                ['/dashboard/consultas/saldos-bancos', 'Consulta de Saldos Bancarios'],
+                ['/dashboard/consultas/saldos-chequera', 'Consulta de Saldos de Chequera'],
+                ['/dashboard/estrategia/combustible', 'Inteligencia de Combustible y Compras DGEHM'],
+                ['/dashboard/estrategia/creditos', 'Control de Riesgo de Crédito y Flotas'],
+                ['/dashboard/estrategia/flujo-caja', 'Flujo de Caja Predictivo'],
+                ['/dashboard/estrategia/mermas', 'Auditoría de Mermas y Descalibración de Pista'],
+                ['/dashboard/estrategia/rentabilidad', 'Rentabilidad Operativa por Estación'],
+                ['/dashboard/estrategia/torre-control', 'Torre de Control Ejecutiva y Flash Diario'],
+                ['/dashboard/finanzas/asesor', 'Asesor Financiero y Proyecciones IA'],
+                ['/dashboard/finanzas/calculadora', 'Calculadora de Amortización'],
+                ['/dashboard/finanzas/crecimiento', 'Acceso a Crecimiento Empresarial y Base de Conocimiento IA'],
+                ['/dashboard/finanzas/inversiones', 'Evaluador de Inversiones y ROI'],
+                ['/dashboard/finanzas/planes-mantenimiento', 'Planes de Mantenimiento'],
+                ['/dashboard/finanzas/prestamos', 'Préstamos y Créditos'],
+                ['/dashboard/finanzas/resumen', 'Resumen Financiero y Vencimientos'],
+                ['/dashboard/rrhh/planillas', 'Acceso al módulo de Planillas RRHH'],
+                ['/dashboard/seguridad/bitacora', 'Bitácora de Auditoría (Seguridad)'],
+                ['manage_bancos', 'Gestionar bancos y catálogos bancarios'],
+                ['manage_check_designer', 'Diseñar formatos y calibración de impresión de cheques'],
+                ['manage_chequeras', 'Gestionar chequeras y talonarios por cuenta bancaria'],
+                ['manage_cheques', 'Gestionar cheques bancarios'],
+                ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
+                ['manage_conciliacion', 'Gestionar conciliación y cierre contable'],
+                ['manage_conciliacion_bancaria', 'Conciliar y desconciliar movimientos bancarios'],
+                ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
+                ['manage_cuentas', 'Gestionar cuentas bancarias'],
+                ['manage_finanzas_inversiones', 'Gestionar proyectos de inversión y presupuestos'],
+                ['manage_finanzas_mantenimiento', 'Programar y gestionar mantenimientos'],
+                ['manage_finanzas_prestamos', 'Gestionar préstamos financieros'],
+                ['manage_movimientos', 'Gestionar movimientos bancarios'],
+                ['manage_movimientos_bancarios', 'Gestionar movimientos bancarios y cierre contable'],
+                ['manage_pedidos', 'Gestionar pedidos de combustible y sincronización'],
+                ['manage_tasks', 'Gestionar tareas y asignaciones'],
+                ['view_bancos', 'Consultar bancos y movimientos bancarios'],
+                ['view_conciliacion_bancaria', 'Consultar conciliaciones bancarias'],
+                ['view_dashboard', 'Consultar panel principal operativo'],
+                ['view_github_changes', 'Ver cambios y commits de GitHub']
             ];
             for (const [pName, pDesc] of canonicalPermissions) {
                 await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [pName, pDesc]);
@@ -2283,7 +2401,14 @@ const initDB = async () => {
             console.error('Migration bancos integrity schema:', bancosMigErr.message);
         }
 
-        await runMigrations(pool);
+        const migResult = await runMigrations(pool);
+        if (migResult && !migResult.ok) {
+            logger.error('Una o más migraciones versionadas fallaron durante initDB()', {
+                errors: migResult.errors,
+                applied: migResult.applied,
+                skipped: migResult.skipped
+            });
+        }
 
         return pool;
     } catch (error) {

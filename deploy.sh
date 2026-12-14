@@ -65,6 +65,25 @@ rollback_deploy() {
         $PM2_BIN start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1 \
             || (command -v sudo >/dev/null 2>&1 && sudo -n "$PM2_BIN" start "$PROJECT_DIR/ecosystem.config.cjs" --only sipeadmin-backend --update-env >> "$DEBUG_FILE" 2>&1) \
             || true
+
+        echo "--- Verificando salud post-rollback en http://127.0.0.1:5001/api/health (10 intentos x 2s) ---" >> "$DEBUG_FILE"
+        local rb_ok=0
+        local rb_status="000"
+        local rb_attempt=1
+        while [ $rb_attempt -le 10 ]; do
+            rb_status=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:5001/api/health 2>/dev/null || echo "000")
+            if [ "$rb_status" = "200" ]; then
+                rb_ok=1
+                break
+            fi
+            sleep 2
+            rb_attempt=$((rb_attempt + 1))
+        done
+        if [ "$rb_ok" -eq 1 ]; then
+            echo "ROLLBACK OK: Servicio restaurado y respondiendo HTTP 200 en /api/health." | tee -a "$DEBUG_FILE"
+        else
+            echo "ALERTA ROLLBACK: PM2 reiniciado pero /api/health devolvió HTTP $rb_status tras 20s." | tee -a "$DEBUG_FILE"
+        fi
     fi
     chmod 600 "$DEBUG_FILE" 2>/dev/null || true
     exit 1

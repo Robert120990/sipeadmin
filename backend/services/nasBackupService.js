@@ -12,6 +12,11 @@ const cron = require('node-cron');
 const PDFDocument = require('pdfkit');
 const dbModule = require('../db');
 const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
+const {
     encryptSecret,
     decryptSecret,
     generateAgentToken,
@@ -2277,6 +2282,7 @@ function stopNasBackupSchedulers() {
         try { task.stop(); } catch (_) { /* ignore */ }
     }
     scheduledTasks.clear();
+    markSchedulerStopped('nasBackupScheduler');
 }
 
 async function reloadNasBackupSchedulers() {
@@ -2302,11 +2308,23 @@ async function reloadNasBackupSchedulers() {
             const task = cron.schedule(
                 row.cron_expresion,
                 async () => {
+                    const startedAt = Date.now();
                     try {
                         console.log(`[NAS Scheduler] Ejecutando respaldo programado para NAS #${row.id} (${row.nombre})...`);
                         await runBackupToNas(row.id, { tipoEjecucion: 'programado', actor: 'Cron NAS' });
+                        recordSchedulerRun('nasBackupScheduler', {
+                            ok: true,
+                            durationMs: Date.now() - startedAt,
+                            details: { nasId: Number(row.id), nombre: row.nombre }
+                        });
                     } catch (err) {
                         console.error(`[NAS Scheduler] Error en respaldo NAS #${row.id}:`, err.message);
+                        recordSchedulerRun('nasBackupScheduler', {
+                            ok: false,
+                            durationMs: Date.now() - startedAt,
+                            details: { nasId: Number(row.id), nombre: row.nombre },
+                            error: err
+                        });
                     }
                 },
                 { timezone: NAS_TIMEZONE }
@@ -2314,12 +2332,25 @@ async function reloadNasBackupSchedulers() {
             scheduledTasks.set(Number(row.id), task);
         }
 
+        registerScheduler('nasBackupScheduler', {
+            cronExpression: scheduledTasks.size > 0 ? `${scheduledTasks.size} job(s)` : 'none',
+            timezone: NAS_TIMEZONE,
+            status: scheduledTasks.size > 0 ? 'running' : 'idle',
+            activeJobs: scheduledTasks.size
+        });
+
         if (scheduledTasks.size > 0) {
             console.log(`[NAS Scheduler] ${scheduledTasks.size} programación(es) Push NAS activas (${NAS_TIMEZONE}).`);
         }
         return scheduledTasks.size;
     } catch (err) {
         console.warn('[NAS Scheduler] No se pudieron cargar programaciones:', err.message);
+        registerScheduler('nasBackupScheduler', {
+            cronExpression: 'none',
+            timezone: NAS_TIMEZONE,
+            status: 'idle',
+            activeJobs: 0
+        });
         return 0;
     }
 }

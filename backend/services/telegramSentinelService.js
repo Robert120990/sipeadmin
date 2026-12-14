@@ -1,5 +1,10 @@
 const cron = require('node-cron');
 const dbModule = require('../db');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
 const getDb = (...args) => dbModule.getDb(...args);
 const getExternalDb = (...args) => dbModule.getExternalDb(...args);
 
@@ -1584,28 +1589,50 @@ function initTelegramSentinelScheduler(io = null) {
     if (process.env.NODE_ENV === 'test') return;
     stopTelegramSentinelScheduler();
 
+    registerScheduler('telegramSentinel', {
+        cronExpression: '15 8 * * * | 30 14 * * * | 0 8-19/2 * * *',
+        timezone: 'America/El_Salvador',
+        status: 'running'
+    });
+
+    const runSlot = async (slotKey, includeProactive) => {
+        const startedAt = Date.now();
+        let ok = true;
+        let lastErr = null;
+        if (includeProactive) {
+            try {
+                await runProactiveSentinelDispatch({ slotKey });
+            } catch (err) {
+                ok = false;
+                lastErr = err;
+                console.error(`[TelegramSentinel] Error en ejecución ${slotKey}:`, err.message);
+            }
+        }
+        try {
+            await runBankSentinelChecks({ slotKey, io: sentinelIo });
+        } catch (err) {
+            ok = false;
+            lastErr = err;
+            console.error(`[BankSentinel] Error en ejecución ${slotKey}:`, err.message);
+        }
+        recordSchedulerRun('telegramSentinel', {
+            ok,
+            durationMs: Date.now() - startedAt,
+            details: { slotKey },
+            error: lastErr
+        });
+    };
+
     const morningTask = cron.schedule('15 8 * * *', () => {
-        runProactiveSentinelDispatch({ slotKey: 'morning' }).catch(err => {
-            console.error('[TelegramSentinel] Error en ejecución matutina:', err.message);
-        });
-        runBankSentinelChecks({ slotKey: 'morning', io: sentinelIo }).catch(err => {
-            console.error('[BankSentinel] Error en ejecución matutina:', err.message);
-        });
+        runSlot('morning', true);
     }, { timezone: 'America/El_Salvador' });
 
     const afternoonTask = cron.schedule('30 14 * * *', () => {
-        runProactiveSentinelDispatch({ slotKey: 'afternoon' }).catch(err => {
-            console.error('[TelegramSentinel] Error en ejecución vespertina:', err.message);
-        });
-        runBankSentinelChecks({ slotKey: 'afternoon', io: sentinelIo }).catch(err => {
-            console.error('[BankSentinel] Error en ejecución vespertina:', err.message);
-        });
+        runSlot('afternoon', true);
     }, { timezone: 'America/El_Salvador' });
 
     const bankPeriodicTask = cron.schedule('0 8-19/2 * * *', () => {
-        runBankSentinelChecks({ slotKey: 'bank_periodic', io: sentinelIo }).catch(err => {
-            console.error('[BankSentinel] Error en ejecución periódica:', err.message);
-        });
+        runSlot('bank_periodic', false);
     }, { timezone: 'America/El_Salvador' });
 
     sentinelTasks = [morningTask, afternoonTask, bankPeriodicTask];
@@ -1621,6 +1648,7 @@ function stopTelegramSentinelScheduler() {
         }
     }
     sentinelTasks = [];
+    markSchedulerStopped('telegramSentinel');
 }
 
 module.exports = {

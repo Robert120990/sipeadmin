@@ -4,6 +4,11 @@ const crypto = require('crypto');
 const https = require('https');
 const db = require('../db');
 const { signUploadUrl } = require('../utils/uploadSigner');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
 const getDb = (...args) => db.getDb(...args);
 const getAccountingDb = (...args) => db.getAccountingDb(...args);
 
@@ -2236,12 +2241,34 @@ const syncRealtimeTicketUpdates = async (io) => {
 };
 
 let watcherIntervalId = null;
+const runTicketWatcherTick = async (io) => {
+    const startedAt = Date.now();
+    try {
+        await syncRealtimeTicketUpdates(io);
+        recordSchedulerRun('ticketRealtimeWatcher', {
+            ok: true,
+            durationMs: Date.now() - startedAt
+        });
+    } catch (err) {
+        recordSchedulerRun('ticketRealtimeWatcher', {
+            ok: false,
+            durationMs: Date.now() - startedAt,
+            error: err
+        });
+    }
+};
+
 const initTicketRealtimeWatcher = (io) => {
     if (watcherIntervalId) clearInterval(watcherIntervalId);
+    registerScheduler('ticketRealtimeWatcher', {
+        cronExpression: 'interval:12s',
+        timezone: 'America/El_Salvador',
+        status: 'running'
+    });
     // Primera carga inmediata para poblar estado base
-    syncRealtimeTicketUpdates(io);
+    runTicketWatcherTick(io);
     watcherIntervalId = setInterval(() => {
-        syncRealtimeTicketUpdates(io);
+        runTicketWatcherTick(io);
     }, 12000);
     if (watcherIntervalId.unref) watcherIntervalId.unref();
 };
@@ -2251,6 +2278,7 @@ const stopTicketRealtimeWatcher = () => {
         clearInterval(watcherIntervalId);
         watcherIntervalId = null;
     }
+    markSchedulerStopped('ticketRealtimeWatcher');
 };
 
 module.exports = {

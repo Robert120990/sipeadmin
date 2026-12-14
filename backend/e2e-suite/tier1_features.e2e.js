@@ -74,19 +74,46 @@ describe('Tier 1 — Opaque-Box Feature Coverage (R2–R7, F2–F29)', () => {
             assert.equal(Number(savedCal.scale), 1.0);
         });
 
-        it('F2 (R2.1): PrintEngine ejecuta printCheck/printBatch aplicando offset_x/offset_y en mm con scale===1 y Cheques.jsx usa CheckPdfService + ReportPreviewModal', async () => {
-            const capturedHtml = [];
-            const prevWindow = global.window;
-            const prevAlert = global.alert;
+        it('F2 (R2.1): CheckPdfService genera PDFs tamaño Carta aplicando offset_x/offset_y en mm con scale===1 y Cheques.jsx usa CheckPdfService + ReportPreviewModal', async () => {
+            const capturedDocs = [];
             const hook = registerHooks({
                 resolve(specifier, context, nextResolve) {
-                    if (specifier === './DesignerService' && context.parentURL && context.parentURL.includes('/PrintEngine.js')) {
-                        return {
-                            shortCircuit: true,
-                            url: 'data:text/javascript,' + encodeURIComponent(
-                                'export default { async getCalibrations() { return globalThis.__E2E_PRINT_CALIBRATIONS__ || []; } };'
-                            )
-                        };
+                    if (context.parentURL && context.parentURL.includes('/CheckPdfService.js')) {
+                        if (specifier === './DesignerService') {
+                            return {
+                                shortCircuit: true,
+                                url: 'data:text/javascript,' + encodeURIComponent(
+                                    'export default { async getCalibrations() { return globalThis.__E2E_PRINT_CALIBRATIONS__ || []; } };'
+                                )
+                            };
+                        }
+                        if (specifier === '../../../utils/lazyExport') {
+                            return {
+                                shortCircuit: true,
+                                url: 'data:text/javascript,' + encodeURIComponent(`
+                                    class MockJsPdf {
+                                        constructor(opts) {
+                                            this.opts = opts;
+                                            this.pages = [1];
+                                            this.texts = [];
+                                            this.lines = [];
+                                            this.rects = [];
+                                            (globalThis.__E2E_PDF_DOCS__ || []).push(this);
+                                        }
+                                        addPage(...args) { this.pages.push(args); }
+                                        setFontSize() {}
+                                        setFont() {}
+                                        setTextColor() {}
+                                        setDrawColor() {}
+                                        setLineWidth() {}
+                                        line(...args) { this.lines.push(args); }
+                                        rect(...args) { this.rects.push(args); }
+                                        text(val, x, y, opts) { this.texts.push({ val, x, y, opts }); }
+                                    }
+                                    export async function loadJsPdf() { return { jsPDF: MockJsPdf }; }
+                                `)
+                            };
+                        }
                     }
                     return nextResolve(specifier, context);
                 }
@@ -96,47 +123,46 @@ describe('Tier 1 — Opaque-Box Feature Coverage (R2–R7, F2–F29)', () => {
                 globalThis.__E2E_PRINT_CALIBRATIONS__ = [
                     { printer_name: 'Epson L3150', offset_x: 3.5, offset_y: -2.0, scale: 1.0 }
                 ];
-                global.alert = () => {};
-                global.window = {
-                    open() {
-                        return {
-                            document: {
-                                open() {},
-                                write(html) { capturedHtml.push(String(html)); },
-                                close() {}
-                            }
-                        };
-                    }
-                };
+                globalThis.__E2E_PDF_DOCS__ = capturedDocs;
 
-                const printEngineMod = await import(
-                    `${pathToFileURL(path.join(FRONTEND_ROOT, 'modules/check-designer/services/PrintEngine.js')).href}?t=${Date.now()}`
+                const pdfServiceMod = await import(
+                    `${pathToFileURL(path.join(FRONTEND_ROOT, 'modules/check-designer/services/CheckPdfService.js')).href}?t=${Date.now()}`
                 );
-                const PrintEngine = printEngineMod.default;
+                const CheckPdfService = pdfServiceMod.default;
                 const formato = { name: 'Promerica Carta', width: 215.9, height: 279.4 };
                 const campos = [
                     { tipo: 'beneficiario', x: 30, y: 40, ancho: 120, alto: 20, visible: true }
                 ];
                 const datos = { numero_cheque: '5001', beneficiario: 'PROVEEDOR E2E' };
 
-                await PrintEngine.printCheck(formato, campos, datos, 'Epson L3150');
-                await PrintEngine.printBatch(formato, campos, [datos, { ...datos, numero_cheque: '5002' }], 'Epson L3150');
+                const singleDoc = await CheckPdfService.generatePdf(formato, campos, [datos], 'Epson L3150');
+                const batchDoc = await CheckPdfService.generatePdf(formato, campos, [datos, { ...datos, numero_cheque: '5002' }], 'Epson L3150');
+                const calibDoc = await CheckPdfService.generateCalibrationPdf(formato);
 
-                assert.equal(capturedHtml.length, 2, 'printCheck y printBatch deben generar sus documentos HTML');
-                for (const [idx, html] of capturedHtml.entries()) {
-                    const contentRule = html.match(/\.content\s*\{[\s\S]*?\}/);
-                    assert.ok(contentRule, `Documento #${idx + 1} debe definir la regla CSS .content`);
-                    assert.match(
-                        contentRule[0],
-                        /translate\(\s*3\.5\s*mm\s*,\s*-2(?:\.0+)?\s*mm\s*\)/i,
-                        `PrintEngine documento #${idx + 1} debe aplicar translate(3.5mm, -2mm) cuando scale === 1`
+                assert.equal(capturedDocs.length, 3, 'Debe generar PDF individual, lote y hoja de calibración');
+                assert.equal(singleDoc.opts.format, 'letter');
+                assert.equal(singleDoc.opts.unit, 'mm');
+                assert.equal(singleDoc.pages.length, 1);
+                assert.equal(batchDoc.pages.length, 2, 'Lote de 2 cheques debe emitir 2 páginas Carta');
+
+                const expectedX = (30 / 3.78) * 1.0 + 3.5;
+                const expectedY = (40 / 3.78) * 1.0 - 2.0;
+                for (const [idx, doc] of [singleDoc, batchDoc].entries()) {
+                    assert.ok(doc.texts.length >= 1, `PDF #${idx + 1} debe renderizar campos visibles`);
+                    assert.equal(doc.texts[0].val, 'PROVEEDOR E2E');
+                    assert.ok(
+                        Math.abs(doc.texts[0].x - expectedX) < 1e-6 && Math.abs(doc.texts[0].y - expectedY) < 1e-6,
+                        `CheckPdfService PDF #${idx + 1} debe aplicar offset_x=3.5mm y offset_y=-2.0mm con scale===1`
                     );
                 }
+
+                assert.equal(calibDoc.opts.format, 'letter');
+                assert.ok(calibDoc.lines.length > 0 && calibDoc.rects.length === 1);
+                assert.ok(calibDoc.texts.some((t) => String(t.val).includes('HOJA DE CALIBRACION')));
             } finally {
                 hook.deregister();
                 delete globalThis.__E2E_PRINT_CALIBRATIONS__;
-                global.window = prevWindow;
-                global.alert = prevAlert;
+                delete globalThis.__E2E_PDF_DOCS__;
             }
 
             const chequesSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'pages/Cheques.jsx'), 'utf8');

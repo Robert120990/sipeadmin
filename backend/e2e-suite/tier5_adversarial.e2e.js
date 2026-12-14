@@ -580,9 +580,9 @@ describe('Tier 5 — Adversarial Security, Concurrency, Financial Invariants & R
     });
 
     // ─────────────────────────────────────────────────────────────────────────
-    // T5-06 (Vector 6): Formula Injection, PrintEngine XSS & Telegram HTML Escaping
+    // T5-06 (Vector 6): Formula Injection, CheckPdfService Vector Safety & Telegram HTML Escaping
     // ─────────────────────────────────────────────────────────────────────────
-    it('T5-06: neutraliza formula injection en SheetJS exports (5 páginas), escapa HTML en PrintEngine y en formatters de Sentinel/MiBot', async () => {
+    it('T5-06: neutraliza formula injection en SheetJS exports (7 páginas), verifica CheckPdfService vectorial sin HTML XSS y escapa HTML en Sentinel/MiBot', async () => {
         // 1. exportSanitizer.js + cobertura en las 5 páginas frontend
         const { sanitizeSpreadsheetCell, sanitizeSpreadsheetRows } = await import(
             pathToFileURL(path.join(FRONTEND_ROOT, 'utils/exportSanitizer.js')).href
@@ -619,54 +619,73 @@ describe('Tier 5 — Adversarial Security, Concurrency, Financial Invariants & R
             assert.match(src, /sanitizeSpreadsheet(?:Rows|Cell)\(/, `${rel} debe sanitizar filas/celdas antes de XLSX.utils.json_to_sheet`);
         }
 
-        // 2. PrintEngine.js HTML escaping & CSS sanitization
-        const capturedHtml = [];
-        const prevWindow = global.window;
-        const prevAlert = global.alert;
+        // 2. CheckPdfService.js: reemplazo vectorial de PrintEngine sin HTML/DOM XSS
+        assert.equal(
+            fs.existsSync(path.join(FRONTEND_ROOT, 'modules/check-designer/services/PrintEngine.js')),
+            false,
+            'PrintEngine.js legado debe permanecer eliminado en favor de CheckPdfService.js'
+        );
+        const checkPdfSrc = fs.readFileSync(
+            path.join(FRONTEND_ROOT, 'modules/check-designer/services/CheckPdfService.js'),
+            'utf8'
+        );
+        assert.doesNotMatch(
+            checkPdfSrc,
+            /document\.write|innerHTML|outerHTML|dangerouslySetInnerHTML|\beval\(/,
+            'CheckPdfService.js no debe usar sinks HTML/DOM inseguros'
+        );
+
         const hook = registerHooks({
             resolve(specifier, context, nextResolve) {
-                if (specifier === './DesignerService' && context.parentURL && context.parentURL.includes('/PrintEngine.js')) {
-                    return {
-                        shortCircuit: true,
-                        url: 'data:text/javascript,' + encodeURIComponent(
-                            'export default { async getCalibrations() { return []; } };'
-                        )
-                    };
+                if (context.parentURL && context.parentURL.includes('/CheckPdfService.js')) {
+                    if (specifier === './DesignerService') {
+                        return {
+                            shortCircuit: true,
+                            url: 'data:text/javascript,' + encodeURIComponent(
+                                'export default { async getCalibrations() { return []; } };'
+                            )
+                        };
+                    }
+                    if (specifier === '../../../utils/lazyExport') {
+                        return {
+                            shortCircuit: true,
+                            url: 'data:text/javascript,' + encodeURIComponent(`
+                                class MockJsPdf {
+                                    constructor(opts) {
+                                        this.opts = opts;
+                                        this.texts = [];
+                                        this.fonts = [];
+                                    }
+                                    addPage() {}
+                                    setFontSize() {}
+                                    setFont(name, style) { this.fonts.push({ name, style }); }
+                                    setTextColor() {}
+                                    text(val, x, y, opts) { this.texts.push({ val, x, y, opts }); }
+                                }
+                                export async function loadJsPdf() { return { jsPDF: MockJsPdf }; }
+                            `)
+                        };
+                    }
                 }
                 return nextResolve(specifier, context);
             }
         });
         try {
-            global.alert = () => {};
-            global.window = {
-                open() {
-                    return {
-                        document: {
-                            open() {},
-                            write(html) { capturedHtml.push(String(html)); },
-                            close() {}
-                        }
-                    };
-                }
-            };
-            const printEngineMod = await import(
-                `${pathToFileURL(path.join(FRONTEND_ROOT, 'modules/check-designer/services/PrintEngine.js')).href}?t=${Date.now()}`
+            const pdfMod = await import(
+                `${pathToFileURL(path.join(FRONTEND_ROOT, 'modules/check-designer/services/CheckPdfService.js')).href}?t=${Date.now()}`
             );
-            const PrintEngine = printEngineMod.default;
-            await PrintEngine.printCheck(
+            const CheckPdfService = pdfMod.default;
+            const doc = await CheckPdfService.generatePdf(
                 { name: 'Test', width: 215.9, height: 279.4 },
-                [{ tipo: 'beneficiario', x: 10, y: 10, ancho: 100, alto: 20, visible: true, fontFamily: 'Arial; position: fixed' }],
-                { beneficiario: '<script>alert(1)</script><img src=x onerror=alert(1)> & "XSS"' },
+                [{ tipo: 'beneficiario', x: 10, y: 10, ancho: 100, alto: 20, visible: true, fuente: 'Arial; position: fixed' }],
+                [{ beneficiario: '<script>alert(1)</script><img src=x onerror=alert(1)> & "XSS"' }],
                 'Default'
             );
-            assert.equal(capturedHtml.length, 1);
-            assert.doesNotMatch(capturedHtml[0], /<script>alert\(1\)<\/script>/i);
-            assert.match(capturedHtml[0], /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-            assert.doesNotMatch(capturedHtml[0], /position:\s*fixed/i);
+            assert.equal(doc.texts.length, 1);
+            assert.equal(doc.texts[0].val, '<script>alert(1)</script><img src=x onerror=alert(1)> & "XSS"');
+            assert.equal(doc.fonts[0].name, 'helvetica', 'Fuentes no permitidas deben normalizarse a familia PDF segura');
         } finally {
             hook.deregister();
-            global.window = prevWindow;
-            global.alert = prevAlert;
         }
 
         // 3. Telegram HTML escaping en Sentinel y MiBot

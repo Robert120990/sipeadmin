@@ -1,5 +1,10 @@
 const cron = require('node-cron');
 const dbModule = require('../db');
+const {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} = require('../utils/schedulerRegistry');
 const getDb = (...args) => dbModule.getDb(...args);
 const getExternalDb = (...args) => dbModule.getExternalDb(...args);
 const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
@@ -1234,18 +1239,38 @@ function initStationDiscrepancyWatcher(io = null) {
     if (process.env.NODE_ENV === 'test') return;
     stopStationDiscrepancyWatcher();
 
-    watcherTask = cron.schedule('*/30 * * * *', () => {
-        runStationDiscrepancyAlertCheck({
-            io: watcherIo,
-            dias: 7,
-            closeoutDays: 3,
-            pistaThreshold: 5,
-            tiendaThreshold: 5,
-            deliveryDiffThreshold: 5,
-            undeliveredMinUsd: 50
-        }).catch(err => {
+    const cronExpression = '*/30 * * * *';
+    registerScheduler('stationDiscrepancyWatcher', {
+        cronExpression,
+        timezone: 'America/El_Salvador',
+        status: 'running'
+    });
+
+    watcherTask = cron.schedule(cronExpression, async () => {
+        const startedAt = Date.now();
+        try {
+            const res = await runStationDiscrepancyAlertCheck({
+                io: watcherIo,
+                dias: 7,
+                closeoutDays: 3,
+                pistaThreshold: 5,
+                tiendaThreshold: 5,
+                deliveryDiffThreshold: 5,
+                undeliveredMinUsd: 50
+            });
+            recordSchedulerRun('stationDiscrepancyWatcher', {
+                ok: true,
+                durationMs: Date.now() - startedAt,
+                details: { alertsCount: Array.isArray(res?.alerts) ? res.alerts.length : 0 }
+            });
+        } catch (err) {
             console.error('[StationDiscrepancyWatcher] Error en ciclo automático:', err.message);
-        });
+            recordSchedulerRun('stationDiscrepancyWatcher', {
+                ok: false,
+                durationMs: Date.now() - startedAt,
+                error: err
+            });
+        }
     }, { timezone: 'America/El_Salvador' });
 
     console.log('[StationDiscrepancyWatcher] Scheduler activo (cada 30 min America/El_Salvador).');
@@ -1260,6 +1285,7 @@ function stopStationDiscrepancyWatcher() {
         }
     }
     watcherTask = null;
+    markSchedulerStopped('stationDiscrepancyWatcher');
 }
 
 module.exports = {
