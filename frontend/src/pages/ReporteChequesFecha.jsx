@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { DollarSign, Search, FileSpreadsheet, Printer, Clock, FileText, ShieldAlert } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -392,11 +390,12 @@ export default function ReporteChequesFecha() {
     };
 
     // Export to Excel (with Días Circulación, Antigüedad, and Resumen sheet)
-    const handleExportExcel = () => {
+    const handleExportExcel = async () => {
         if (!displayedCheques || displayedCheques.length === 0) {
             addToast('No hay datos para exportar a Excel', 'warning');
             return;
         }
+        const { XLSX } = await loadXlsx();
 
         const excelData = displayedCheques.map(c => ({
             'No. Cheque': c.cheque || c.llave,
@@ -435,12 +434,13 @@ export default function ReporteChequesFecha() {
     };
 
     // Generate PDF Preview with Letter Landscape Format (R3.3 Aging column + summary)
-    const handlePreviewPdf = () => {
+    const handlePreviewPdf = async () => {
         if (!displayedCheques || displayedCheques.length === 0) {
             addToast('No hay cheques para imprimir en este reporte', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'landscape',
             unit: 'mm',

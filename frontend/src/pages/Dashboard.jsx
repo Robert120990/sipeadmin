@@ -476,7 +476,7 @@ const Dashboard = () => {
                         </button>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(265px, 1fr))', gap: '0.6rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 265px), 1fr))', gap: '0.6rem' }}>
                         {assignedTasks.slice(0, 3).map(t => {
                             const isAssignedToMe = Number(t.assigned_to) === Number(currentUser.id);
                             return (

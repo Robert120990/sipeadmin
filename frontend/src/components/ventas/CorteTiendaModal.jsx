@@ -4,6 +4,7 @@ import {
     Layers, Receipt, RefreshCw, Search 
 } from 'lucide-react';
 import { loadXlsx } from '../../utils/lazyExport';
+import { sanitizeSpreadsheetRows } from '../../utils/exportSanitizer';
 import Modal from '../Modal';
 
 const moneyFmt = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val || 0);
@@ -57,7 +58,7 @@ export default function CorteTiendaModal({ corteModal, onClose }) {
             rowsCab.push([d.tipo_nombre || d.tipo, d.descripcion, d.monto]);
         });
 
-        const ws = XLSX.utils.aoa_to_sheet(rowsCab);
+        const ws = XLSX.utils.aoa_to_sheet(sanitizeSpreadsheetRows(rowsCab));
         XLSX.utils.book_append_sheet(wb, ws, 'Corte');
         XLSX.writeFile(wb, `Corte_${corteModal.empresa.replace(/\s+/g, '_')}_${corteModal.fecha}.xlsx`);
     };

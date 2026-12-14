@@ -1,9 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, Search, FileSpreadsheet, Printer, ClipboardList, AlertTriangle } from 'lucide-react';
 import { useToast } from '../components/Toast';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 import DiferenciaDescuadreModal from '../components/ventas/DiferenciaDescuadreModal';
 import api from '../services/api';
@@ -59,17 +57,19 @@ export default function ResumenPista() {
 
     const moneyFmt = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val);
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (data.length === 0) return;
-        const worksheet = XLSX.utils.json_to_sheet(data);
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Resumen_Pista");
-        XLSX.writeFile(workbook, `Resumen_Pista_${fecha}.xlsx`);
+        await exportJsonToExcel({
+            rows: data,
+            sheetName: "Resumen_Pista",
+            fileName: `Resumen_Pista_${fecha}.xlsx`
+        });
         addToast('Archivo Excel descargado', 'success');
     };
 
-    const exportToPDF = () => {
+    const exportToPDF = async () => {
         if (data.length === 0) return;
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'landscape',
             unit: 'mm',

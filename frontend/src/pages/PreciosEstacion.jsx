@@ -1,9 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, Search, FileSpreadsheet, Printer, DollarSign } from 'lucide-react';
 import { useToast } from '../components/Toast';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import api from '../services/api';
 import { todayStr } from '../utils/date';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -55,30 +53,32 @@ export default function PreciosEstacion() {
 
     const moneyFmt = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val || 0);
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (data.length === 0) return;
-        const worksheet = XLSX.utils.json_to_sheet(data.map(row => ({
-            "Sucursal": row.empresa,
-            "Diesel A": row.diesel_a,
-            "Regular A": row.regular_a,
-            "Super A": row.super_a,
-            "Diesel C": row.diesel_c,
-            "Regular C": row.regular_c,
-            "Super C": row.super_c,
-            "Ion Diesel": row.ion_diesel,
-            "Master": row.master
-        })));
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Precios_Estacion");
-        XLSX.writeFile(workbook, `Precios_Estacion_${fecha}.xlsx`);
+        await exportJsonToExcel({
+            rows: data.map(row => ({
+                "Sucursal": row.empresa,
+                "Diesel A": row.diesel_a,
+                "Regular A": row.regular_a,
+                "Super A": row.super_a,
+                "Diesel C": row.diesel_c,
+                "Regular C": row.regular_c,
+                "Super C": row.super_c,
+                "Ion Diesel": row.ion_diesel,
+                "Master": row.master
+            })),
+            sheetName: "Precios_Estacion",
+            fileName: `Precios_Estacion_${fecha}.xlsx`
+        });
     };
 
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (data.length === 0) {
             addToast('No hay datos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta apaisado (Letter landscape: 279.4 x 215.9 mm)
         const doc = new jsPDF({
             orientation: 'landscape',

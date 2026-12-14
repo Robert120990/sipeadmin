@@ -12,9 +12,7 @@ import {
     Search,
     Wallet
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import Modal from '../components/Modal';
@@ -294,12 +292,13 @@ export default function EstadoAnticipos() {
         });
     }, [movementsData, movementTypeFilter, movementSearch]);
 
-    const handlePreviewBalancesPdf = () => {
+    const handlePreviewBalancesPdf = async () => {
         if (!reportData || sortedCustomers.length === 0) {
             addToast('No hay clientes con anticipos para previsualizar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'landscape',
             unit: 'mm',
@@ -411,11 +410,12 @@ export default function EstadoAnticipos() {
         });
     };
 
-    const handleExportBalancesExcel = () => {
+    const handleExportBalancesExcel = async () => {
         if (!reportData || sortedCustomers.length === 0) {
             addToast('No hay clientes con anticipos para exportar', 'warning');
             return;
         }
+        const { XLSX } = await loadXlsx();
         const sum = reportData.summary || {};
         const rows = sortedCustomers.map((c) => ({
             Cliente: c.customer_name,
@@ -455,9 +455,10 @@ export default function EstadoAnticipos() {
         addToast('Archivo Excel descargado', 'success');
     };
 
-    const handlePreviewMovementsPdf = () => {
+    const handlePreviewMovementsPdf = async () => {
         if (!movementsData || !selectedCustomer) return;
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'portrait',
             unit: 'mm',
@@ -552,11 +553,12 @@ export default function EstadoAnticipos() {
         });
     };
 
-    const handleExportMovementsExcel = () => {
+    const handleExportMovementsExcel = async () => {
         if (!movementsData || filteredMovements.length === 0) {
             addToast('No hay movimientos para exportar', 'warning');
             return;
         }
+        const { XLSX } = await loadXlsx();
         const customer = movementsData.customer || {};
         const rows = filteredMovements.map((m) => ({
             Fecha: formatDateDMY(m.date),

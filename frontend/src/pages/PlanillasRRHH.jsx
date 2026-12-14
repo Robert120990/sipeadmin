@@ -1551,7 +1551,7 @@ export default function PlanillasRRHH() {
                                                 {isExpanded && (
                                                     <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
                                                         <td colSpan={12} style={{ padding: '0.75rem 1.25rem 1rem' }}>
-                                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '0.75rem' }}>
+                                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: '0.75rem' }}>
                                                                 
                                                                 {/* 1. Tarjeta Jornada Laboral & Faltas */}
                                                                 <div style={{ background: 'var(--card-bg)', borderRadius: '8px', border: '1px solid var(--border-color)', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>

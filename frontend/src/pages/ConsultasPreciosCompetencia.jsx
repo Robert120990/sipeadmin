@@ -7,9 +7,7 @@ import {
     AlertTriangle, ShieldCheck, Building2, Plus, Trash2, ToggleLeft, ToggleRight
 } from 'lucide-react';
 import api from '../services/api';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
@@ -459,8 +457,7 @@ const ConsultasPreciosCompetencia = () => {
         fetchHistorial(nextDesde, nextHasta);
     };
 
-    const exportToExcel = () => {
-        const wb = XLSX.utils.book_new();
+    const exportToExcel = async () => {
         if (activeTab === 'actuales') {
             const exportData = filteredCurrentData.map(item => ({
                 'Estación Propia': item.titulo,
@@ -476,9 +473,11 @@ const ConsultasPreciosCompetencia = () => {
                 'Ion Dies (AS)': item.ion_a,
                 'Diesel (AS)': item.diesel_a
             }));
-            const ws = XLSX.utils.json_to_sheet(exportData);
-            XLSX.utils.book_append_sheet(wb, ws, 'Precios Actuales');
-            XLSX.writeFile(wb, `precios_competencia_${todayStr()}.xlsx`);
+            await exportJsonToExcel({
+                rows: exportData,
+                sheetName: 'Precios Actuales',
+                fileName: `precios_competencia_${todayStr()}.xlsx`
+            });
         } else if (activeTab === 'historial') {
             const exportData = filteredHistorialData.map(item => ({
                 'Fecha Registro': item.fecha_registro,
@@ -492,13 +491,16 @@ const ConsultasPreciosCompetencia = () => {
                 'Regular (AS)': item.regular_a,
                 'Diesel (AS)': item.diesel_a
             }));
-            const ws = XLSX.utils.json_to_sheet(exportData);
-            XLSX.utils.book_append_sheet(wb, ws, 'Historial');
-            XLSX.writeFile(wb, `historial_competencia_${historialDesde}_al_${historialHasta}.xlsx`);
+            await exportJsonToExcel({
+                rows: exportData,
+                sheetName: 'Historial',
+                fileName: `historial_competencia_${historialDesde}_al_${historialHasta}.xlsx`
+            });
         }
     };
 
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta apaisado completo (Letter landscape: 279.4 x 215.9 mm)
         const doc = new jsPDF({
             orientation: 'landscape',

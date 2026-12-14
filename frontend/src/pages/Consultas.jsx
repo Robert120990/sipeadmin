@@ -5,9 +5,7 @@ import {
     RefreshCw, AlertTriangle, Scale, ArrowRightLeft, Clock,
     CheckCircle2, ShieldAlert, Eye, Search, Lock, Unlock
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -326,12 +324,13 @@ export default function Consultas({ type, title, description }) {
         });
     };
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (displayedCuentas.length === 0 && allFilteredPendingChecks.length === 0) {
             addToast('No hay datos para exportar', 'warning');
             return;
         }
         try {
+            const { XLSX } = await loadXlsx();
             const saldosRows = displayedCuentas.map(r => {
                 const base = {
                     Empresa: r.empresa_nombre || r.empresa_codigo || '',
@@ -409,12 +408,13 @@ export default function Consultas({ type, title, description }) {
         }
     };
 
-    const exportToPDF = () => {
+    const exportToPDF = async () => {
         if (displayedCuentas.length === 0 && allFilteredPendingChecks.length === 0) {
             addToast('No hay datos para generar vista previa', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Full Letter Landscape per AGENTS.md
         const doc = new jsPDF({
             orientation: 'landscape',

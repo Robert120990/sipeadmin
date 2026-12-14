@@ -27,8 +27,7 @@ import {
     Image as ImageIcon,
     ZoomIn
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf } from '../utils/lazyExport';
 import {
     TUTORIAL_CATEGORIES,
     ALL_TUTORIALS,
@@ -347,7 +346,7 @@ export default function CentroTutoriales() {
     };
 
     // ────────────────── Generación de PDF Carta (ReportPreviewModal) ──────────────────
-    const renderTutorialIntoPdf = (doc, tutorial, isFirstPage = true, coverImgData = null) => {
+    const renderTutorialIntoPdf = (doc, tutorial, isFirstPage = true, coverImgData = null, autoTable) => {
         if (!isFirstPage) doc.addPage();
 
         const pageWidth = doc.internal.pageSize.getWidth();
@@ -520,9 +519,10 @@ export default function CentroTutoriales() {
 
     const handlePreviewSingleTutorialPdf = async (tutorial) => {
         try {
+            const { jsPDF, autoTable } = await loadJsPdf();
             const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
             const coverImgData = tutorial.coverImage ? await loadImageAsJpegDataUrl(tutorial.coverImage) : null;
-            renderTutorialIntoPdf(doc, tutorial, true, coverImgData);
+            renderTutorialIntoPdf(doc, tutorial, true, coverImgData, autoTable);
             const cleanName = tutorial.id.replace(/[^a-zA-Z0-9_-]/g, '_');
             finalizeAndPreviewPdf(
                 doc,
@@ -536,11 +536,12 @@ export default function CentroTutoriales() {
         }
     };
 
-    const handlePreviewCategoryManualPdf = () => {
+    const handlePreviewCategoryManualPdf = async () => {
         const list = filteredTutorials.length > 0 ? filteredTutorials : ALL_TUTORIALS;
         try {
+            const { jsPDF, autoTable } = await loadJsPdf();
             const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
-            list.forEach((tut, idx) => renderTutorialIntoPdf(doc, tut, idx === 0));
+            list.forEach((tut, idx) => renderTutorialIntoPdf(doc, tut, idx === 0, null, autoTable));
             const catMeta = getCategoryMeta(activeCategory);
             finalizeAndPreviewPdf(
                 doc,

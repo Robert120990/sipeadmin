@@ -5,8 +5,7 @@ import {
     FileText, Search, Layers, GitBranch, Calculator, Save, MessageSquare,
     ExternalLink, Play, AlertTriangle
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { socket } from '../services/socket';
 import { getStoredUser } from '../utils/auth';
@@ -537,7 +536,8 @@ export default function FinanzasCrecimiento() {
     };
 
     // Generación de Reporte PDF Tamaño Carta completo con ReportPreviewModal
-    const handleOpenExecutivePdf = () => {
+    const handleOpenExecutivePdf = async () => {
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
         const pageW = doc.internal.pageSize.getWidth();
         const nowStr = new Date().toLocaleString('es-SV');

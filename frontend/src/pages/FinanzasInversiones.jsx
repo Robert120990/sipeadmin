@@ -4,7 +4,7 @@ import {
     Save, FileSpreadsheet, Printer, Trash2, CheckCircle2, 
     XCircle, AlertCircle, ArrowUpRight, ArrowDownRight, Layers, Sparkles
 } from 'lucide-react';
-import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -372,7 +372,6 @@ export default function FinanzasInversiones() {
     // Exportar Cartera a Excel
     const exportToExcel = async () => {
         if (proyectos.length === 0) return;
-        const { XLSX } = await loadXlsx();
         const wsData = proyectos.map(p => ({
             'ID': p.id,
             'Proyecto': p.nombre_proyecto,
@@ -387,10 +386,11 @@ export default function FinanzasInversiones() {
             'Relación B/C': p.relacion_bc,
             'Estado': p.estado
         }));
-        const ws = XLSX.utils.json_to_sheet(wsData);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Proyectos_Inversion");
-        XLSX.writeFile(wb, `Cartera_Inversiones_${todayStr()}.xlsx`);
+        await exportJsonToExcel({
+            rows: wsData,
+            sheetName: "Proyectos_Inversion",
+            fileName: `Cartera_Inversiones_${todayStr()}.xlsx`
+        });
         addToast('Archivo Excel descargado', 'success');
     };
 

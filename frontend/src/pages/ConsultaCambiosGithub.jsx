@@ -24,9 +24,7 @@ import {
     Minus,
     Info
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import api from '../services/api';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -255,7 +253,7 @@ export default function ConsultaCambiosGithub() {
     /**
      * Export to Excel (.xlsx)
      */
-    const handleExportExcel = () => {
+    const handleExportExcel = async () => {
         if (!commits || commits.length === 0) {
             addToast('No hay cambios para exportar en la vista actual', 'warning');
             return;
@@ -274,24 +272,21 @@ export default function ConsultaCambiosGithub() {
             'Enlace GitHub': c.url
         }));
 
-        const ws = XLSX.utils.json_to_sheet(rows);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'Historial_Cambios');
-
         const fileName = `Cambios_GitHub_v${activeVersion}_${todayStr()}.xlsx`;
-        XLSX.writeFile(wb, fileName);
+        await exportJsonToExcel({ rows, sheetName: 'Historial_Cambios', fileName });
         addToast('Historial de cambios exportado a Excel correctamente', 'success');
     };
 
     /**
      * Generate Letter-Size PDF Report with ReportPreviewModal
      */
-    const handleGeneratePdfReport = () => {
+    const handleGeneratePdfReport = async () => {
         if (!commits || commits.length === 0) {
             addToast('No hay registros de cambios para generar el informe', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'portrait',
             unit: 'mm',

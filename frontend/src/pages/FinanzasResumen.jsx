@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BarChart3, Landmark, DollarSign, Calendar, TrendingDown, Clock, AlertTriangle, FileSpreadsheet, Printer, CheckCircle2, RefreshCw } from 'lucide-react';
-import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import { useToast } from '../components/Toast';
 import api from '../services/api';
 import { formatCurrency } from '../utils/loanCalculations';
@@ -43,7 +43,6 @@ export default function FinanzasResumen() {
     // Export to Excel
     const exportToExcel = async () => {
         if (!data) return;
-        const { XLSX } = await loadXlsx();
         const wsData = (data.prestamos_activos || []).map(p => ({
             'Préstamo': p.numero_prestamo,
             'Descripción': p.descripcion,
@@ -55,10 +54,11 @@ export default function FinanzasResumen() {
             'Monto Original': p.monto_original,
             'Último Pago': p.ultimo_pago ? p.ultimo_pago.split('T')[0] : 'Sin pagos'
         }));
-        const ws = XLSX.utils.json_to_sheet(wsData);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Resumen_Deuda");
-        XLSX.writeFile(wb, `Resumen_Finanzas_${todayStr()}.xlsx`);
+        await exportJsonToExcel({
+            rows: wsData,
+            sheetName: "Resumen_Deuda",
+            fileName: `Resumen_Finanzas_${todayStr()}.xlsx`
+        });
         addToast('Archivo Excel descargado', 'success');
     };
 

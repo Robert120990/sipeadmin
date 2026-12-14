@@ -2,9 +2,7 @@ import React, { useState } from 'react';
 import { Search, FileSpreadsheet, Printer } from 'lucide-react';
 import { useToast } from '../components/Toast';
 import api from '../services/api';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 import { todayStr } from '../utils/date';
 
@@ -41,8 +39,9 @@ export default function DiferenciasCombustible() {
 
     const numFmt = (val) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val || 0);
 
-    const exportPDF = () => {
+    const exportPDF = async () => {
         if (!data.length) return addToast('No hay datos para exportar', 'warning');
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'landscape',
             unit: 'mm',
@@ -87,21 +86,22 @@ export default function DiferenciasCombustible() {
         setShowPreviewModal(true);
     };
 
-    const exportExcel = () => {
+    const exportExcel = async () => {
         if (!data.length) return addToast('No hay datos para exportar', 'warning');
-        const worksheet = XLSX.utils.json_to_sheet(data.map(row => ({
-            "Sucursal": row.empresa,
-            "Tipo": row.combustible,
-            "Inicial": row.inicial,
-            "Recargas": row.recargas,
-            "Ventas": row.venta,
-            "Final": row.final,
-            "Suma": row.suma,
-            "Diferencia": row.diferencia
-        })));
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Diferencias");
-        XLSX.writeFile(workbook, `Diferencias_Combustible_${startDate}_al_${endDate}.xlsx`);
+        await exportJsonToExcel({
+            rows: data.map(row => ({
+                "Sucursal": row.empresa,
+                "Tipo": row.combustible,
+                "Inicial": row.inicial,
+                "Recargas": row.recargas,
+                "Ventas": row.venta,
+                "Final": row.final,
+                "Suma": row.suma,
+                "Diferencia": row.diferencia
+            })),
+            sheetName: "Diferencias",
+            fileName: `Diferencias_Combustible_${startDate}_al_${endDate}.xlsx`
+        });
         addToast('Archivo Excel descargado', 'success');
     };
 

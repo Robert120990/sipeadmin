@@ -4,8 +4,7 @@ import {
     Package, BarChart3, Users, Tag, CreditCard, Search,
     RefreshCw, Printer, CheckCircle2, Activity
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -378,7 +377,8 @@ export default function EnergiaSolarAndelsa() {
     const { solar, andelsa } = dashboardData;
 
     // Construir y previsualizar el Reporte Ejecutivo PDF en tamaño Carta ('letter')
-    const handlePreviewPdf = () => {
+    const handlePreviewPdf = async () => {
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'portrait',
             unit: 'mm',

@@ -3,9 +3,7 @@ import {
     FileText, Search, FileSpreadsheet, Printer, Clock, Paperclip,
     ChevronLeft, ChevronRight, CheckCircle2, AlertCircle
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -319,6 +317,7 @@ export default function ReporteMovimientosFecha() {
         const full = await fetchFullExportKardex();
         if (!full) return;
 
+        const { XLSX } = await loadXlsx();
         const items = full.items || [];
         const totales = full.totales || {};
 
@@ -377,6 +376,7 @@ export default function ReporteMovimientosFecha() {
         const full = await fetchFullExportKardex();
         if (!full) return;
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         const items = full.items || [];
         const totales = full.totales || {};
 

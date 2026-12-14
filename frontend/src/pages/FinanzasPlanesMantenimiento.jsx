@@ -4,9 +4,7 @@ import {
     CheckCircle2, Clock, Trash2, Edit2, FileSpreadsheet, 
     Printer, ArrowRight, ShieldAlert, Cpu, RefreshCw
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import api from '../services/api';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -222,7 +220,7 @@ export default function FinanzasPlanesMantenimiento() {
     }, [tcoParams]);
 
     // Exportar a Excel
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (mantenimientos.length === 0) return;
         const wsData = mantenimientos.map(m => ({
             'ID': m.id,
@@ -239,20 +237,22 @@ export default function FinanzasPlanesMantenimiento() {
             'Responsable': m.responsable || 'N/A',
             'Proveedor': m.proveedor || 'N/A'
         }));
-        const ws = XLSX.utils.json_to_sheet(wsData);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Planes_Mantenimiento");
-        XLSX.writeFile(wb, `Mantenimiento_Presupuesto_${todayStr()}.xlsx`);
+        await exportJsonToExcel({
+            rows: wsData,
+            sheetName: "Planes_Mantenimiento",
+            fileName: `Mantenimiento_Presupuesto_${todayStr()}.xlsx`
+        });
         addToast('Archivo Excel descargado', 'success');
     };
 
     // Exportar a PDF con ReportPreviewModal
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (mantenimientos.length === 0) {
             addToast('No hay mantenimientos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta apaisado completo (Letter landscape: 279.4 x 215.9 mm)
         const doc = new jsPDF({
             orientation: 'landscape',

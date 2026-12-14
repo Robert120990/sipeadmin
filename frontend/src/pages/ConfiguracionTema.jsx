@@ -113,7 +113,7 @@ export default function ConfiguracionTema() {
                     Selecciona un Modo Visual
                 </label>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '1rem' }}>
                     {mainThemes.map(t => {
                         const isSelected = activeTheme === t.id;
                         const IconComponent = t.id === 'light' ? Sun : t.id === 'dark' ? Moon : t.id === 'warm' ? Sparkles : Palette;
@@ -365,7 +365,7 @@ export default function ConfiguracionTema() {
                 </div>
 
                 <div className="table-responsive">
-                    <table style={{ width: '100%', fontSize: '0.825rem', borderCollapse: 'collapse', marginTop: '0.5rem' }}>
+                    <table style={{ width: '100%', minWidth: '800px', fontSize: '0.825rem', borderCollapse: 'collapse', marginTop: '0.5rem' }}>
                         <thead>
                             <tr style={{ borderBottom: '2px solid var(--border)' }}>
                                 <th style={{ textAlign: 'left', padding: '0.6rem 0.75rem', color: 'var(--text-muted)' }}>Estación</th>

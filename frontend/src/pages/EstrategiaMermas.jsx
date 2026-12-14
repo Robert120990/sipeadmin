@@ -228,7 +228,7 @@ export default function EstrategiaMermas() {
                                     Detección de Micro-Mermas Acumuladas Silenciosas (3+ días consecutivos de faltante)
                                 </h3>
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.65rem' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '0.65rem' }}>
                                 {rachasMicroMerma.map((r, idx) => (
                                     <div key={idx} style={{
                                         padding: '0.6rem 0.75rem',

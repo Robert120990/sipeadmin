@@ -3,6 +3,7 @@ import {
     FileSpreadsheet, AlertTriangle, Search, RefreshCw, AlertCircle 
 } from 'lucide-react';
 import { loadXlsx } from '../../utils/lazyExport';
+import { sanitizeSpreadsheetRows } from '../../utils/exportSanitizer';
 import Modal from '../Modal';
 
 const moneyFmt = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val || 0);
@@ -75,7 +76,7 @@ export default function DrillDownPistaModal({ drillDownModal, onClose, fecha }) 
             });
         }
 
-        const ws = XLSX.utils.aoa_to_sheet(rows);
+        const ws = XLSX.utils.aoa_to_sheet(sanitizeSpreadsheetRows(rows));
         XLSX.utils.book_append_sheet(wb, ws, 'Detalle');
         XLSX.writeFile(wb, `Cierre_${drillDownModal.estacion_nombre.replace(/\s+/g, '_')}_${drillDownModal.rubro}_${fecha}.xlsx`);
     };

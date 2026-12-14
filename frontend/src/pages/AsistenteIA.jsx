@@ -4,8 +4,7 @@ import {
     Clock, Activity, Database, RefreshCw, CheckCircle2,
     Table, MessageSquare, Volume2, ChevronRight
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -792,12 +791,13 @@ export default function AsistenteIA() {
     };
 
     // Generar Vista Previa de Reporte PDF en tamaño Carta ('letter')
-    const handlePreviewPdf = (targetMsg = activeStructuredMessage) => {
+    const handlePreviewPdf = async (targetMsg = activeStructuredMessage) => {
         if (!targetMsg) {
             addToast('Realiza una consulta primero para generar el reporte PDF en tamaño Carta', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'portrait',
             unit: 'mm',

@@ -2,9 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Calendar, Search, FileSpreadsheet, Printer, Droplets } from 'lucide-react';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import { todayStr } from '../utils/date';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 
@@ -58,24 +56,26 @@ export default function Lubricantes() {
     const totalVenta = data.reduce((acc, curr) => acc + (curr.venta || 0), 0);
     const moneyFmt = (val) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val || 0);
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (data.length === 0) return;
-        const worksheet = XLSX.utils.json_to_sheet(data.map(d => ({
-            "Sucursal": d.empresa,
-            "Venta ($)": d.venta
-        })));
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Lubricantes");
-        XLSX.writeFile(workbook, `Venta_Lubricantes_${fechaInicial}_al_${fechaFinal}.xlsx`);
+        await exportJsonToExcel({
+            rows: data.map(d => ({
+                "Sucursal": d.empresa,
+                "Venta ($)": d.venta
+            })),
+            sheetName: "Lubricantes",
+            fileName: `Venta_Lubricantes_${fechaInicial}_al_${fechaFinal}.xlsx`
+        });
         addToast('Archivo Excel descargado', 'success');
     };
 
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (data.length === 0) {
             addToast('No hay datos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta vertical completo (Letter portrait: 215.9 x 279.4 mm)
         const doc = new jsPDF({
             orientation: 'portrait',

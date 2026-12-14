@@ -333,7 +333,7 @@ export default function ReportPreviewModal({
                     )}
 
                     {/* Right: Actions */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                         <button
                             type="button"
                             onClick={handleDownload}
@@ -457,7 +457,7 @@ export default function ReportPreviewModal({
                         {footerInfo}
                     </span>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                             <kbd style={{ padding: '0.1rem 0.35rem', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '0.7rem', color: 'var(--text)' }}>←</kbd>
                             <kbd style={{ padding: '0.1rem 0.35rem', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '0.7rem', color: 'var(--text)' }}>→</kbd>

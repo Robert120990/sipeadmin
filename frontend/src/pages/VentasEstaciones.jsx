@@ -11,6 +11,7 @@ import {
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
+import { sanitizeSpreadsheetRows } from '../utils/exportSanitizer';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 import Modal from '../components/Modal';
 import DrillDownPistaModal from '../components/ventas/DrillDownPistaModal';
@@ -188,7 +189,7 @@ export default function VentasEstaciones() {
         const tpct = t2 > 0 ? `${((td / t2) * 100).toFixed(1)}%` : '0.0%';
         rows.push(['TOTAL ANUAL', t1, t2, td, tpct, td >= 0 ? 'Crecimiento' : 'Descenso']);
 
-        const ws = XLSX.utils.aoa_to_sheet(rows);
+        const ws = XLSX.utils.aoa_to_sheet(sanitizeSpreadsheetRows(rows));
         XLSX.utils.book_append_sheet(wb, ws, 'Comparativo Anual');
         XLSX.writeFile(wb, `Comparativo_Anual_${anioPrincipal}_vs_${anioComparar}_${estacionFiltro}.xlsx`);
         addToast('Archivo Excel descargado exitosamente', 'success');
@@ -680,7 +681,7 @@ export default function VentasEstaciones() {
             "Venta Total ($)": totales?.venta_total || 0,
             "% Participación": "100.00%"
         });
-        const wsConsolidado = XLSX.utils.json_to_sheet(wsConsolidadoData);
+        const wsConsolidado = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(wsConsolidadoData));
         XLSX.utils.book_append_sheet(wb, wsConsolidado, "Consolidado Mensual");
 
         // Hoja 2: Detalle Combustible
@@ -705,7 +706,7 @@ export default function VentasEstaciones() {
                 "Venta Combustible ($)": totales?.venta_estacion || 0,
                 "% Galonaje": "100.00%"
             });
-            const wsCombustible = XLSX.utils.json_to_sheet(wsCombustibleData);
+            const wsCombustible = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(wsCombustibleData));
             XLSX.utils.book_append_sheet(wb, wsCombustible, "Detalle Combustible");
         }
 
@@ -725,7 +726,7 @@ export default function VentasEstaciones() {
                 "Venta Mensual ($)": totales?.venta_tienda || 0,
                 "% Participación": "100.00%"
             });
-            const wsTiendas = XLSX.utils.json_to_sheet(wsTiendasData);
+            const wsTiendas = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(wsTiendasData));
             XLSX.utils.book_append_sheet(wb, wsTiendas, "Detalle Tiendas");
         }
 

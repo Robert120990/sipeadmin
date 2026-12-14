@@ -2,9 +2,7 @@ import React, { useEffect, useState } from 'react';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import { FileSpreadsheet, Printer, Cake, Building2 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPdf, exportJsonToExcel } from '../utils/lazyExport';
 import { parseDateOnly, formatDateDisplay, isBirthdayToday, todayStr } from '../utils/date';
 import ReportPreviewModal from '../components/ReportPreviewModal';
 
@@ -37,21 +35,23 @@ export default function ConsultasCumpleanos() {
         }
     };
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (data.length === 0) return;
-        const worksheet = XLSX.utils.json_to_sheet(data);
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Cumpleañeros");
-        XLSX.writeFile(workbook, `Cumpleañeros_${todayStr()}.xlsx`);
+        await exportJsonToExcel({
+            rows: data,
+            sheetName: 'Cumpleañeros',
+            fileName: `Cumpleañeros_${todayStr()}.xlsx`
+        });
         addToast('Archivo Excel descargado', 'success');
     };
 
-    const handlePreviewPDF = () => {
+    const handlePreviewPDF = async () => {
         if (data.length === 0) {
             addToast('No hay datos para exportar', 'warning');
             return;
         }
 
+        const { jsPDF, autoTable } = await loadJsPdf();
         // Carta vertical completo (Letter portrait: 215.9 x 279.4 mm)
         const doc = new jsPDF({
             orientation: 'portrait',

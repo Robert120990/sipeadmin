@@ -1,8 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Calculator, DollarSign, Calendar, Percent, TrendingDown, ArrowRight, FileSpreadsheet, FileText, Plus, Trash2, CheckCircle2, Landmark, RefreshCw, ShieldCheck, PiggyBank, Coins, Printer } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
+import { sanitizeSpreadsheetRows } from '../utils/exportSanitizer';
 import { useToast } from '../components/Toast';
 import Modal from '../components/Modal';
 import ReportPreviewModal from '../components/ReportPreviewModal';
@@ -167,8 +166,9 @@ export default function FinanzasCalculadora() {
     };
 
     // Export to Excel according to ui_standards.md
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
         if (result.schedule.length === 0) return;
+        const { XLSX } = await loadXlsx();
         const exportData = result.schedule.map(row => {
             const item = {
                 'Cuota #': row.number,
@@ -202,8 +202,8 @@ export default function FinanzasCalculadora() {
         ];
 
         const workbook = XLSX.utils.book_new();
-        const wsSummary = XLSX.utils.json_to_sheet(summaryData);
-        const wsSchedule = XLSX.utils.json_to_sheet(exportData);
+        const wsSummary = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(summaryData));
+        const wsSchedule = XLSX.utils.json_to_sheet(sanitizeSpreadsheetRows(exportData));
         XLSX.utils.book_append_sheet(workbook, wsSummary, "Resumen Condiciones");
         XLSX.utils.book_append_sheet(workbook, wsSchedule, "Amortizacion");
         XLSX.writeFile(workbook, `Tabla_Amortizacion_${todayStr()}.xlsx`);
@@ -211,8 +211,9 @@ export default function FinanzasCalculadora() {
     };
 
     // Export to PDF according to ui_standards.md (Letter size with ReportPreviewModal)
-    const exportToPDF = () => {
+    const exportToPDF = async () => {
         if (result.schedule.length === 0) return;
+        const { jsPDF, autoTable } = await loadJsPdf();
         const doc = new jsPDF({
             orientation: 'landscape',
             unit: 'mm',

@@ -548,7 +548,7 @@ export default function DiferenciaDescuadreModal({ modalData, onClose, fecha, on
                         )}
 
                         {/* Acciones Inmediatas y Control Interno */}
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.5rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '0.5rem' }}>
                             {dictamenIA.acciones_inmediatas && dictamenIA.acciones_inmediatas.length > 0 && (
                                 <div style={{ background: 'var(--surface)', padding: '0.55rem 0.7rem', borderRadius: '6px', border: '1px solid var(--border)' }}>
                                     <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.25rem', textTransform: 'uppercase' }}>
