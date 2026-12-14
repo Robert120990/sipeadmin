@@ -6,8 +6,110 @@ const keyVersions = new Map();
 
 const DEFAULT_TTL_MS = 60_000;
 
-function bumpKeyVersion(key) {
-    keyVersions.set(key, (keyVersions.get(key) || 0) + 1);
+function bumpKeyVersion(key, versionsMap = keyVersions) {
+    versionsMap.set(key, (versionsMap.get(key) || 0) + 1);
+}
+
+/**
+ * Lee una entrada vigente de caché eliminándola si expiró.
+ */
+export function readCacheEntry(key, cacheMap = responseCache, now = Date.now()) {
+    if (!key) return null;
+    const entry = cacheMap.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt <= now) {
+        cacheMap.delete(key);
+        return null;
+    }
+    return entry;
+}
+
+/**
+ * Calcula el estado inicial o de transición al cambiar `cacheKey`.
+ */
+export function resolveCacheKeyTransitionState({
+    cacheKey,
+    enabled = true,
+    initialData = null,
+    cacheMap = responseCache,
+    now = Date.now()
+} = {}) {
+    const cached = enabled ? readCacheEntry(cacheKey, cacheMap, now) : null;
+    return {
+        data: cached ? cached.data : initialData,
+        error: null,
+        isFromCache: Boolean(cached),
+        loading: Boolean(enabled && cacheKey && !cached)
+    };
+}
+
+/**
+ * Desuscribe un token de un request en vuelo; aborta sólo si no quedan otros suscriptores vivos.
+ */
+export function detachSubscriberFromEntry(token, inFlightMap = inFlightRequests) {
+    if (!token) return;
+    token.cancelled = true;
+    const { key, entry } = token;
+    if (!entry) return;
+    entry.subscribers.delete(token);
+    if (entry.subscribers.size === 0) {
+        entry.controller.abort();
+        if (inFlightMap.get(key) === entry) {
+            inFlightMap.delete(key);
+        }
+    }
+}
+
+/**
+ * Prepara un `force` refetch invalidando caché y desacoplando sin abortar a otros suscriptores vivos.
+ */
+export function prepareForcedRefetch(
+    key,
+    activeToken,
+    cacheMap = responseCache,
+    inFlightMap = inFlightRequests,
+    versionsMap = keyVersions
+) {
+    cacheMap.delete(key);
+    bumpKeyVersion(key, versionsMap);
+    if (activeToken) {
+        detachSubscriberFromEntry(activeToken, inFlightMap);
+    }
+    const previousEntry = inFlightMap.get(key);
+    if (previousEntry) {
+        inFlightMap.delete(key);
+        if (previousEntry.subscribers.size === 0) {
+            previousEntry.controller.abort();
+        }
+    }
+}
+
+export function isAbortError(err) {
+    return Boolean(err && (err.name === 'AbortError' || err.code === 'ERR_CANCELED'));
+}
+
+/**
+ * Determina cómo actualizar estado ante un error (incluyendo AbortError/ERR_CANCELED) sin dejar `loading` atrapado.
+ */
+export function resolveFetchErrorAction({ err, isMounted, token, activeToken }) {
+    const isAbort = isAbortError(err);
+    if (!isMounted || token?.cancelled || activeToken !== token) {
+        return { shouldUpdateState: false, isAbort };
+    }
+    if (isAbort) {
+        return {
+            shouldUpdateState: true,
+            isAbort: true,
+            shouldSetLoadingFalse: true,
+            shouldSetError: false
+        };
+    }
+    return {
+        shouldUpdateState: true,
+        isAbort: false,
+        shouldSetLoadingFalse: true,
+        shouldSetError: true
+    };
 }
 
 /**
@@ -77,22 +179,23 @@ export function useCachedApi(cacheKey, fetcher, options = {}) {
     const onErrorRef = useRef(onError);
     onErrorRef.current = onError;
 
-    const readValidCache = useCallback((key) => {
-        if (!key) return null;
-        const entry = responseCache.get(key);
-        if (!entry) return null;
-        if (entry.expiresAt <= Date.now()) {
-            responseCache.delete(key);
-            return null;
-        }
-        return entry;
-    }, []);
+    const readValidCache = useCallback((key) => readCacheEntry(key), []);
 
-    const initialCached = enabled ? readValidCache(cacheKey) : null;
-    const [data, setData] = useState(() => (initialCached ? initialCached.data : initialData));
-    const [loading, setLoading] = useState(() => Boolean(enabled && cacheKey && !initialCached));
+    const [trackedCacheKey, setTrackedCacheKey] = useState(cacheKey);
+    const initialState = resolveCacheKeyTransitionState({ cacheKey, enabled, initialData });
+    const [data, setData] = useState(() => initialState.data);
+    const [loading, setLoading] = useState(() => initialState.loading);
     const [error, setError] = useState(null);
-    const [isFromCache, setIsFromCache] = useState(() => Boolean(initialCached));
+    const [isFromCache, setIsFromCache] = useState(() => initialState.isFromCache);
+
+    if (!Object.is(trackedCacheKey, cacheKey)) {
+        setTrackedCacheKey(cacheKey);
+        const nextState = resolveCacheKeyTransitionState({ cacheKey, enabled, initialData });
+        setData(nextState.data);
+        setError(nextState.error);
+        setIsFromCache(nextState.isFromCache);
+        setLoading(nextState.loading);
+    }
 
     const mountedRef = useRef(true);
     const activeTokenRef = useRef(null);
@@ -105,16 +208,7 @@ export function useCachedApi(cacheKey, fetcher, options = {}) {
     }, []);
 
     const cleanupSubscription = useCallback((token) => {
-        if (!token) return;
-        const { key, entry } = token;
-        if (!entry) return;
-        entry.subscribers.delete(token);
-        if (entry.subscribers.size === 0) {
-            entry.controller.abort();
-            if (inFlightRequests.get(key) === entry) {
-                inFlightRequests.delete(key);
-            }
-        }
+        detachSubscriberFromEntry(token);
     }, []);
 
     const executeFetch = useCallback(async ({ force = false } = {}) => {
@@ -125,6 +219,10 @@ export function useCachedApi(cacheKey, fetcher, options = {}) {
         if (!force) {
             const cached = readValidCache(cacheKey);
             if (cached) {
+                if (activeTokenRef.current) {
+                    cleanupSubscription(activeTokenRef.current);
+                    activeTokenRef.current = null;
+                }
                 if (mountedRef.current) {
                     setData(cached.data);
                     setError(null);
@@ -133,18 +231,12 @@ export function useCachedApi(cacheKey, fetcher, options = {}) {
                 }
                 return cached.data;
             }
-        } else {
-            responseCache.delete(cacheKey);
-            bumpKeyVersion(cacheKey);
-            const previousEntry = inFlightRequests.get(cacheKey);
-            if (previousEntry) {
-                inFlightRequests.delete(cacheKey);
-                previousEntry.controller.abort();
+            if (activeTokenRef.current) {
+                cleanupSubscription(activeTokenRef.current);
+                activeTokenRef.current = null;
             }
-        }
-
-        if (activeTokenRef.current) {
-            cleanupSubscription(activeTokenRef.current);
+        } else {
+            prepareForcedRefetch(cacheKey, activeTokenRef.current);
             activeTokenRef.current = null;
         }
 
@@ -188,7 +280,9 @@ export function useCachedApi(cacheKey, fetcher, options = {}) {
 
         try {
             const result = await entry.promise;
+            entry.subscribers.delete(token);
             if (mountedRef.current && !token.cancelled && activeTokenRef.current === token) {
+                activeTokenRef.current = null;
                 setData(result);
                 setError(null);
                 setLoading(false);
@@ -197,15 +291,24 @@ export function useCachedApi(cacheKey, fetcher, options = {}) {
             }
             return result;
         } catch (err) {
-            const isAbort = err?.name === 'AbortError' || err?.code === 'ERR_CANCELED';
-            if (mountedRef.current && !token.cancelled && activeTokenRef.current === token) {
-                if (!isAbort) {
+            entry.subscribers.delete(token);
+            const action = resolveFetchErrorAction({
+                err,
+                isMounted: mountedRef.current,
+                token,
+                activeToken: activeTokenRef.current
+            });
+            if (action.shouldUpdateState) {
+                activeTokenRef.current = null;
+                if (action.shouldSetError) {
                     setError(err);
-                    setLoading(false);
                     onErrorRef.current?.(err);
                 }
+                if (action.shouldSetLoadingFalse) {
+                    setLoading(false);
+                }
             }
-            if (isAbort) return null;
+            if (action.isAbort) return null;
             throw err;
         }
     }, [cacheKey, ttl, readValidCache, cleanupSubscription]);

@@ -3,6 +3,8 @@
  * para librerías pesadas de exportación (XLSX y jsPDF + jspdf-autotable).
  */
 
+import { sanitizeSpreadsheetRows } from './exportSanitizer.js';
+
 let xlsxPromise = null;
 let jsPdfPromise = null;
 
@@ -89,16 +91,20 @@ export async function createPdfDocument(options = {}) {
  * @param {string} [params.sheetName='Datos'] - Nombre de la hoja
  * @param {string} [params.fileName='export.xlsx'] - Nombre del archivo resultante
  * @param {Object} [params.sheetOptions] - Opciones para `XLSX.utils.json_to_sheet`
+ * @param {boolean} [params.sanitize=true] - Neutraliza fórmulas CWE-1236 antes de exportar
  * @returns {Promise<void>}
  */
 export async function exportJsonToExcel({
     rows = [],
     sheetName = 'Datos',
     fileName = 'export.xlsx',
-    sheetOptions = {}
+    sheetOptions = {},
+    sanitize = true,
+    _xlsx = null
 } = {}) {
-    const { XLSX } = await loadXlsx();
-    const worksheet = XLSX.utils.json_to_sheet(rows, sheetOptions);
+    const { XLSX } = _xlsx ? { XLSX: _xlsx } : await loadXlsx();
+    const cleanRows = sanitize ? sanitizeSpreadsheetRows(rows) : rows;
+    const worksheet = XLSX.utils.json_to_sheet(cleanRows, sheetOptions);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, String(sheetName).slice(0, 31) || 'Datos');
     XLSX.writeFile(workbook, fileName);

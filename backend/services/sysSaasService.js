@@ -715,6 +715,30 @@ async function getAndelsaVentasPorProducto({ startDate = null, endDate = null, l
     }
 }
 
+function buildAndelsaCarteraSql(columnAlias = 'total_cartera') {
+    return `
+        SELECT 
+            COALESCE(SUM(s.total_facturado), 0.0) - COALESCE(SUM(p.total_pagado), 0.0) AS ${columnAlias}
+        FROM customers c
+        LEFT JOIN (
+            SELECT customer_id, SUM(total_pagar) AS total_facturado
+            FROM sales_headers
+            WHERE company_id = ?
+              AND (condicion_operacion = 2 OR payment_condition LIKE '%credito%')
+              AND (estado = 'emitido' OR estado IS NULL)
+            GROUP BY customer_id
+        ) s ON c.id = s.customer_id
+        LEFT JOIN (
+            SELECT customer_id, SUM(monto) AS total_pagado
+            FROM customer_payments
+            WHERE company_id = ?
+            GROUP BY customer_id
+        ) p ON c.id = p.customer_id
+        WHERE c.company_id = ?
+          AND (c.es_credito = 1 OR s.customer_id IS NOT NULL)
+    `;
+}
+
 /**
  * 5. getAndelsaCuentasPorCobrar
  * Consulta clientes de Andelsa con saldo pendiente en facturas de crédito no liquidadas.
@@ -762,24 +786,9 @@ async function getAndelsaCuentasPorCobrar({ limit = 10 } = {}) {
 
         const [rows] = await withRetry(() => db.query(querySql, [ANDELSA_COMPANY_ID, ANDELSA_COMPANY_ID, lim]));
 
-        // Total cartera global
-        const sumSql = `
-            SELECT 
-                COALESCE(SUM(s.total_pagar), 0.0) - COALESCE(SUM(p.total_pagado), 0.0) AS total_cartera
-            FROM customers c
-            LEFT JOIN sales_headers s ON c.id = s.customer_id 
-                AND (s.condicion_operacion = 2 OR s.payment_condition LIKE '%credito%') 
-                AND (s.estado = 'emitido' OR s.estado IS NULL)
-            LEFT JOIN (
-                SELECT customer_id, SUM(monto) AS total_pagado
-                FROM customer_payments
-                WHERE company_id = ?
-                GROUP BY customer_id
-            ) p ON c.id = p.customer_id
-            WHERE c.company_id = ?
-              AND (c.es_credito = 1 OR s.id IS NOT NULL)
-        `;
-        const [sumRows] = await withRetry(() => db.query(sumSql, [ANDELSA_COMPANY_ID, ANDELSA_COMPANY_ID])).catch(() => [[]]);
+        // Total cartera global (preagregado por customer_id para evitar multiplicación cartesiana)
+        const sumSql = buildAndelsaCarteraSql('total_cartera');
+        const [sumRows] = await withRetry(() => db.query(sumSql, [ANDELSA_COMPANY_ID, ANDELSA_COMPANY_ID, ANDELSA_COMPANY_ID])).catch(() => [[]]);
 
         const totalCartera = parseFloat(Number(sumRows?.[0]?.total_cartera || rows.reduce((acc, r) => acc + Number(r.saldo_pendiente || 0), 0)).toFixed(2));
 
@@ -883,24 +892,9 @@ async function getAndelsaFinanzasResumen({ startDate = null, endDate = null } = 
         const [invRows] = await withRetry(() => db.query(invSql, [ANDELSA_COMPANY_ID]));
         const valorInventario = parseFloat(Number(invRows[0]?.valor_inventario_usd || 0).toFixed(2));
 
-        // 4. Cartera por cobrar
-        const cxcSql = `
-            SELECT 
-                COALESCE(SUM(s.total_pagar), 0.0) - COALESCE(SUM(p.total_pagado), 0.0) AS cartera_por_cobrar
-            FROM customers c
-            LEFT JOIN sales_headers s ON c.id = s.customer_id 
-                AND (s.condicion_operacion = 2 OR s.payment_condition LIKE '%credito%') 
-                AND (s.estado = 'emitido' OR s.estado IS NULL)
-            LEFT JOIN (
-                SELECT customer_id, SUM(monto) AS total_pagado
-                FROM customer_payments
-                WHERE company_id = ?
-                GROUP BY customer_id
-            ) p ON c.id = p.customer_id
-            WHERE c.company_id = ?
-              AND (c.es_credito = 1 OR s.id IS NOT NULL)
-        `;
-        const [cxcRows] = await withRetry(() => db.query(cxcSql, [ANDELSA_COMPANY_ID, ANDELSA_COMPANY_ID]));
+        // 4. Cartera por cobrar (preagregado por customer_id para evitar multiplicación cartesiana)
+        const cxcSql = buildAndelsaCarteraSql('cartera_por_cobrar');
+        const [cxcRows] = await withRetry(() => db.query(cxcSql, [ANDELSA_COMPANY_ID, ANDELSA_COMPANY_ID, ANDELSA_COMPANY_ID]));
         const carteraPorCobrar = parseFloat(Number(cxcRows[0]?.cartera_por_cobrar || 0).toFixed(2));
 
         // 5. Total de clientes registrados / activos

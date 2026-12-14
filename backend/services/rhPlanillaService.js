@@ -1,5 +1,7 @@
 const PDFDocument = require('pdfkit');
-const { getAccountingDb, withRetry } = require('../db');
+const dbModule = require('../db');
+const getAccountingDb = (...args) => dbModule.getAccountingDb(...args);
+const withRetry = (...args) => dbModule.withRetry(...args);
 const { numberToWords } = require('../utils/numberToWords');
 const { getElSalvadorTodayYMD } = require('../utils/dateSv');
 const {
@@ -671,6 +673,25 @@ const getPlanillaDetalle = async ({ companyId, anio, mes, quincena, branchIds = 
     };
 };
 
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+const hasFormulaPrefix = (value) => {
+    const raw = String(value ?? '');
+    const trimmed = raw.trim();
+    return FORMULA_PREFIX_RE.test(raw) || FORMULA_PREFIX_RE.test(trimmed);
+};
+
+const sanitizeSpreadsheetCell = (value, { isTsv = false } = {}) => {
+    const rawNoEndSpace = String(value ?? '').replace(/[\r\n]+/g, ' ').replace(/[ ]+$/g, '');
+    const trimmed = rawNoEndSpace.trim();
+    if (!trimmed) return '';
+    if (FORMULA_PREFIX_RE.test(rawNoEndSpace) || FORMULA_PREFIX_RE.test(trimmed)) {
+        const safeBody = isTsv ? rawNoEndSpace.replace(/\t+/g, ' ') : rawNoEndSpace;
+        return `'${safeBody}`;
+    }
+    return isTsv ? trimmed.replace(/\t+/g, ' ') : trimmed;
+};
+
 /**
  * Exportar archivo bancario (CSV o TXT)
  */
@@ -681,19 +702,24 @@ const exportBancario = async ({ companyId, anio, mes, quincena, branchIds = [], 
         throw new Error('No se encontraron registros para el período y filtros seleccionados');
     }
 
-    // CSV: UTF-8 BOM, sep=,, cuenta entre ="...", monto, nombre completo
+    // CSV: UTF-8 BOM, sep=,, cuenta entre ="..." (o sanitizada si hay prefijo de fórmula), monto, nombre completo
     const csvRows = empleados.map(r => {
-        const nombre = `${r.empleado_nombres || ''} ${r.empleado_apellidos || ''}`.trim().replace(/"/g, '""');
-        const cuenta = r.cuenta_planillera || '';
+        const nombreRaw = `${r.empleado_nombres || ''} ${r.empleado_apellidos || ''}`;
+        const cuentaRaw = r.cuenta_planillera || '';
+        const nombre = sanitizeSpreadsheetCell(nombreRaw).replace(/"/g, '""');
+        const cuentaSafe = sanitizeSpreadsheetCell(cuentaRaw).replace(/"/g, '""');
+        const cuentaCsv = hasFormulaPrefix(cuentaRaw) ? `"${cuentaSafe}"` : `="${cuentaSafe}"`;
         const monto = parseFloat(r.monto_recibir || 0).toFixed(2);
-        return `="${cuenta}",${monto},"${nombre}"`;
+        return `${cuentaCsv},${monto},"${nombre}"`;
     });
     const csvContent = '\uFEFFsep=,\n' + csvRows.join('\n');
 
     // TXT: separado por tabulaciones (cuenta\tmonto\tnombre)
     const txtRows = empleados.map(r => {
-        const nombre = `${r.empleado_nombres || ''} ${r.empleado_apellidos || ''}`.trim();
-        const cuenta = r.cuenta_planillera || '';
+        const nombreRaw = `${r.empleado_nombres || ''} ${r.empleado_apellidos || ''}`;
+        const cuentaRaw = r.cuenta_planillera || '';
+        const nombre = sanitizeSpreadsheetCell(nombreRaw, { isTsv: true });
+        const cuenta = sanitizeSpreadsheetCell(cuentaRaw, { isTsv: true });
         const monto = parseFloat(r.monto_recibir || 0).toFixed(2);
         return `${cuenta}\t${monto}\t${nombre}`;
     });
@@ -1593,7 +1619,7 @@ const anularPagoPlanilla = async ({ pagoId, io }) => {
 
     // 1. Consultar el pago y verificar si el movimiento ya fue conciliado
     const [pagoRows] = await withRetry(() => adminDb.query(`
-        SELECT p.*, m.fecha_aplicado
+        SELECT p.*, m.fecha_aplicado, m.created_at as movimiento_created_at
         FROM rh_planilla_pagos p
         LEFT JOIN movimientos_bancarios m ON p.movimiento_bancario_id = m.id AND m.deleted_at IS NULL
         WHERE p.id = ?
@@ -1603,6 +1629,7 @@ const anularPagoPlanilla = async ({ pagoId, io }) => {
         throw new Error('Registro de pago no encontrado');
     }
     const pago = pagoRows[0];
+    let movCreatedAt = pago.movimiento_created_at || null;
 
     if (pago.fecha_aplicado) {
         throw new Error(
@@ -1616,10 +1643,13 @@ const anularPagoPlanilla = async ({ pagoId, io }) => {
     await withTransaction(async (conn) => {
         if (pago.movimiento_bancario_id) {
             const [movLock] = await conn.query(
-                'SELECT id, cuenta_bancaria_id, fecha, fecha_aplicado, es_contabilizado, monto, documento, concepto FROM movimientos_bancarios WHERE id = ? FOR UPDATE',
+                'SELECT id, cuenta_bancaria_id, fecha, fecha_aplicado, es_contabilizado, monto, documento, concepto, created_at FROM movimientos_bancarios WHERE id = ? FOR UPDATE',
                 [pago.movimiento_bancario_id]
             );
             const movRow = movLock?.[0];
+            if (movRow?.created_at) {
+                movCreatedAt = movRow.created_at;
+            }
             if (movRow && movRow.fecha_aplicado) {
                 throw new Error(
                     `No se puede anular este pago porque el movimiento bancario (#${pago.movimiento_bancario_id}) ` +
@@ -1679,19 +1709,66 @@ const anularPagoPlanilla = async ({ pagoId, io }) => {
             ));
             if (emps.length > 0) {
                 const empIds = emps.map(e => e.empleado_id);
-                // Solo revertir descuentos activos o cerrados por este mismo pago (NUNCA resucitar préstamos históricos ya saldados)
-                await withRetry(() => saasDb.query(`
-                    UPDATE rh_empleado_descuentos
-                    SET cuotas_restantes = cuotas_restantes + 1,
-                        activo = 1
-                    WHERE company_id = ?
-                      AND empleado_id IN (?)
-                      AND (quincena = 'ambas' OR quincena = ?)
-                      AND (
-                          activo = 1
-                          OR (activo = 0 AND cuotas_restantes = 0 AND updated_at >= DATE_SUB(COALESCE(?, NOW()), INTERVAL 1 HOUR))
-                      )
-                `, [pago.company_id, empIds, pago.quincena, pago.created_at || null]));
+                // Solo revertir descuentos activos o cerrados por este mismo pago (NUNCA resucitar préstamos históricos ya saldados).
+                // Priorizar movimiento_bancario_id exacto registrado en rh_planilla_pagos cuando está disponible;
+                // si la tabla SaaS no expone movimiento_bancario_id o éste es nulo, usar ventana acotada al timestamp exacto del movimiento/pago.
+                let revertedByMovId = false;
+                if (pago.movimiento_bancario_id) {
+                    try {
+                        const [movCol] = await withRetry(() => saasDb.query(
+                            "SHOW COLUMNS FROM rh_empleado_descuentos LIKE 'movimiento_bancario_id'"
+                        ));
+                        if (Array.isArray(movCol) && movCol.length > 0) {
+                            await withRetry(() => saasDb.query(`
+                                UPDATE rh_empleado_descuentos
+                                SET cuotas_restantes = cuotas_restantes + 1,
+                                    activo = 1
+                                WHERE company_id = ?
+                                  AND empleado_id IN (?)
+                                  AND (quincena = 'ambas' OR quincena = ?)
+                                  AND (
+                                      activo = 1
+                                      OR (activo = 0 AND cuotas_restantes = 0 AND movimiento_bancario_id = ?)
+                                  )
+                            `, [pago.company_id, empIds, pago.quincena, pago.movimiento_bancario_id]));
+                            revertedByMovId = true;
+                        }
+                    } catch (_colErr) {
+                        // Fallback seguro por timestamp acotado
+                    }
+                }
+
+                if (!revertedByMovId) {
+                    const anchorTs = (pago.movimiento_bancario_id ? movCreatedAt : null) || pago.created_at || null;
+                    if (anchorTs) {
+                        await withRetry(() => saasDb.query(`
+                            UPDATE rh_empleado_descuentos
+                            SET cuotas_restantes = cuotas_restantes + 1,
+                                activo = 1
+                            WHERE company_id = ?
+                              AND empleado_id IN (?)
+                              AND (quincena = 'ambas' OR quincena = ?)
+                              AND (
+                                  activo = 1
+                                  OR (
+                                      activo = 0
+                                      AND cuotas_restantes = 0
+                                      AND updated_at BETWEEN DATE_SUB(?, INTERVAL 5 MINUTE) AND DATE_ADD(?, INTERVAL 5 MINUTE)
+                                  )
+                              )
+                        `, [pago.company_id, empIds, pago.quincena, anchorTs, anchorTs]));
+                    } else {
+                        await withRetry(() => saasDb.query(`
+                            UPDATE rh_empleado_descuentos
+                            SET cuotas_restantes = cuotas_restantes + 1,
+                                activo = 1
+                            WHERE company_id = ?
+                              AND empleado_id IN (?)
+                              AND (quincena = 'ambas' OR quincena = ?)
+                              AND activo = 1
+                        `, [pago.company_id, empIds, pago.quincena]));
+                    }
+                }
             }
         } catch (e) {
             // ignore

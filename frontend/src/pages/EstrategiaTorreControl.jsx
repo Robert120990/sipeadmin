@@ -218,7 +218,11 @@ export default function EstrategiaTorreControl() {
 
         const directId = compromiso.vencimiento_id || compromiso.id || compromiso.recordatorio_vencimiento_id;
         if (directId) {
-            return { id: directId, forma_pago: compromiso.forma_pago || 'TRANSFERENCIA' };
+            return {
+                id: directId,
+                forma_pago: compromiso.forma_pago || 'TRANSFERENCIA',
+                saldo_pendiente: compromiso.saldo_pendiente ?? compromiso.monto
+            };
         }
 
         const list = Array.isArray(recordatoriosPendientes) ? recordatoriosPendientes : [];
@@ -246,7 +250,8 @@ export default function EstrategiaTorreControl() {
 
         return {
             id: exactAmount.id,
-            forma_pago: exactAmount.forma_pago || exactAmount.observacion || 'TRANSFERENCIA'
+            forma_pago: exactAmount.forma_pago || exactAmount.observacion || 'TRANSFERENCIA',
+            saldo_pendiente: exactAmount.saldo_pendiente ?? exactAmount.monto
         };
     }, [recordatoriosPendientes]);
 
@@ -305,16 +310,25 @@ export default function EstrategiaTorreControl() {
             addToast('No se pudo identificar el ID del vencimiento para marcar como pagado.', 'warning');
             return;
         }
+        const montoPago = Math.round(
+            (Number(compromiso.saldo_pendiente ?? target.saldo_pendiente ?? compromiso.monto ?? 0) || 0) * 100
+        ) / 100;
+        if (!Number.isFinite(montoPago) || montoPago <= 0) {
+            addToast('El saldo pendiente del compromiso debe ser mayor a $0.00.', 'warning');
+            return;
+        }
         const ok = await confirm(
-            `¿Confirmas marcar como pagado "${compromiso.descripcion}" por $${Number(compromiso.monto || 0).toLocaleString()}?`
+            `¿Confirmas marcar como pagado "${compromiso.descripcion}" por $${montoPago.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}?`
         );
         if (!ok) return;
 
         setPayingCompromisoKey(idxKey);
         try {
-            const res = await api.put(`/operaciones/recordatorios/pagar/${target.id}`, {
-                forma_pago: target.forma_pago || 'TRANSFERENCIA',
-                fecha_cancelacion: todayStr()
+            const res = await api.post(`/operaciones/recordatorios/vencimiento/${target.id}/abonos`, {
+                monto: montoPago,
+                fecha_pago: todayStr(),
+                metodo_pago: target.forma_pago || 'TRANSFERENCIA',
+                notas: 'Pagado desde Torre de Control'
             });
             addToast(res.data?.message || 'Pago registrado exitosamente', 'success');
             await fetchFlash(false);

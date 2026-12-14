@@ -337,7 +337,8 @@ const getFlashEjecutivo = async ({ skipAi = false, forceRefreshAi = false } = {}
             if (externalDb && typeof externalDb.query === 'function') {
                 const [cpRows] = await externalDb.query(`
                     SELECT a.id AS vencimiento_id, a.vencimiento AS fecha_vence,
-                           b.descripcion, b.monto, COALESCE(c.descripcion, '') AS ubicacion
+                           b.descripcion, b.monto, COALESCE(c.descripcion, '') AS ubicacion,
+                           COALESCE(NULLIF(TRIM(a.forma_pago), ''), NULLIF(TRIM(b.forma_pago), '')) AS forma_pago
                     FROM web_rc_recordatorios_vencimientos a
                     INNER JOIN web_rc_recordatorios b ON a.id_recordatorio = b.id
                     LEFT JOIN web_rc_ubicaciones c ON b.id_ubicacion = c.id
@@ -383,8 +384,11 @@ const getFlashEjecutivo = async ({ skipAi = false, forceRefreshAi = false } = {}
                         totalCompromisos48h += saldoPendiente;
                         compromisosProximos.push({
                             tipo: 'Control de Pagos',
+                            vencimiento_id: vid,
                             descripcion: `${row.descripcion || 'Pago fijo'}${row.ubicacion ? ` (${row.ubicacion})` : ''}`,
                             monto: Math.round(saldoPendiente),
+                            saldo_pendiente: Number(saldoPendiente.toFixed(2)),
+                            forma_pago: row.forma_pago ? String(row.forma_pago).trim() : null,
                             fecha: rawYmd,
                             vencido: rawYmd < todayStr
                         });
