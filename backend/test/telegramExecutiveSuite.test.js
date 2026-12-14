@@ -236,7 +236,20 @@ describe('Suite Ejecutiva Bot Telegram (4 Módulos)', () => {
         assert.strictEqual(matches[0].id, 501);
         assert.ok(matches[0].score >= 80);
 
-        const adminPerms = { isAdmin: false, control_pagos: true, saldos_banco: true, linkedUser: { id: 10, username: 'admin' } };
+        const adminPerms = {
+            isAdmin: false,
+            control_pagos: true,
+            saldos_banco: true,
+            sipePermissions: ['manage_recordatorios'],
+            linkedUser: { id: 10, username: 'admin' }
+        };
+        const bankOnlyPerms = {
+            isAdmin: false,
+            control_pagos: true,
+            saldos_banco: true,
+            sipePermissions: ['/dashboard/bancos/reportes/saldos-bancos'],
+            linkedUser: { id: 11, username: 'solo_bancos' }
+        };
         const noPerm = { isAdmin: false, control_pagos: false, saldos_banco: false };
 
         // Usuario sin permiso no recibe borrador
@@ -251,6 +264,19 @@ describe('Suite Ejecutiva Bot Telegram (4 Módulos)', () => {
             analysis
         });
         assert.strictEqual(deniedDraft.draftId, null);
+
+        // Usuario con solo saldos_banco (sin manage_recordatorios ni admin) NO puede preparar pagos OCR
+        const bankOnlyDraft = await prepareReceiptPaymentDraft({
+            db,
+            externalDb,
+            user: { telegram_user_id: SYNTH_UNAUTH_ID },
+            effectivePerms: bankOnlyPerms,
+            fileBuffer: TINY_PNG_BUFFER,
+            mimeType: 'image/png',
+            fileName: 'comp.png',
+            analysis
+        });
+        assert.strictEqual(bankOnlyDraft.draftId, null);
 
         // Usuario autorizado obtiene borrador y botones
         const draftRes = await prepareReceiptPaymentDraft({
@@ -270,6 +296,17 @@ describe('Suite Ejecutiva Bot Telegram (4 Módulos)', () => {
 
         // Aislamiento por dueño: otro usuario no puede aplicar este borrador
         const draft = pendingReceiptPayments.get(draftRes.draftId);
+        const bankOnlyApplyRes = await applyReceiptDraftToVencimiento({
+            db,
+            externalDb,
+            draft,
+            vencimientoId: 501,
+            tgUser: { telegram_user_id: SYNTH_OWNER_ID },
+            effPerms: bankOnlyPerms
+        });
+        assert.strictEqual(bankOnlyApplyRes.ok, false);
+        assert.strictEqual(bankOnlyApplyRes.status, 'forbidden');
+
         const notOwnerRes = await applyReceiptDraftToVencimiento({
             db,
             externalDb,
@@ -794,6 +831,8 @@ describe('Suite Ejecutiva Bot Telegram (4 Módulos)', () => {
         assert.strictEqual(canUserApproveFinancialOp({ isAdmin: true }), true);
         assert.strictEqual(canUserApproveFinancialOp({ isAdmin: false, linkedUser: { role_name: 'Gerencia' } }), true);
         assert.strictEqual(canUserApproveFinancialOp({ isAdmin: false, linkedUser: { role_name: 'Vendedor' }, sipePermissions: [] }), false);
+        assert.strictEqual(canUserApproveFinancialOp({ isAdmin: false, linkedUser: { role_name: 'Soporte' }, sipePermissions: ['manage_telegram', '/dashboard/seguridad/telegram'] }), false);
+        assert.strictEqual(canUserApproveFinancialOp({ isAdmin: false, linkedUser: { role_name: 'Finanzas' }, sipePermissions: ['approve_financial_ops'] }), true);
 
         const approverMsgs = [];
         const createdApr = await createAndNotifyApprovalRequest({

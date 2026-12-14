@@ -1079,18 +1079,20 @@ router.post('/send-test-message', authenticateToken, requirePermission(telegramP
 const authenticateN8nOrAdmin = (req, res, next) => {
     const apiKey = req.headers['x-api-key'] || req.headers['x-n8n-key'] || req.headers['x-n8n-token'];
     const validKeys = [
-        process.env.N8N_API_KEY,
-        process.env.INTERNAL_API_KEY,
         process.env.TELEGRAM_API_KEY,
-        process.env.TELEGRAM_BROADCAST_KEY
+        process.env.TELEGRAM_BROADCAST_KEY,
+        process.env.N8N_API_KEY,
+        process.env.INTERNAL_API_KEY
     ].filter(Boolean);
 
     if (apiKey && validKeys.some(k => safeCompareSecret(String(apiKey), String(k)))) {
         req.user = {
             id: 0,
             username: 'n8n-orchestrator',
-            role_name: 'Administrator',
-            role_id: 1,
+            role_name: 'TelegramAutomation',
+            role_id: 0,
+            isApiKey: true,
+            apiKeyScope: 'telegram_automation',
             permissions: telegramPerms
         };
         return next();

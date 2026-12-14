@@ -71,9 +71,13 @@ const safeCompareKeys = (a, b) => {
     return crypto.timingSafeEqual(bufA, bufB);
 };
 
+const hasAiGatewayScope = (user) => Boolean(
+    user && user.isApiKey === true && (!user.apiKeyScope || user.apiKeyScope === 'ai_gateway')
+);
+
 const userHasAnyPerm = (user, allowedPerms = []) => {
     if (!user) return false;
-    if (user.isApiKey || isAdminUser(user)) return true;
+    if (hasAiGatewayScope(user) || isAdminUser(user)) return true;
     const perms = Array.isArray(user.permissions) ? user.permissions : [];
     return allowedPerms.some(p => perms.includes(p));
 };
@@ -98,13 +102,11 @@ const PERMS_CHEQUERA = [
     '/dashboard/estrategia/torre-control'
 ];
 const PERMS_ANDELSA = [
-    '/dashboard/consultas/ia-asistente',
     'view_direccion_estrategica',
     '/dashboard/estrategia/torre-control',
     '/dashboard/estrategia/rentabilidad'
 ];
 const PERMS_VENTAS_OPERACIONES = [
-    '/dashboard/consultas/ia-asistente',
     'view_direccion_estrategica',
     '/dashboard/estrategia/torre-control',
     '/dashboard/consultas/estaciones/ventas',
@@ -113,7 +115,6 @@ const PERMS_VENTAS_OPERACIONES = [
     '/dashboard/operaciones/energia-solar'
 ];
 const PERMS_PRECIOS_COMPETENCIA = [
-    '/dashboard/consultas/ia-asistente',
     'manage_precios_competencia',
     '/dashboard/consultas/estaciones/precios-competencia',
     '/dashboard/consultas/estaciones/precios',
@@ -132,20 +133,20 @@ const authenticateAiRequest = (req, res, next) => {
     const apiKey = req.headers?.['x-api-key'] || req.headers?.['X-API-Key'];
     const validKeys = [
         process.env.AI_GATEWAY_KEY,
-        process.env.PORTAL_SYNC_API_KEY,
-        process.env.INTERNAL_API_KEY,
         process.env.N8N_API_KEY,
-        process.env.NODE_ENV !== 'production' ? 'sipe-ai-gateway-2026' : null
+        process.env.INTERNAL_API_KEY,
+        process.env.NODE_ENV === 'test' ? 'sipe-ai-gateway-2026' : null
     ].filter(Boolean);
 
     if (apiKey && validKeys.some(k => safeCompareKeys(String(apiKey), String(k)))) {
         req.user = {
             id: 0,
             username: 'ai-gateway-agent',
-            role_name: 'Administrator',
-            role: 'Administrator',
-            role_id: 1,
-            isApiKey: true
+            role_name: 'ServiceAgent',
+            role: 'ServiceAgent',
+            role_id: 0,
+            isApiKey: true,
+            apiKeyScope: 'ai_gateway'
         };
         return next();
     }
@@ -891,7 +892,7 @@ const requireSchemaContextPerm = (req, res, next) => {
     if (!req.user) {
         return res.status(401).json({ message: 'No autenticado.' });
     }
-    if (req.user.isApiKey || isAdminUser(req.user)) {
+    if (hasAiGatewayScope(req.user) || isAdminUser(req.user)) {
         return next();
     }
     const perms = Array.isArray(req.user.permissions) ? req.user.permissions : [];
@@ -1123,16 +1124,21 @@ const handleSolarAndelsaDashboard = async (req, res) => {
     }
 };
 
+const solarAndelsaPerms = [
+    '/dashboard/consultas/ia-asistente',
+    '/dashboard/estrategia/torre-control',
+    'view_direccion_estrategica',
+    '/dashboard/consultas/estaciones/ventas',
+    '/dashboard/operaciones/energia-solar'
+];
+
 router.get(
     '/solar-andelsa/dashboard',
     authenticateToken,
-    requirePermission([
-        '/dashboard/consultas/ia-asistente',
-        '/dashboard/estrategia/torre-control',
-        'view_direccion_estrategica',
-        '/dashboard/consultas/estaciones/ventas',
-        '/dashboard/operaciones/energia-solar'
-    ]),
+    (req, res, next) => {
+        if (hasAiGatewayScope(req.user)) return next();
+        return requirePermission(solarAndelsaPerms)(req, res, next);
+    },
     handleSolarAndelsaDashboard
 );
 
@@ -1350,5 +1356,9 @@ router.handleSchemaContext = handleSchemaContext;
 router.handleWebhooksTrigger = handleWebhooksTrigger;
 router.handleSolarAndelsaDashboard = handleSolarAndelsaDashboard;
 router.handleAgentsControlCenter = handleAgentsControlCenter;
+router.requireSchemaContextPerm = requireSchemaContextPerm;
+router.PERMS_ANDELSA = PERMS_ANDELSA;
+router.PERMS_VENTAS_OPERACIONES = PERMS_VENTAS_OPERACIONES;
+router.PERMS_PRECIOS_COMPETENCIA = PERMS_PRECIOS_COMPETENCIA;
 
 module.exports = router;

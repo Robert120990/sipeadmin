@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const dbModule = require('../db');
 const getDb = (...args) => dbModule.getDb(...args);
 const getExternalDb = (...args) => dbModule.getExternalDb(...args);
@@ -22,6 +23,45 @@ const {
 } = require('./telegramTransportService');
 
 const getSvToday = () => getElSalvadorNowSql().slice(0, 10);
+
+const CONTROL_PAGOS_CONFIRM_TTL_MS = 5 * 60 * 1000;
+const MAX_CONTROL_PAGOS_CONFIRMATIONS = 200;
+const pendingControlPagosConfirmations = new Map();
+
+/**
+ * Purga confirmaciones de pago expiradas o excedentes en memoria.
+ */
+function prunePendingControlPagosConfirmations(maxEntries = MAX_CONTROL_PAGOS_CONFIRMATIONS, nowMs = Date.now()) {
+    let removed = 0;
+    for (const [key, entry] of pendingControlPagosConfirmations.entries()) {
+        const exp = entry && typeof entry === 'object' ? Number(entry.expiresAt || 0) : 0;
+        if (exp <= nowMs) {
+            pendingControlPagosConfirmations.delete(key);
+            removed += 1;
+        }
+    }
+    const cap = Math.max(0, Number(maxEntries) || 0);
+    while (pendingControlPagosConfirmations.size > cap) {
+        const oldestKey = pendingControlPagosConfirmations.keys().next().value;
+        if (oldestKey === undefined) break;
+        pendingControlPagosConfirmations.delete(oldestKey);
+        removed += 1;
+    }
+    return removed;
+}
+
+function clearPendingControlPagosConfirmations(ownerTelegramUserId = null) {
+    if (!ownerTelegramUserId) {
+        pendingControlPagosConfirmations.clear();
+        return;
+    }
+    const ownerStr = String(ownerTelegramUserId);
+    for (const [key, entry] of pendingControlPagosConfirmations.entries()) {
+        if (String(entry?.ownerTelegramUserId || '') === ownerStr) {
+            pendingControlPagosConfirmations.delete(key);
+        }
+    }
+}
 
 /**
  * CONTROL DE PAGOS ENRIQUECIDO (externalDb solo lectura + abonos/meta de db_sipe_admin)
@@ -672,9 +712,9 @@ async function markControlPagoAsPaidFromTelegram({
 
 /**
  * Procesa el flujo seguro de 2 pasos para marcar como pagado un vencimiento en Control de Pagos:
- * - tg_pago:pay:<id> -> valida permiso y pide confirmación inline
- * - tg_pago:payok:<id> -> re-valida permiso, ejecuta liquidación atómica y responde HTML
- * - tg_pago:cancel:<id> -> cancela operación sin cambios
+ * - tg_pago:pay:<id> -> valida permiso y pide confirmación inline con confirmId criptográfico one-time
+ * - tg_pago:payok:<confirmId> -> valida token vigente/dueño/permiso, consume one-time y liquida atómicamente
+ * - tg_pago:cancel:<confirmId> -> valida token vigente/dueño, consume one-time y cancela sin cambios
  */
 async function handleControlPagosPayCallback({
     db,
@@ -701,41 +741,35 @@ async function handleControlPagosPayCallback({
     const messageId = cq.message?.message_id;
     const parts = data.split(':');
     const action = parts[1];
-    const venId = parseInt(parts[2], 10);
-
-    if (action === 'cancel') {
-        await answerFn(cq.id, '❌ Pago cancelado');
-        if (chatId && messageId) {
-            await editMarkupFn(chatId, messageId, {
-                inline_keyboard: [[{ text: '❌ Operación cancelada', callback_data: 'noop' }]]
-            });
-        }
-        if (chatId) {
-            await sendFn(chatId, '👌 Operación cancelada. No se realizaron cambios en Control de Pagos.');
-        }
-        return true;
-    }
-
-    if (!Number.isInteger(venId) || venId <= 0) {
-        await answerFn(cq.id, '⚠️ Vencimiento inválido.');
-        return true;
-    }
-
-    if (!canUserManageControlPagos(effPerms)) {
-        await answerFn(cq.id, '⛔ Sin permiso (403) para marcar pagos en Control de Pagos.');
-        if (chatId) {
-            await sendFn(
-                chatId,
-                '⛔ <b>Permiso denegado (403)</b>\nNo tienes permiso (<code>manage_recordatorios</code> o Administrador) para marcar vencimientos como pagados.'
-            );
-        }
-        return true;
-    }
+    const tokenOrId = String(parts[2] || '').trim();
 
     const dbConn = db !== undefined ? db : getDb();
     const extConn = externalDb !== undefined ? externalDb : await getExternalDb().catch(() => null);
 
     if (action === 'pay') {
+        const venId = /^\d+$/.test(tokenOrId) ? parseInt(tokenOrId, 10) : 0;
+        if (!Number.isInteger(venId) || venId <= 0) {
+            await answerFn(cq.id, '⚠️ Vencimiento inválido.');
+            return true;
+        }
+
+        if (!canUserManageControlPagos(effPerms)) {
+            await answerFn(cq.id, '⛔ Sin permiso (403) para marcar pagos en Control de Pagos.');
+            if (chatId) {
+                await sendFn(
+                    chatId,
+                    '⛔ <b>Permiso denegado (403)</b>\nNo tienes permiso (<code>manage_recordatorios</code> o Administrador) para marcar vencimientos como pagados.'
+                );
+            }
+            return true;
+        }
+
+        const ownerTelegramUserId = String(tgUser?.telegram_user_id || '').trim();
+        if (!ownerTelegramUserId) {
+            await answerFn(cq.id, '⛔ No fue posible identificar al usuario de Telegram.');
+            return true;
+        }
+
         if (!extConn) {
             await answerFn(cq.id, '⚠️ Base de datos externa no disponible.');
             return true;
@@ -779,6 +813,15 @@ async function handleControlPagosPayCallback({
             return true;
         }
 
+        const confirmId = crypto.randomBytes(5).toString('hex');
+        prunePendingControlPagosConfirmations(MAX_CONTROL_PAGOS_CONFIRMATIONS - 1);
+        pendingControlPagosConfirmations.set(confirmId, {
+            confirmId,
+            vencimientoId: venId,
+            ownerTelegramUserId,
+            expiresAt: Date.now() + CONTROL_PAGOS_CONFIRM_TTL_MS
+        });
+
         await answerFn(cq.id, 'Confirma el pago para continuar');
         if (chatId) {
             const confirmHtml =
@@ -793,15 +836,80 @@ async function handleControlPagosPayCallback({
 
             await sendFn(chatId, confirmHtml, {
                 inline_keyboard: [[
-                    { text: '✅ Confirmar Pago', callback_data: `tg_pago:payok:${venId}` },
-                    { text: '❌ Cancelar', callback_data: `tg_pago:cancel:${venId}` }
+                    { text: '✅ Confirmar Pago', callback_data: `tg_pago:payok:${confirmId}` },
+                    { text: '❌ Cancelar', callback_data: `tg_pago:cancel:${confirmId}` }
                 ]]
             });
         }
         return true;
     }
 
-    if (action === 'payok') {
+    if (action === 'payok' || action === 'cancel') {
+        if (action === 'payok' && !canUserManageControlPagos(effPerms)) {
+            await answerFn(cq.id, '⛔ Sin permiso (403) para marcar pagos en Control de Pagos.');
+            if (chatId) {
+                await sendFn(
+                    chatId,
+                    '⛔ <b>Permiso denegado (403)</b>\nNo tienes permiso (<code>manage_recordatorios</code> o Administrador) para marcar vencimientos como pagados.'
+                );
+            }
+            return true;
+        }
+
+        const isValidTokenFormat = /^[0-9a-f]{10}$/i.test(tokenOrId);
+        const pending = isValidTokenFormat ? pendingControlPagosConfirmations.get(tokenOrId) : null;
+        if (!pending) {
+            await answerFn(cq.id, '⌛ Confirmación inválida, expirada o ya utilizada.');
+            if (chatId) {
+                await sendFn(chatId, '⌛ Esta solicitud de confirmación no es válida, expiró o ya fue utilizada. Pulsa <b>✅ Marcar Pagado</b> nuevamente.');
+            }
+            return true;
+        }
+
+        if (Number(pending.expiresAt || 0) <= Date.now()) {
+            pendingControlPagosConfirmations.delete(tokenOrId);
+            await answerFn(cq.id, '⌛ Confirmación expirada. Inicia nuevamente.');
+            if (chatId && messageId) {
+                await editMarkupFn(chatId, messageId, { inline_keyboard: [] });
+            }
+            if (chatId) {
+                await sendFn(chatId, '⌛ Esta confirmación expiró. Pulsa <b>✅ Marcar Pagado</b> nuevamente para generar una nueva.');
+            }
+            return true;
+        }
+
+        const actorTgUserId = String(tgUser?.telegram_user_id || '').trim();
+        if (!actorTgUserId || String(pending.ownerTelegramUserId || '') !== actorTgUserId) {
+            await answerFn(cq.id, '⛔ Solo el usuario que inició la confirmación puede usarla.');
+            if (chatId) {
+                await sendFn(chatId, '⛔ <b>Acción rechazada</b>\nSolo el usuario que inició la confirmación puede completarla o cancelarla.');
+            }
+            return true;
+        }
+
+        const venId = parseInt(pending.vencimientoId, 10);
+        if (!Number.isInteger(venId) || venId <= 0) {
+            pendingControlPagosConfirmations.delete(tokenOrId);
+            await answerFn(cq.id, '⚠️ Vencimiento inválido.');
+            return true;
+        }
+
+        // Consumo inmediato (one-time) antes de liquidar o cancelar
+        pendingControlPagosConfirmations.delete(tokenOrId);
+
+        if (action === 'cancel') {
+            await answerFn(cq.id, '❌ Pago cancelado');
+            if (chatId && messageId) {
+                await editMarkupFn(chatId, messageId, {
+                    inline_keyboard: [[{ text: '❌ Operación cancelada', callback_data: 'noop' }]]
+                });
+            }
+            if (chatId) {
+                await sendFn(chatId, '👌 Operación cancelada. No se realizaron cambios en Control de Pagos.');
+            }
+            return true;
+        }
+
         const result = await markControlPagoAsPaidFromTelegram({
             db: dbConn,
             externalDb: extConn,
@@ -999,6 +1107,9 @@ function getCumpleanosInlineMarkup(activeScope = 'semana') {
 }
 
 module.exports = {
+    pendingControlPagosConfirmations,
+    prunePendingControlPagosConfirmations,
+    clearPendingControlPagosConfirmations,
     parseControlPagosQuery,
     getControlPagosDetailedData,
     formatPaymentLineItem,

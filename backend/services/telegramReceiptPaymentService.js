@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const dbModule = require('../db');
 const recordatoriosPagosService = require('./recordatoriosPagosService');
+const { canUserManageControlPagos } = require('./telegramControlPagosAndBirthdaysService');
 const {
     escapeHtml,
     moneyFmt,
@@ -349,8 +350,7 @@ async function prepareReceiptPaymentDraft({
     analysis = {},
     caption = ''
 } = {}) {
-    const canControlPagos = Boolean(effectivePerms.control_pagos || effectivePerms.saldos_banco || effectivePerms.isAdmin);
-    if (!canControlPagos || !user?.telegram_user_id) {
+    if (!canUserManageControlPagos(effectivePerms) || !user?.telegram_user_id) {
         return { draftId: null, matches: [], sectionHtml: '', inlineMarkup: null };
     }
 
@@ -425,8 +425,7 @@ async function applyReceiptDraftToVencimiento({ db, externalDb, draft, vencimien
     if (!db || !externalDb) {
         return { ok: false, status: 'db_unavailable', message: 'Base de datos no disponible para registrar abono.' };
     }
-    const canControlPagos = Boolean(effPerms.control_pagos || effPerms.saldos_banco || effPerms.isAdmin);
-    if (!canControlPagos || effPerms.inactiveInSipe) {
+    if (!canUserManageControlPagos(effPerms)) {
         return { ok: false, status: 'forbidden', message: '⛔ No tienes permiso para aplicar abonos en Control de Pagos.' };
     }
     if (!draft) {

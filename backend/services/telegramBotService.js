@@ -1336,7 +1336,9 @@ const getUserEffectivePermissions = async (user) => {
                 // Fallback a GROUP_CONCAT en mocks de prueba
             }
         }
-        const isAdmin = Number(su.role_id) === 1 || su.role_name === 'Administrator' || su.role_name === 'Super Administrator' || permsList.includes('/dashboard/seguridad/telegram') || permsList.includes('manage_telegram');
+        const isAdmin = Number(su.role_id) === 1 ||
+            ['admin', 'administrator', 'administrador', 'super admin', 'superadmin', 'super administrador']
+                .includes(String(su.role_name || '').trim().toLowerCase());
 
         const hasVentas = isAdmin || permsList.includes('/dashboard/consultas/estaciones/ventas');
         const hasBancos = isAdmin || permsList.includes('/dashboard/bancos/reportes/saldos-bancos') || permsList.includes('/dashboard/bancos/cuentas') || permsList.includes('/dashboard/bancos/movimientos');

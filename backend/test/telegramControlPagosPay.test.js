@@ -287,17 +287,22 @@ describe('Control de Pagos Telegram: Acción Segura en 2 Pasos y Contratos Modul
         assert.match(sent[0].html, /CONFIRMAR PAGO EN CONTROL DE PAGOS/);
         assert.match(sent[0].html, /\$250\.00/);
         const buttons = sent[0].markup.inline_keyboard.flat();
-        assert.deepEqual(buttons.map(b => b.callback_data), ['tg_pago:payok:402', 'tg_pago:cancel:402']);
+        assert.strictEqual(buttons.length, 2);
+        const payokMatch = /^tg_pago:payok:([0-9a-f]{10})$/.exec(buttons[0].callback_data);
+        assert.ok(payokMatch, `Se esperaba token criptográfico de 10 hex chars, recibido: ${buttons[0].callback_data}`);
+        const confirmId = payokMatch[1];
+        assert.strictEqual(buttons[1].callback_data, `tg_pago:cancel:${confirmId}`);
         assert.strictEqual(buttons[0].text, '✅ Confirmar Pago');
         assert.strictEqual(buttons[1].text, '❌ Cancelar');
+        assert.ok(controlPagosService.pendingControlPagosConfirmations.has(confirmId));
         assert.strictEqual(db._state.abonoState.length, 1);
         assert.strictEqual(externalDb._state.venState[0].estado, 'P');
 
-        // Cancelar en paso 2
+        // Cancelar en paso 2 usando confirmId válido
         const hCancel = await controlPagosService.handleControlPagosPayCallback({
             db,
             externalDb,
-            cq: { id: 'cq_cancel_1', data: 'tg_pago:cancel:402', message: { chat: { id: 777001 }, message_id: 22 } },
+            cq: { id: 'cq_cancel_1', data: `tg_pago:cancel:${confirmId}`, message: { chat: { id: 777001 }, message_id: 22 } },
             tgUser: { telegram_user_id: '777001', first_name: 'Tesorería' },
             effPerms: managerPerms,
             transport
@@ -306,11 +311,13 @@ describe('Control de Pagos Telegram: Acción Segura en 2 Pasos y Contratos Modul
         assert.match(answers[1], /cancelado/i);
         assert.strictEqual(edited.length, 1);
         assert.match(sent[1].html, /Operación cancelada/i);
+        assert.strictEqual(controlPagosService.pendingControlPagosConfirmations.has(confirmId), false);
         assert.strictEqual(db._state.abonoState.length, 1);
         assert.strictEqual(externalDb._state.venState[0].estado, 'P');
     });
 
-    it('5. Paso 2 (tg_pago:payok:<id>) liquida atómicamente vía telegramBotService.handleCallbackQuery y previene doble pago', async () => {
+    it('5. Paso 2 (tg_pago:payok:<confirmId>) liquida atómicamente vía telegramBotService.handleCallbackQuery y previene reutilización/doble pago', async () => {
+        controlPagosService.clearPendingControlPagosConfirmations();
         const { db, externalDb } = createMockPagosDatabases({
             vencimientos: [
                 { id: 403, id_recordatorio: 30, vence: '2026-12-08', legacy_estado: 'P', estado: 'P', descripcion: 'Seguro Estación Poliedro', monto: 500, ubicacion: 'POLIEDRO', forma_pago: '' }
@@ -344,10 +351,26 @@ describe('Control de Pagos Telegram: Acción Segura en 2 Pasos y Contratos Modul
         };
 
         try {
+            // Paso 1 vía handleCallbackQuery para obtener confirmId criptográfico
+            await botService.handleCallbackQuery({
+                id: 'cq_pay_step1',
+                from: { id: 888001, username: 'gerente_pagos', first_name: 'Gerente' },
+                data: 'tg_pago:pay:403',
+                message: { chat: { id: 888001 }, message_id: 49 }
+            });
+
+            const step1Send = telegramCalls.find(c => String(c.url).includes('/sendMessage'));
+            assert.ok(step1Send, 'Paso 1 debe enviar tarjeta de confirmación');
+            const step1Btns = step1Send.payload.reply_markup.inline_keyboard.flat();
+            const confirmMatch = /^tg_pago:payok:([0-9a-f]{10})$/.exec(step1Btns[0].callback_data);
+            assert.ok(confirmMatch, 'Botón de confirmación debe usar token criptográfico one-time');
+            const confirmId = confirmMatch[1];
+
+            // Paso 2 con confirmId válido
             await botService.handleCallbackQuery({
                 id: 'cq_payok_1',
                 from: { id: 888001, username: 'gerente_pagos', first_name: 'Gerente' },
-                data: 'tg_pago:payok:403',
+                data: `tg_pago:payok:${confirmId}`,
                 message: { chat: { id: 888001 }, message_id: 50 }
             });
 
@@ -359,27 +382,147 @@ describe('Control de Pagos Telegram: Acción Segura en 2 Pasos y Contratos Modul
             assert.strictEqual(externalDb._state.venState[0].estado, 'C');
             assert.ok(externalDb._state.venState[0].fecha_cancelacion);
             assert.strictEqual(db._state.bitacoraLogs.length, 1);
+            assert.strictEqual(controlPagosService.pendingControlPagosConfirmations.has(confirmId), false);
 
-            const confirmSend = telegramCalls.find(c => String(c.url).includes('/sendMessage'));
+            const confirmSend = telegramCalls.filter(c => String(c.url).includes('/sendMessage')).pop();
             assert.ok(confirmSend, 'Debe enviar confirmación HTML en Telegram');
             assert.match(confirmSend.payload.text, /PAGO CONFIRMADO EN CONTROL DE PAGOS/);
             assert.match(confirmSend.payload.text, /\$500\.00/);
             assert.match(confirmSend.payload.text, /CANCELADO/);
 
-            // Segundo intento sobre el mismo vencimiento debe bloquear con 409 (sin duplicar abono)
+            // Reintento con el mismo confirmId (token reutilizado) debe ser rechazado sin duplicar abono
             await botService.handleCallbackQuery({
-                id: 'cq_payok_dup',
+                id: 'cq_payok_reuse',
                 from: { id: 888001, username: 'gerente_pagos', first_name: 'Gerente' },
-                data: 'tg_pago:payok:403',
+                data: `tg_pago:payok:${confirmId}`,
                 message: { chat: { id: 888001 }, message_id: 51 }
             });
             assert.strictEqual(db._state.abonoState.length, 1);
-            const dupAnswer = telegramCalls.filter(c => String(c.url).includes('/answerCallbackQuery')).pop();
-            assert.match(dupAnswer.payload.text, /pagado al 100%/i);
+            const reuseAnswer = telegramCalls.filter(c => String(c.url).includes('/answerCallbackQuery')).pop();
+            assert.match(reuseAnswer.payload.text, /inválida|expirada|utilizada/i);
         } finally {
             dbModule.getDb = origGetDb;
             dbModule.getExternalDb = origGetExternalDb;
             axios.post = origAxiosPost;
+            controlPagosService.clearPendingControlPagosConfirmations();
         }
+    });
+
+    it('6. Regresión seguridad (c): tg_pago:payok/cancel rechaza token numérico directo, falsificado, expirado, reutilizado y de otro telegram_user_id', async () => {
+        controlPagosService.clearPendingControlPagosConfirmations();
+        const { db, externalDb } = createMockPagosDatabases({
+            vencimientos: [
+                { id: 404, id_recordatorio: 40, vence: '2026-12-10', legacy_estado: 'P', estado: 'P', descripcion: 'Proveedor Combustible', monto: 900, ubicacion: 'MIRAFLORES', forma_pago: '' }
+            ]
+        });
+
+        const ownerPerms = {
+            isAdmin: false,
+            inactiveInSipe: false,
+            sipePermissions: ['manage_recordatorios'],
+            linkedUser: { id: 20, username: 'owner_pagos', nombre: 'Owner Pagos' }
+        };
+        const otherManagerPerms = {
+            isAdmin: false,
+            inactiveInSipe: false,
+            sipePermissions: ['manage_recordatorios'],
+            linkedUser: { id: 21, username: 'other_pagos', nombre: 'Otro Gestor' }
+        };
+
+        const answers = [];
+        const sent = [];
+        const transport = {
+            answerCallbackQuery: async (_id, text) => answers.push(text),
+            sendTelegramMessage: async (_cid, html, markup) => {
+                sent.push({ html, markup });
+                return { message_id: sent.length };
+            },
+            editMessageReplyMarkup: async () => {}
+        };
+
+        // 1) Token numérico directo (tg_pago:payok:404) y falsificado (tg_pago:payok:deadbeef00) deben rechazarse
+        await controlPagosService.handleControlPagosPayCallback({
+            db,
+            externalDb,
+            cq: { id: 'cq_direct', data: 'tg_pago:payok:404', message: { chat: { id: 910001 }, message_id: 1 } },
+            tgUser: { telegram_user_id: '910001', first_name: 'Owner' },
+            effPerms: ownerPerms,
+            transport
+        });
+        await controlPagosService.handleControlPagosPayCallback({
+            db,
+            externalDb,
+            cq: { id: 'cq_forged', data: 'tg_pago:payok:deadbeef00', message: { chat: { id: 910001 }, message_id: 2 } },
+            tgUser: { telegram_user_id: '910001', first_name: 'Owner' },
+            effPerms: ownerPerms,
+            transport
+        });
+        assert.match(answers[0], /inválida|expirada/i);
+        assert.match(answers[1], /inválida|expirada/i);
+        assert.strictEqual(db._state.abonoState.length, 0);
+
+        // 2) Generar confirmId válido en Paso 1
+        await controlPagosService.handleControlPagosPayCallback({
+            db,
+            externalDb,
+            cq: { id: 'cq_gen', data: 'tg_pago:pay:404', message: { chat: { id: 910001 }, message_id: 3 } },
+            tgUser: { telegram_user_id: '910001', first_name: 'Owner' },
+            effPerms: ownerPerms,
+            transport
+        });
+        const genMarkup = sent[sent.length - 1].markup.inline_keyboard.flat();
+        const confirmId = genMarkup[0].callback_data.split(':')[2];
+        assert.ok(controlPagosService.pendingControlPagosConfirmations.has(confirmId));
+
+        // 3) Otro telegram_user_id no puede confirmar ni cancelar el confirmId del dueño, y no lo consume
+        await controlPagosService.handleControlPagosPayCallback({
+            db,
+            externalDb,
+            cq: { id: 'cq_other_ok', data: `tg_pago:payok:${confirmId}`, message: { chat: { id: 910002 }, message_id: 4 } },
+            tgUser: { telegram_user_id: '910002', first_name: 'Intruso' },
+            effPerms: otherManagerPerms,
+            transport
+        });
+        await controlPagosService.handleControlPagosPayCallback({
+            db,
+            externalDb,
+            cq: { id: 'cq_other_cancel', data: `tg_pago:cancel:${confirmId}`, message: { chat: { id: 910002 }, message_id: 5 } },
+            tgUser: { telegram_user_id: '910002', first_name: 'Intruso' },
+            effPerms: otherManagerPerms,
+            transport
+        });
+        assert.match(answers[3], /Solo el usuario que inició/i);
+        assert.match(answers[4], /Solo el usuario que inició/i);
+        assert.ok(controlPagosService.pendingControlPagosConfirmations.has(confirmId), 'Token del dueño no debe ser consumido por otro usuario');
+        assert.strictEqual(db._state.abonoState.length, 0);
+
+        // 4) Token expirado debe rechazarse y limpiarse del Map
+        const entry = controlPagosService.pendingControlPagosConfirmations.get(confirmId);
+        entry.expiresAt = Date.now() - 1000;
+        await controlPagosService.handleControlPagosPayCallback({
+            db,
+            externalDb,
+            cq: { id: 'cq_exp', data: `tg_pago:payok:${confirmId}`, message: { chat: { id: 910001 }, message_id: 6 } },
+            tgUser: { telegram_user_id: '910001', first_name: 'Owner' },
+            effPerms: ownerPerms,
+            transport
+        });
+        assert.match(answers[5], /expirada|expiró/i);
+        assert.strictEqual(controlPagosService.pendingControlPagosConfirmations.has(confirmId), false);
+        assert.strictEqual(db._state.abonoState.length, 0);
+        assert.strictEqual(externalDb._state.venState[0].estado, 'P');
+
+        // 5) Map acotado a máx. 200 entradas
+        for (let i = 0; i < 210; i++) {
+            controlPagosService.pendingControlPagosConfirmations.set(`aaaaaaaa0${i}`.slice(-10), {
+                confirmId: `aaaaaaaa0${i}`.slice(-10),
+                vencimientoId: 1,
+                ownerTelegramUserId: '910001',
+                expiresAt: Date.now() + 60000
+            });
+        }
+        controlPagosService.prunePendingControlPagosConfirmations(200);
+        assert.ok(controlPagosService.pendingControlPagosConfirmations.size <= 200);
+        controlPagosService.clearPendingControlPagosConfirmations();
     });
 });

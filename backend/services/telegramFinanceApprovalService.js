@@ -322,9 +322,7 @@ function canUserApproveFinancialOp(effPerms = {}) {
     const roleName = String(effPerms.linkedUser?.role_name || '');
     if (/gerencia|director/i.test(roleName)) return true;
     const permsList = Array.isArray(effPerms.sipePermissions) ? effPerms.sipePermissions : [];
-    return permsList.includes('approve_financial_ops') ||
-        permsList.includes('manage_telegram') ||
-        permsList.includes('/dashboard/seguridad/telegram');
+    return permsList.includes('approve_financial_ops');
 }
 
 /**
@@ -368,8 +366,8 @@ async function fetchAuthorizedApprovers(db) {
             if (!u.user_id) return false;
             if (u.sipe_status === 'inactive') return false;
             const isAdmin = Number(u.sipe_role_id) === 1 ||
-                u.sipe_role_name === 'Administrator' ||
-                u.sipe_role_name === 'Super Administrator';
+                ['admin', 'administrator', 'administrador', 'super admin', 'superadmin', 'super administrador']
+                    .includes(String(u.sipe_role_name || '').trim().toLowerCase());
             const directPerms = permsByRole[Number(u.sipe_role_id)];
             const perms = (Array.isArray(directPerms) && directPerms.length > 0)
                 ? directPerms

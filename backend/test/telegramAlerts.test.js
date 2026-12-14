@@ -311,7 +311,9 @@ describe('Telegram Proactive Alerts & Discrepancies System', () => {
 
             assert.strictEqual(nextCalled, true);
             assert.strictEqual(req.user.username, 'n8n-orchestrator');
-            assert.strictEqual(req.user.role_name, 'Administrator');
+            assert.strictEqual(req.user.role_name, 'TelegramAutomation');
+            assert.strictEqual(req.user.role_id, 0);
+            assert.strictEqual(req.user.apiKeyScope, 'telegram_automation');
         });
 
         it('POST /broadcast-alert debe rechazar llamadas de n8n con api-key inválida o sin autenticación', async () => {

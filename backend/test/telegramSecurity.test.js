@@ -90,4 +90,66 @@ describe('Telegram Security & Hardening Regressions', () => {
             dbModule.getDb = origGetDb;
         }
     });
+
+    it('getUserEffectivePermissions no otorga isAdmin ni aprobaciones por manage_telegram sin rol administrativo', async () => {
+        const dbModule = require('../db');
+        const origGetDb = dbModule.getDb;
+        const mockUsers = {
+            101: {
+                id: 101,
+                username: 'soporte_tg',
+                nombre: 'Soporte Telegram',
+                email: 'soporte@sipe.test',
+                status: 'active',
+                role_id: 7,
+                role_name: 'Soporte',
+                perms: ['manage_telegram', '/dashboard/seguridad/telegram', '/dashboard/bancos/reportes/saldos-bancos']
+            },
+            102: {
+                id: 102,
+                username: 'admin_real',
+                nombre: 'Admin Real',
+                email: 'admin@sipe.test',
+                status: 'active',
+                role_id: 2,
+                role_name: 'Administrador',
+                perms: []
+            }
+        };
+
+        dbModule.getDb = () => ({
+            async query(sql, params = []) {
+                const q = String(sql);
+                if (q.includes('FROM users u')) {
+                    const u = mockUsers[Number(params[0])];
+                    return [u ? [{ ...u, permissions: u.perms.join(',') }] : []];
+                }
+                if (q.includes('FROM role_permissions rp')) {
+                    const u = Object.values(mockUsers).find(x => Number(x.role_id) === Number(params[0]));
+                    return [u ? u.perms.map(name => ({ name })) : []];
+                }
+                return [[]];
+            }
+        });
+
+        try {
+            const botService = require('../services/telegramBotService');
+            const { canUserApproveFinancialOp } = require('../services/telegramFinanceApprovalService');
+
+            const tgPermEff = await botService.getUserEffectivePermissions({ telegram_user_id: '700101', user_id: 101, activo: 1 });
+            assert.strictEqual(tgPermEff.isAdmin, false);
+            assert.strictEqual(tgPermEff.aprobaciones, false);
+            assert.strictEqual(tgPermEff.saldos_banco, true);
+            assert.strictEqual(canUserApproveFinancialOp(tgPermEff), false);
+            assert.strictEqual(botService.canUserManageControlPagos(tgPermEff), false);
+
+            const realAdminEff = await botService.getUserEffectivePermissions({ telegram_user_id: '700102', user_id: 102, activo: 1 });
+            assert.strictEqual(realAdminEff.isAdmin, true);
+            assert.strictEqual(realAdminEff.aprobaciones, true);
+            assert.strictEqual(canUserApproveFinancialOp(realAdminEff), true);
+            assert.strictEqual(botService.canUserManageControlPagos(realAdminEff), true);
+        } finally {
+            dbModule.getDb = origGetDb;
+        }
+    });
 });

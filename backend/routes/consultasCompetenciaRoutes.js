@@ -16,6 +16,51 @@ const {
     mergeSnapshotPreservingPrevious
 } = require('../services/competenciaPricesService');
 
+const COMPETENCIA_SYNC_PERMS = [
+    'manage_precios_competencia',
+    '/dashboard/consultas/estaciones/precios-competencia'
+];
+
+const safeCompareSyncKey = (a, b) => {
+    if (!a || !b || typeof a !== 'string' || typeof b !== 'string') return false;
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+};
+
+const getValidSyncKeys = () => [
+    process.env.COMPETENCIA_SYNC_API_KEY,
+    process.env.N8N_API_KEY,
+    process.env.SYNC_API_KEY,
+    process.env.INTERNAL_API_KEY,
+    process.env.NODE_ENV === 'test' ? 'sipe_orchestrator_2026_secure_token' : null
+].filter(Boolean);
+
+const buildSyncServicePrincipal = () => ({
+    id: 0,
+    username: 'remote-orchestrator-169',
+    role_name: 'SyncService',
+    role_id: 0,
+    isApiKey: true,
+    apiKeyScope: 'competencia_sync',
+    permissions: [...COMPETENCIA_SYNC_PERMS]
+});
+
+const authenticateSyncOrAdmin = (req, res, next) => {
+    const apiKey = req.headers['x-api-key'] || req.headers['x-n8n-key'] || req.headers['x-n8n-token'] || req.headers['authorization']?.replace(/^Bearer\s+/i, '');
+    const validKeys = getValidSyncKeys();
+
+    if (apiKey && validKeys.some(k => safeCompareSyncKey(String(apiKey), String(k)))) {
+        req.user = buildSyncServicePrincipal();
+        return next();
+    }
+
+    return authenticateToken(req, res, () => {
+        requirePermission(COMPETENCIA_SYNC_PERMS)(req, res, next);
+    });
+};
+
 function registerConsultasCompetenciaRoutes(router, { getPreciosEstacionData }) {
 router.get('/consultas/estaciones/precios-competencia', authenticateToken, requirePermission(preciosCompetenciaViewPerms), async (req, res) => {
     try {
@@ -35,7 +80,7 @@ router.get('/consultas/estaciones/precios-competencia', authenticateToken, requi
 router.get('/consultas/estaciones/precios-competencia/estaciones', (req, res, next) => {
     const apiKey = req.headers['x-api-key'] || req.headers['x-n8n-key'] || req.headers['x-n8n-token'];
     if (apiKey && getValidSyncKeys().some(k => safeCompareSyncKey(String(apiKey), String(k)))) {
-        req.user = { id: 0, username: 'remote-orchestrator-169', role_name: 'Administrator', role_id: 1, permissions: ['admin'] };
+        req.user = buildSyncServicePrincipal();
         return next();
     }
     return authenticateToken(req, res, () => requirePermission(preciosCompetenciaViewPerms)(req, res, next));
@@ -189,43 +234,7 @@ router.get('/consultas/estaciones/precios', authenticateToken, requirePermission
     }
 });
 
-const safeCompareSyncKey = (a, b) => {
-    if (!a || !b || typeof a !== 'string' || typeof b !== 'string') return false;
-    const bufA = Buffer.from(a);
-    const bufB = Buffer.from(b);
-    if (bufA.length !== bufB.length) return false;
-    return crypto.timingSafeEqual(bufA, bufB);
-};
 
-const getValidSyncKeys = () => [
-    process.env.INTERNAL_API_KEY,
-    process.env.N8N_API_KEY,
-    process.env.SYNC_API_KEY,
-    process.env.PORTAL_SYNC_API_KEY,
-    process.env.TELEGRAM_API_KEY,
-    process.env.TELEGRAM_BROADCAST_KEY,
-    process.env.NODE_ENV !== 'production' ? 'sipe_orchestrator_2026_secure_token' : null
-].filter(Boolean);
-
-const authenticateSyncOrAdmin = (req, res, next) => {
-    const apiKey = req.headers['x-api-key'] || req.headers['x-n8n-key'] || req.headers['x-n8n-token'] || req.headers['authorization']?.replace(/^Bearer\s+/i, '');
-    const validKeys = getValidSyncKeys();
-
-    if (apiKey && validKeys.some(k => safeCompareSyncKey(String(apiKey), String(k)))) {
-        req.user = {
-            id: 0,
-            username: 'remote-orchestrator-169',
-            role_name: 'Administrator',
-            role_id: 1,
-            permissions: ['manage_precios_competencia', '/dashboard/consultas/estaciones/precios-competencia', 'admin']
-        };
-        return next();
-    }
-
-    return authenticateToken(req, res, () => {
-        requirePermission(['manage_precios_competencia', '/dashboard/consultas/estaciones/precios-competencia'])(req, res, next);
-    });
-};
 
 router.post('/consultas/estaciones/precios-competencia/sync-dgehm', authenticateSyncOrAdmin, async (req, res) => {
     try {
@@ -560,5 +569,7 @@ router.get('/consultas/estaciones/precios-competencia/bi-analytics', authenticat
 }
 
 module.exports = {
-    registerConsultasCompetenciaRoutes
+    registerConsultasCompetenciaRoutes,
+    getValidSyncKeys,
+    authenticateSyncOrAdmin
 };
