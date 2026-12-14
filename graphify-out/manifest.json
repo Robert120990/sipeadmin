@@ -18,9 +18,9 @@
     "semantic_hash": "7beccc830c416d1a5d5a99d5fa6988b0"
   },
   "backend/db.js": {
-    "mtime": 1796944907.529212,
-    "seen": 1796944973.3557527,
-    "ast_hash": "8b39d64cb609321409b919203c283ca5",
+    "mtime": 1797242330.8134093,
+    "seen": 1797242494.3379776,
+    "ast_hash": "2142115fdc1267c11c04f51b63ad7cc2",
     "semantic_hash": ""
   },
   "backend/middleware/auth.js": {
@@ -72,9 +72,9 @@
     "semantic_hash": ""
   },
   "backend/routes/ai.js": {
-    "mtime": 1796789474.452803,
-    "seen": 1796789782.186477,
-    "ast_hash": "177fcc5fae8975531466a87468d1c2cd",
+    "mtime": 1797241842.494181,
+    "seen": 1797242494.3379776,
+    "ast_hash": "c9278fd9afee6d70e81ef110aa00eaf1",
     "semantic_hash": ""
   },
   "backend/routes/auth.js": {
@@ -180,9 +180,9 @@
     "semantic_hash": ""
   },
   "backend/routes/telegram.js": {
-    "mtime": 1796838915.8891506,
-    "seen": 1796840146.480363,
-    "ast_hash": "86b75bdbc685112e2ecaecd8e44df430",
+    "mtime": 1797241858.2667222,
+    "seen": 1797242494.3379776,
+    "ast_hash": "6dfb27bc6cfbce9007b8910e3622245d",
     "semantic_hash": ""
   },
   "backend/scripts/backup-db.js": {
@@ -216,9 +216,9 @@
     "semantic_hash": "95bc5f979ecea73b9feb01f8bf87ee87"
   },
   "backend/server.js": {
-    "mtime": 1796944907.5368283,
-    "seen": 1796944973.3557527,
-    "ast_hash": "628856a85849b06de8c5b6ae6ea4a9d3",
+    "mtime": 1797242389.7269204,
+    "seen": 1797242494.3379776,
+    "ast_hash": "7cd7a51076dbee3aed42a82d7a34c03c",
     "semantic_hash": ""
   },
   "backend/services/birthdayNotifier.js": {
@@ -252,9 +252,9 @@
     "semantic_hash": ""
   },
   "backend/services/executiveFlashService.js": {
-    "mtime": 1796849178.7368639,
-    "seen": 1796849712.217493,
-    "ast_hash": "ff882e8d6b0e870c4b36238078a8a666",
+    "mtime": 1797241786.3258243,
+    "seen": 1797242494.3379776,
+    "ast_hash": "9ada8de9e2a89fff048528fdcfd48be8",
     "semantic_hash": ""
   },
   "backend/services/fuelIntelligence.js": {
@@ -276,15 +276,15 @@
     "semantic_hash": ""
   },
   "backend/services/rhPlanillaService.js": {
-    "mtime": 1796789474.2387428,
-    "seen": 1796789782.186477,
-    "ast_hash": "3224ade0ebf884ecccf56742713d2fab",
+    "mtime": 1797241956.2091656,
+    "seen": 1797242494.3379776,
+    "ast_hash": "f3d946097f5a919b377638d81c24196b",
     "semantic_hash": ""
   },
   "backend/services/telegramBotService.js": {
-    "mtime": 1796944909.602,
-    "seen": 1797082712.4983766,
-    "ast_hash": "1a7e59ef5b3f250157685fdea60394db",
+    "mtime": 1797241800.8589735,
+    "seen": 1797242494.3379776,
+    "ast_hash": "f103df76c331b94600c04e09aacdc4c2",
     "semantic_hash": ""
   },
   "backend/sync-dgehm-direct.js": {
@@ -378,10 +378,10 @@
     "semantic_hash": "a5cc38ff27e0bf50359ffce3c64e1d16"
   },
   "backend/utils/numberToWords.js": {
-    "mtime": 1790867300.9085946,
-    "seen": 1791822880.7085679,
-    "ast_hash": "416ed42b506e1739a3bdb0f5b961cd11",
-    "semantic_hash": "416ed42b506e1739a3bdb0f5b961cd11"
+    "mtime": 1797241888.8904934,
+    "seen": 1797242494.3379776,
+    "ast_hash": "8db7f52ca4f3641817abbba2c94bbef8",
+    "semantic_hash": ""
   },
   "deploy.js": {
     "mtime": 1796789236.0185935,
@@ -390,9 +390,9 @@
     "semantic_hash": ""
   },
   "deploy.sh": {
-    "mtime": 1797008246.2847648,
-    "seen": 1797082712.4983766,
-    "ast_hash": "4542e05ba83d836eafe2a79f621b8fc1",
+    "mtime": 1797242389.8302295,
+    "seen": 1797242494.3379776,
+    "ast_hash": "b4e9ad0976cec6a72de04069a8cd3911",
     "semantic_hash": ""
   },
   "ecosystem.config.cjs": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797086276.0710547,
-    "seen": 1797088220.9133353,
-    "ast_hash": "262b29f73d93e2fcd46a31ecb24dd8a9",
+    "mtime": 1797088231.5712519,
+    "seen": 1797242494.3379776,
+    "ast_hash": "40487ce5fc320ca95b5628355b20d8c1",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -480,9 +480,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/ReportPreviewModal.jsx": {
-    "mtime": 1796789559.1350944,
-    "seen": 1796789782.1875355,
-    "ast_hash": "df2bf925e750d56bfaee7026ca6c7ba6",
+    "mtime": 1797242202.7330315,
+    "seen": 1797242494.3379776,
+    "ast_hash": "489a2613c3ced20bea0166ded7469f26",
     "semantic_hash": ""
   },
   "frontend/src/components/ThemeModal.jsx": {
@@ -510,21 +510,21 @@
     "semantic_hash": ""
   },
   "frontend/src/components/ventas/CorteTiendaModal.jsx": {
-    "mtime": 1796944910.6394706,
-    "seen": 1796944973.3557527,
-    "ast_hash": "026f373fac2604996fce2682f363e603",
+    "mtime": 1797242194.7270586,
+    "seen": 1797242494.3379776,
+    "ast_hash": "5cbb9a100430da1468c1a3e46ea6d9f0",
     "semantic_hash": ""
   },
   "frontend/src/components/ventas/DiferenciaDescuadreModal.jsx": {
-    "mtime": 1796789559.475268,
-    "seen": 1796789782.1875355,
-    "ast_hash": "ac5bec81f27d3dec4a3b25e7f9a8cd98",
+    "mtime": 1797242202.910956,
+    "seen": 1797242494.3379776,
+    "ast_hash": "ecb6df802cfe0024b579babceaef2397",
     "semantic_hash": ""
   },
   "frontend/src/components/ventas/DrillDownPistaModal.jsx": {
-    "mtime": 1796944910.641731,
-    "seen": 1796944973.3557527,
-    "ast_hash": "7e36a44e0659409dc254e84f869279dd",
+    "mtime": 1797242194.817821,
+    "seen": 1797242494.3379776,
+    "ast_hash": "3782def8d450b725a7f4f22a59892313",
     "semantic_hash": ""
   },
   "frontend/src/config/bundledIcons.js": {
@@ -702,33 +702,33 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionTema.jsx": {
-    "mtime": 1790867300.914013,
-    "seen": 1791822880.7085679,
-    "ast_hash": "c42816a5f8c7238d45189bd31b17bec2",
-    "semantic_hash": "c42816a5f8c7238d45189bd31b17bec2"
+    "mtime": 1797242202.8205142,
+    "seen": 1797242494.3379776,
+    "ast_hash": "35e65537bcaa1977b3d11537af46a21d",
+    "semantic_hash": ""
   },
   "frontend/src/pages/ConsultaCambiosGithub.jsx": {
-    "mtime": 1796789533.0542703,
-    "seen": 1796789782.1875355,
-    "ast_hash": "80692fb0e48b4054183adcc71c3bf1bc",
+    "mtime": 1797242143.970131,
+    "seen": 1797242494.3379776,
+    "ast_hash": "11840b29c1337152874288a6500e63e5",
     "semantic_hash": ""
   },
   "frontend/src/pages/Consultas.jsx": {
-    "mtime": 1796054977.892525,
-    "seen": 1796771221.8301573,
-    "ast_hash": "2c29a81aca36867dbf9b50bd63598fe6",
+    "mtime": 1797242144.0511253,
+    "seen": 1797242494.3379776,
+    "ast_hash": "4434ebb5e6f0e9f7003de11ecab9429d",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConsultasCumpleanos.jsx": {
-    "mtime": 1795484629.3162217,
-    "seen": 1795698614.210545,
-    "ast_hash": "4df2b32175d1358ec4dd8de5a6a7d103",
+    "mtime": 1797242144.1341178,
+    "seen": 1797242494.3379776,
+    "ast_hash": "ee23899ac6eb7e3399649f6200731476",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConsultasPreciosCompetencia.jsx": {
-    "mtime": 1797088159.212363,
-    "seen": 1797088220.9133353,
-    "ast_hash": "bc8c6c9ce4c3d8a51b220f71ef9dd545",
+    "mtime": 1797242144.2160573,
+    "seen": 1797242494.3379776,
+    "ast_hash": "e1f4c2c6b865933b9707ca504a74cdb2",
     "semantic_hash": ""
   },
   "frontend/src/pages/ControlRecordatorios.jsx": {
@@ -744,9 +744,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Dashboard.jsx": {
-    "mtime": 1796789533.4577787,
-    "seen": 1796789782.1875355,
-    "ast_hash": "0b3186d93787c8834ace469fab1b8156",
+    "mtime": 1797242203.0078022,
+    "seen": 1797242494.3379776,
+    "ast_hash": "1c7f11abe652cf4fbfcd1f6e3f53203b",
     "semantic_hash": ""
   },
   "frontend/src/pages/DashboardLayout.jsx": {
@@ -756,10 +756,10 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/DiferenciasCombustible.jsx": {
-    "mtime": 1790453072.4271,
-    "seen": 1791822880.7085679,
-    "ast_hash": "0aa82681a09d65dc1648596c8aad394e",
-    "semantic_hash": "0aa82681a09d65dc1648596c8aad394e"
+    "mtime": 1797242144.3038805,
+    "seen": 1797242494.3379776,
+    "ast_hash": "38c03135f9b8da5e35521c3ad71a3ccd",
+    "semantic_hash": ""
   },
   "frontend/src/pages/EstrategiaCombustible.jsx": {
     "mtime": 1795484629.321214,
@@ -780,9 +780,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/EstrategiaMermas.jsx": {
-    "mtime": 1795484629.3243754,
-    "seen": 1795698614.210545,
-    "ast_hash": "9207107adfeb6bcf19b812c862fe6f9a",
+    "mtime": 1797242203.1054642,
+    "seen": 1797242494.3379776,
+    "ast_hash": "b9c00c68d008e3d15531fa7affa71b2d",
     "semantic_hash": ""
   },
   "frontend/src/pages/EstrategiaRentabilidad.jsx": {
@@ -792,9 +792,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/EstrategiaTorreControl.jsx": {
-    "mtime": 1796944910.652274,
-    "seen": 1796944973.3557527,
-    "ast_hash": "4442e2e6ff2fb95da50f31f412713248",
+    "mtime": 1797241786.402139,
+    "seen": 1797242494.3379776,
+    "ast_hash": "0155557b8c924ddd65547f63b085980c",
     "semantic_hash": ""
   },
   "frontend/src/pages/FinanzasAsesor.jsx": {
@@ -804,33 +804,33 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/FinanzasCalculadora.jsx": {
-    "mtime": 1796789533.6507509,
-    "seen": 1796789782.1875355,
-    "ast_hash": "f3ba7ef214c7a7dc5a76a80a619fcd53",
+    "mtime": 1797242168.8055115,
+    "seen": 1797242494.3379776,
+    "ast_hash": "74eecfffd3bebf937b016af177a592cd",
     "semantic_hash": ""
   },
   "frontend/src/pages/FinanzasInversiones.jsx": {
-    "mtime": 1796944910.652274,
-    "seen": 1796944973.3557527,
-    "ast_hash": "edda07d1ac451ae57f68914eccac424c",
+    "mtime": 1797242194.9182334,
+    "seen": 1797242494.3379776,
+    "ast_hash": "c41b9e69c56a5bd28df14082617ae0d2",
     "semantic_hash": ""
   },
   "frontend/src/pages/FinanzasPlanesMantenimiento.jsx": {
-    "mtime": 1796849499.8499422,
-    "seen": 1796849712.218732,
-    "ast_hash": "e10b9e3c40b7a95aea84093279be999a",
+    "mtime": 1797242156.3763044,
+    "seen": 1797242494.3379776,
+    "ast_hash": "04d91ec80e9b083fc6411483b210ab5c",
     "semantic_hash": ""
   },
   "frontend/src/pages/FinanzasPrestamos.jsx": {
-    "mtime": 1796944910.652274,
-    "seen": 1796944973.3557527,
-    "ast_hash": "8bfc29b55e7af408cd0373b27f1db2b4",
+    "mtime": 1797242195.0137305,
+    "seen": 1797242494.3379776,
+    "ast_hash": "c0aabe2e3cf8d1af745433c7624767dc",
     "semantic_hash": ""
   },
   "frontend/src/pages/FinanzasResumen.jsx": {
-    "mtime": 1796944910.652274,
-    "seen": 1796944973.3557527,
-    "ast_hash": "d3c5041b874583bf8952adb47c3f1a8b",
+    "mtime": 1797242195.1190324,
+    "seen": 1797242494.3379776,
+    "ast_hash": "b3f981ee290b4ddd8a0386cbcd7c4f52",
     "semantic_hash": ""
   },
   "frontend/src/pages/ImpresionCheques.jsx": {
@@ -846,9 +846,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Lubricantes.jsx": {
-    "mtime": 1795484629.3329186,
-    "seen": 1795698614.210545,
-    "ast_hash": "94f961df460682d8be7840be7716c78b",
+    "mtime": 1797242168.8936121,
+    "seen": 1797242494.3379776,
+    "ast_hash": "2dc82512fc81a75abb758130d0afbbd7",
     "semantic_hash": ""
   },
   "frontend/src/pages/MovimientosBancarios.jsx": {
@@ -876,34 +876,34 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/PlanillasRRHH.jsx": {
-    "mtime": 1795484629.3394067,
-    "seen": 1795698614.210545,
-    "ast_hash": "40efe89e3a6e77cba26ecd0883997832",
+    "mtime": 1797242203.1978862,
+    "seen": 1797242494.3379776,
+    "ast_hash": "62df5b313a059faac5186c20ac93b6c0",
     "semantic_hash": ""
   },
   "frontend/src/pages/PreciosEstacion.jsx": {
-    "mtime": 1795484629.3406487,
-    "seen": 1795698614.210545,
-    "ast_hash": "ab7b0ab665e5cffcd91b43053e56341c",
+    "mtime": 1797242168.9774005,
+    "seen": 1797242494.3379776,
+    "ast_hash": "bd0f1b11a81d872f4c8006d4bfd06827",
     "semantic_hash": ""
   },
   "frontend/src/pages/ReporteChequesFecha.jsx": {
-    "mtime": 1796054977.899329,
-    "seen": 1796771221.8301573,
-    "ast_hash": "dc4b8d8db3abf40007fb99dc39b1a339",
+    "mtime": 1797242178.1453788,
+    "seen": 1797242494.3379776,
+    "ast_hash": "0e47ec08a0544c1ed25e2445bceb2b81",
     "semantic_hash": ""
   },
   "frontend/src/pages/ReporteMovimientosFecha.jsx": {
-    "mtime": 1796054977.9003341,
-    "seen": 1796771221.8301573,
-    "ast_hash": "b51d60516b435637b3facd6724aa009b",
+    "mtime": 1797242178.239662,
+    "seen": 1797242494.3379776,
+    "ast_hash": "b9297c30a6ca437aac9f83980fb07618",
     "semantic_hash": ""
   },
   "frontend/src/pages/ResumenPista.jsx": {
-    "mtime": 1791408358.5607417,
-    "seen": 1791822880.7085679,
-    "ast_hash": "f34bede7a2b8441c15c19e4c539590af",
-    "semantic_hash": "f34bede7a2b8441c15c19e4c539590af"
+    "mtime": 1797242169.232751,
+    "seen": 1797242494.3379776,
+    "ast_hash": "9d9670aeae94d5078c5e5774d92f3fa8",
+    "semantic_hash": ""
   },
   "frontend/src/pages/Tankers.jsx": {
     "mtime": 1795484629.3430333,
@@ -930,9 +930,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/VentasEstaciones.jsx": {
-    "mtime": 1796944910.652274,
-    "seen": 1796944973.3557527,
-    "ast_hash": "014a8681b619c4df02e4dc25601dbece",
+    "mtime": 1797242195.2153237,
+    "seen": 1797242494.3379776,
+    "ast_hash": "3d74c787a0ef4ae2de97c8ca12dca61e",
     "semantic_hash": ""
   },
   "frontend/src/pages/lazyPages.js": {
@@ -1062,9 +1062,9 @@
     "semantic_hash": ""
   },
   ".github/workflows/ci.yml": {
-    "mtime": 1796944910.6193147,
-    "seen": 1796944973.3557527,
-    "ast_hash": "a238445f0b9ad1eea2fa43c31f7c12ed",
+    "mtime": 1797242280.6172018,
+    "seen": 1797242494.3379776,
+    "ast_hash": "2efe1d40559d4087fcb875b7b3d8dc79",
     "semantic_hash": ""
   },
   "AGENTS.md": {
@@ -1170,9 +1170,9 @@
     "semantic_hash": ""
   },
   "backend/test/telegramAlerts.test.js": {
-    "mtime": 1791827803.3831713,
-    "seen": 1791827913.4200578,
-    "ast_hash": "52d5977b4b3362799060f88291809507",
+    "mtime": 1797242013.9488282,
+    "seen": 1797242494.3379776,
+    "ast_hash": "14b47d7f27544957d72f0921dafcff81",
     "semantic_hash": ""
   },
   "backend/services/salesHourlyService.js": {
@@ -1248,9 +1248,9 @@
     "semantic_hash": ""
   },
   "backend/services/sysSaasService.js": {
-    "mtime": 1792114915.9258723,
-    "seen": 1792114933.143967,
-    "ast_hash": "ead1af2bc94e0206a027a5b87eddbde6",
+    "mtime": 1797241786.2447834,
+    "seen": 1797242494.3379776,
+    "ast_hash": "ed0ae29f1c112b6c30953d99e5843845",
     "semantic_hash": ""
   },
   "backend/test/andelsaTelegramBot.test.js": {
@@ -1290,15 +1290,15 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/AsistenteIA.jsx": {
-    "mtime": 1794614766.3563378,
-    "seen": 1794615241.559077,
-    "ast_hash": "4b05406796f381fe36d3fefe9d901fc3",
+    "mtime": 1797242143.8084636,
+    "seen": 1797242494.3379776,
+    "ast_hash": "38bf8fd10bb32cbe1df09b3a8b190a01",
     "semantic_hash": ""
   },
   "frontend/src/pages/EnergiaSolarAndelsa.jsx": {
-    "mtime": 1795484629.321214,
-    "seen": 1795698614.210545,
-    "ast_hash": "ce4df06a160a9fab62b08a7bbf7a0cb8",
+    "mtime": 1797242156.0432124,
+    "seen": 1797242494.3379776,
+    "ast_hash": "1d67749435533cc2bad16134a2f6bc84",
     "semantic_hash": ""
   },
   "frontend/src/components/EstrategiaNav.jsx": {
@@ -1314,9 +1314,9 @@
     "semantic_hash": ""
   },
   "backend/services/ticketService.js": {
-    "mtime": 1796789487.101606,
-    "seen": 1796789782.1875355,
-    "ast_hash": "5b62428af0ef50ea71e5ecbb12ce609f",
+    "mtime": 1797242369.7558088,
+    "seen": 1797242494.3379776,
+    "ast_hash": "131cbe68803083c49b827767354c662c",
     "semantic_hash": ""
   },
   "backend/test/supportTickets.test.js": {
@@ -1440,9 +1440,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/FinanzasCrecimiento.jsx": {
-    "mtime": 1796849413.5904694,
-    "seen": 1796849712.218732,
-    "ast_hash": "d9f87d7dca808ba56295561d3cf33ad8",
+    "mtime": 1797242156.2920973,
+    "seen": 1797242494.3379776,
+    "ast_hash": "f9389c03e987cb4f049add04c63b9a10",
     "semantic_hash": ""
   },
   "backend/test/telegramCompetencia.test.js": {
@@ -1458,9 +1458,9 @@
     "semantic_hash": ""
   },
   "backend/routes/consultasCompetenciaRoutes.js": {
-    "mtime": 1797088111.6462138,
-    "seen": 1797088220.9133353,
-    "ast_hash": "10b1127787eea71dcf60beb800ebf6e7",
+    "mtime": 1797241850.9165454,
+    "seen": 1797242494.3379776,
+    "ast_hash": "22efd3d662ef08e490c7f82d7eb2a330",
     "semantic_hash": ""
   },
   "backend/services/consultasCatalog.js": {
@@ -1578,9 +1578,9 @@
     "semantic_hash": ""
   },
   "backend/test/telegramSecurity.test.js": {
-    "mtime": 1795200842.8955555,
-    "seen": 1795203483.2830434,
-    "ast_hash": "6b2475c68e12ebf19f9db7a1e376f9a0",
+    "mtime": 1797241848.9706633,
+    "seen": 1797242494.3379776,
+    "ast_hash": "d78f26f77dbbd547d3f862383632ba33",
     "semantic_hash": ""
   },
   "frontend/src/components/ControlPagosModal.jsx": {
@@ -1602,9 +1602,9 @@
     "semantic_hash": ""
   },
   "backend/services/mibotNotifierService.js": {
-    "mtime": 1796838801.602801,
-    "seen": 1796840146.480363,
-    "ast_hash": "4d158ec9e2eb818ff34c59541e2c7c33",
+    "mtime": 1797242369.4821868,
+    "seen": 1797242494.3379776,
+    "ast_hash": "afdcf3023d4a7d17bc6c66b6ef3638f7",
     "semantic_hash": ""
   },
   "backend/test/mibotNotifier.test.js": {
@@ -1650,9 +1650,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramFinanceApprovalService.js": {
-    "mtime": 1796054977.8325117,
-    "seen": 1796771221.8301573,
-    "ast_hash": "d17ef8ed0166e0a56a42d5db1a9f6b17",
+    "mtime": 1797241800.9418268,
+    "seen": 1797242494.3379776,
+    "ast_hash": "0447767635cdc0e0cca8f231f1b990d6",
     "semantic_hash": ""
   },
   "backend/services/telegramMediaInsightsService.js": {
@@ -1662,27 +1662,27 @@
     "semantic_hash": ""
   },
   "backend/services/telegramReceiptPaymentService.js": {
-    "mtime": 1796789334.912822,
-    "seen": 1796789782.186477,
-    "ast_hash": "c88b14a997df6cb15b9833dc6d6a08bf",
+    "mtime": 1797241801.0209036,
+    "seen": 1797242494.3379776,
+    "ast_hash": "6991465340dad39f8d9b54ecb0ed0e3c",
     "semantic_hash": ""
   },
   "backend/services/telegramSentinelService.js": {
-    "mtime": 1796848485.118987,
-    "seen": 1796849712.217493,
-    "ast_hash": "7c685b1cde92940d4d2a98f23e1be00d",
+    "mtime": 1797242369.5688846,
+    "seen": 1797242494.3379776,
+    "ast_hash": "09dae404b35c70955589d560bf22a0d2",
     "semantic_hash": ""
   },
   "backend/test/telegramExecutiveSuite.test.js": {
-    "mtime": 1795232086.412601,
-    "seen": 1795232200.1635835,
-    "ast_hash": "d3efdb6e8fff67fcc6d53609fcc637b4",
+    "mtime": 1797241848.8893316,
+    "seen": 1797242494.3379776,
+    "ast_hash": "b5c37c3e9e35086ad1ef81f8fbbb1074",
     "semantic_hash": ""
   },
   "backend/services/stationDiscrepancyAuditService.js": {
-    "mtime": 1795484629.2896466,
-    "seen": 1795698614.2091265,
-    "ast_hash": "99af6d292bd22370845bea6c57280fad",
+    "mtime": 1797242369.6560428,
+    "seen": 1797242494.3379776,
+    "ast_hash": "65df6e9a7352703f41bc0e7203f323f5",
     "semantic_hash": ""
   },
   "backend/test/stationDiscrepancyAudit.test.js": {
@@ -1710,9 +1710,9 @@
     "semantic_hash": ""
   },
   "backend/services/nasBackupService.js": {
-    "mtime": 1796789662.8808236,
-    "seen": 1796789782.186477,
-    "ast_hash": "040d73c64abab1ea46d424b83f39a6bc",
+    "mtime": 1797242369.8504443,
+    "seen": 1797242494.3379776,
+    "ast_hash": "dad1aec757425c839990f0ebcddfb9ff",
     "semantic_hash": ""
   },
   "backend/test/consultaPedidos.test.js": {
@@ -1812,9 +1812,9 @@
     "semantic_hash": ""
   },
   "backend/e2e-suite/tier1_features.e2e.js": {
-    "mtime": 1796054977.809337,
-    "seen": 1796771221.8301573,
-    "ast_hash": "7070b4767034bfc615320118c0a3912c",
+    "mtime": 1797242258.9565322,
+    "seen": 1797242494.3379776,
+    "ast_hash": "598dfa87a643b9a499feb553b43d1117",
     "semantic_hash": ""
   },
   "backend/e2e-suite/tier2_boundaries.e2e.js": {
@@ -1836,9 +1836,9 @@
     "semantic_hash": ""
   },
   "backend/e2e-suite/tier5_adversarial.e2e.js": {
-    "mtime": 1796054977.8108902,
-    "seen": 1796771221.8301573,
-    "ast_hash": "847db938a2f5c536fdd24f8bc2590cba",
+    "mtime": 1797242259.1190548,
+    "seen": 1797242494.3379776,
+    "ast_hash": "70b0a4a5ee307bb8c44e82b7fdb7d4f9",
     "semantic_hash": ""
   },
   "backend/migrate-bancos.js": {
@@ -1920,9 +1920,9 @@
     "semantic_hash": ""
   },
   "backend/test/controlPagosCapturas.test.js": {
-    "mtime": 1796054977.8399055,
-    "seen": 1796771221.8301573,
-    "ast_hash": "3e00f00a6ed722c4159db5cc934ffbb5",
+    "mtime": 1797242389.9259293,
+    "seen": 1797242494.3379776,
+    "ast_hash": "3d7dda92d38bcbf0aaf393efd72f0e2d",
     "semantic_hash": ""
   },
   "backend/test/fixInvertedLegacyMovimientos.test.js": {
@@ -2028,9 +2028,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/CentroTutoriales.jsx": {
-    "mtime": 1796054977.8857002,
-    "seen": 1796771221.8301573,
-    "ast_hash": "f91987a765fddd5f1404f2d35eeccc28",
+    "mtime": 1797242143.8886557,
+    "seen": 1797242494.3379776,
+    "ast_hash": "fd727d5f8058ff0acf91f644cffa345f",
     "semantic_hash": ""
   },
   "frontend/src/pages/TransferenciasBancarias.jsx": {
@@ -2067,126 +2067,6 @@
     "mtime": 1796770994.8348565,
     "seen": 1796771221.8301573,
     "ast_hash": "f366a02d40004e748b0d25b8d6e64be2",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704535862_7a153c131ec8.pdf": {
-    "mtime": 1796704535.8630147,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704535863_b6b95f2c7bf2.pdf": {
-    "mtime": 1796704535.8640118,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704535864_9160ddaeca7a.pdf": {
-    "mtime": 1796704535.8650134,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704599692_205f9d478518.pdf": {
-    "mtime": 1796704599.692842,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704599693_971dc9d0ce36.pdf": {
-    "mtime": 1796704599.693727,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704599694_0fb7ccb07587.pdf": {
-    "mtime": 1796704599.6940377,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796705467684_65da47ac273d.pdf": {
-    "mtime": 1796705467.6845458,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796705467685_9be7b9e1f386.pdf": {
-    "mtime": 1796705467.6870172,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796705467685_e33ba9464e03.pdf": {
-    "mtime": 1796705467.6870172,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796769572063_6302171ebd77.pdf": {
-    "mtime": 1796769572.0630484,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796769572065_1c8c8971c534.pdf": {
-    "mtime": 1796769572.0657878,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796769572066_95f55bfa9df2.pdf": {
-    "mtime": 1796769572.0664182,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771119654_2016cb58535f.pdf": {
-    "mtime": 1796771119.6553988,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771119655_0055b5f330ea.pdf": {
-    "mtime": 1796771119.6553988,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771119655_5875e99662db.pdf": {
-    "mtime": 1796771119.6553988,
-    "seen": 1796771221.8301573,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704535865_ffe2adc91d5f.webp": {
-    "mtime": 1796704535.8650134,
-    "seen": 1796771221.8301573,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796704599694_7b28c0bd980f.webp": {
-    "mtime": 1796704599.6950352,
-    "seen": 1796771221.8301573,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796705467686_f61d403c5512.webp": {
-    "mtime": 1796705467.6870172,
-    "seen": 1796771221.8301573,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796769572066_119c9e1969b2.webp": {
-    "mtime": 1796769572.0673728,
-    "seen": 1796771221.8301573,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771119656_b9b676d1ce46.webp": {
-    "mtime": 1796771119.6585932,
-    "seen": 1796771221.8301573,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   },
   "frontend/public/tutorials/ban-cheques-contado.webp": {
@@ -2363,172 +2243,10 @@
     "ast_hash": "0d31276973a8331ccac9b9d30b67968e",
     "semantic_hash": ""
   },
-  "backend/uploads/pagos/pago_501_1796771361390_fa5a291dbbad.pdf": {
-    "mtime": 1796771361.390895,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771361391_74a491564a7e.pdf": {
-    "mtime": 1796771361.390895,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771361391_ec83b891c3a6.pdf": {
-    "mtime": 1796771361.390895,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771371263_6999261a6b69.pdf": {
-    "mtime": 1796771371.2618382,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771371264_27814e950849.pdf": {
-    "mtime": 1796771371.2642822,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771371264_cac1fc3dac34.pdf": {
-    "mtime": 1796771371.2642822,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771485268_3b123540fee6.pdf": {
-    "mtime": 1796771485.2678049,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771485269_c516928ffc3d.pdf": {
-    "mtime": 1796771485.2693183,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771485270_05e9db5b68e3.pdf": {
-    "mtime": 1796771485.2703319,
-    "seen": 1796771571.7968926,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771361392_1dddc95e9e3b.webp": {
-    "mtime": 1796771361.390895,
-    "seen": 1796771571.7968926,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771371265_6701999a4bcc.webp": {
-    "mtime": 1796771371.2659397,
-    "seen": 1796771571.7968926,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796771485272_95a15490fdcb.webp": {
-    "mtime": 1796771485.2728038,
-    "seen": 1796771571.7968926,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
   "backend/test/systemHardeningAudit.test.js": {
     "mtime": 1796944907.135715,
     "seen": 1796944973.3557527,
     "ast_hash": "efc5c5c9dc32f48cbdbd12c49ed7e3f5",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796788975383_e98034508bf6.pdf": {
-    "mtime": 1796788975.3850555,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796788975384_f28715c51827.pdf": {
-    "mtime": 1796788975.3861911,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796788975385_21b83acb2201.pdf": {
-    "mtime": 1796788975.3871942,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789297708_e7ddae872e6e.pdf": {
-    "mtime": 1796789297.7094662,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789297709_9cdc497c7a2a.pdf": {
-    "mtime": 1796789297.7105534,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789297710_0473411aeead.pdf": {
-    "mtime": 1796789297.711553,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789347000_baa002efd727.pdf": {
-    "mtime": 1796789347.0013747,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789347001_3d593a209ed7.pdf": {
-    "mtime": 1796789347.003029,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789347001_a0bbef17e02b.pdf": {
-    "mtime": 1796789347.0020242,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789672945_0165118d7f4c.pdf": {
-    "mtime": 1796789672.945825,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789672946_59d9ddb8beca.pdf": {
-    "mtime": 1796789672.946931,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789672947_7478e6461701.pdf": {
-    "mtime": 1796789672.9474697,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789741090_29dc83aa3b1b.pdf": {
-    "mtime": 1796789741.0919514,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789741090_4246eb692a62.pdf": {
-    "mtime": 1796789741.0909545,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789741091_e748050565de.pdf": {
-    "mtime": 1796789741.0919514,
-    "seen": 1796789782.1875355,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
     "semantic_hash": ""
   },
   "docs/Reporte_Cambios_SIPEWEBgas_Bancos_2026-12-08.pdf": {
@@ -2537,118 +2255,10 @@
     "ast_hash": "9ed66a103b79e22322b2c1e959bd1592",
     "semantic_hash": ""
   },
-  "backend/uploads/pagos/pago_501_1796788975386_c639944354b7.webp": {
-    "mtime": 1796788975.3871942,
-    "seen": 1796789782.1875355,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789297711_f80e49880c23.webp": {
-    "mtime": 1796789297.711553,
-    "seen": 1796789782.1875355,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789299849_7fbf7ca36fd9.png": {
-    "mtime": 1796789299.8486857,
-    "seen": 1796789782.1875355,
-    "ast_hash": "93ca32a536da1698ea979f183679af29",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789347002_fcc1695ff984.webp": {
-    "mtime": 1796789347.003029,
-    "seen": 1796789782.1875355,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789672947_9b03f4b55051.webp": {
-    "mtime": 1796789672.948503,
-    "seen": 1796789782.1875355,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796789741092_085c1a2eee03.webp": {
-    "mtime": 1796789741.0933454,
-    "seen": 1796789782.1875355,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796825051124_052bf314f485.pdf": {
-    "mtime": 1796825051.1243522,
-    "seen": 1796834465.7492821,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796825051124_281fb63a32e4.pdf": {
-    "mtime": 1796825051.1243522,
-    "seen": 1796834465.7492821,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796825051125_6973090daed4.pdf": {
-    "mtime": 1796825051.1243522,
-    "seen": 1796834465.7492821,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796834421031_4705dba74b4e.pdf": {
-    "mtime": 1796834421.0326798,
-    "seen": 1796834465.7492821,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796834421032_f1670e9ebd99.pdf": {
-    "mtime": 1796834421.0337987,
-    "seen": 1796834465.7492821,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796834421033_b7c54d4e48c2.pdf": {
-    "mtime": 1796834421.0337987,
-    "seen": 1796834465.7492821,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796825051125_6393940b7642.webp": {
-    "mtime": 1796825051.1243522,
-    "seen": 1796834465.7492821,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796834421034_023db88722e2.webp": {
-    "mtime": 1796834421.0351405,
-    "seen": 1796834465.7492821,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
   "frontend/src/components/workspace/SidebarCollapsedFlyout.jsx": {
     "mtime": 1796835880.6799998,
     "seen": 1796835965.0373552,
     "ast_hash": "dbe8460938337cb4781d2ea9bd5d8156",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796835927811_262c77a64ef8.pdf": {
-    "mtime": 1796835927.811793,
-    "seen": 1796835965.0373552,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796835927811_cbf3e4574ec7.pdf": {
-    "mtime": 1796835927.812904,
-    "seen": 1796835965.0373552,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796835927813_e07aa6936e52.pdf": {
-    "mtime": 1796835927.8139064,
-    "seen": 1796835965.0373552,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796835927813_77be92c387d7.webp": {
-    "mtime": 1796835927.814904,
-    "seen": 1796835965.0373552,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   },
   "backend/services/telegramBankActionsService.js": {
@@ -2669,106 +2279,10 @@
     "ast_hash": "e9e042417699a6e0ca67b0cb4b85f8c7",
     "semantic_hash": ""
   },
-  "backend/uploads/pagos/pago_501_1796840104291_49e033df6a6b.pdf": {
-    "mtime": 1796840104.2914543,
-    "seen": 1796840146.481594,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796840104291_ace8f14d5e09.pdf": {
-    "mtime": 1796840104.2927165,
-    "seen": 1796840146.481594,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796840104292_984fdfe89b52.pdf": {
-    "mtime": 1796840104.2927165,
-    "seen": 1796840146.481594,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796840104293_2e180a3a5cd6.webp": {
-    "mtime": 1796840104.2938323,
-    "seen": 1796840146.481594,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
   "backend/test/telegramAgentSentinelCD.test.js": {
     "mtime": 1796841779.914848,
     "seen": 1796846469.5397673,
     "ast_hash": "2bd6bcea9e165610791233186aeae4d5",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841758633_029f82ba8537.pdf": {
-    "mtime": 1796841758.6334586,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841758634_0ab014e52089.pdf": {
-    "mtime": 1796841758.634559,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841758635_36448eb753c6.pdf": {
-    "mtime": 1796841758.6360111,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841787562_e2dfd04811ab.pdf": {
-    "mtime": 1796841787.5625253,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841787563_ee2539dd4f0a.pdf": {
-    "mtime": 1796841787.5636299,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841787564_f207971a6492.pdf": {
-    "mtime": 1796841787.5646389,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796846448124_6e972ee999d1.pdf": {
-    "mtime": 1796846448.1253042,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796846448125_04f80c95a1fe.pdf": {
-    "mtime": 1796846448.1253042,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796846448125_070c16cde317.pdf": {
-    "mtime": 1796846448.1253042,
-    "seen": 1796846469.5397673,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841758636_10f114179ac1.webp": {
-    "mtime": 1796841758.6360111,
-    "seen": 1796846469.5397673,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796841787564_57f75c542525.webp": {
-    "mtime": 1796841787.5646389,
-    "seen": 1796846469.5397673,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796846448126_62e00b425dc8.webp": {
-    "mtime": 1796846448.1273136,
-    "seen": 1796846469.5397673,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   },
   "backend/test/finanzasTorreBloque1.test.js": {
@@ -2787,78 +2301,6 @@
     "mtime": 1796849362.7227142,
     "seen": 1796849712.217493,
     "ast_hash": "c09d14251e5ba5f234570865869d3cc8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849563664_c919d8a3c219.pdf": {
-    "mtime": 1796849563.665321,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849563665_0098a3bf97d1.pdf": {
-    "mtime": 1796849563.6673489,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849563665_65cbb93f2477.pdf": {
-    "mtime": 1796849563.6663487,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849631332_93ea1fe75380.pdf": {
-    "mtime": 1796849631.332748,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849631333_cc92465dc243.pdf": {
-    "mtime": 1796849631.3350666,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849631333_f12aa9fd5e40.pdf": {
-    "mtime": 1796849631.3339736,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849671686_f490af87c9f3.pdf": {
-    "mtime": 1796849671.687264,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849671687_efcd444d8022.pdf": {
-    "mtime": 1796849671.688261,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849671688_2663be36d29c.pdf": {
-    "mtime": 1796849671.6894622,
-    "seen": 1796849712.218732,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849563666_8e81b23982ea.webp": {
-    "mtime": 1796849563.6673489,
-    "seen": 1796849712.218732,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849631334_84b04312c4ce.webp": {
-    "mtime": 1796849631.3350666,
-    "seen": 1796849712.218732,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796849671689_221741cd10a7.webp": {
-    "mtime": 1796849671.6894622,
-    "seen": 1796849712.218732,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   },
   "backend/middleware/validate.js": {
@@ -2886,9 +2328,9 @@
     "semantic_hash": ""
   },
   "backend/migrations/migrationRunner.js": {
-    "mtime": 1796944907.5309794,
-    "seen": 1796944973.3557527,
-    "ast_hash": "1c09174642747e841e67c4bcb8ea30dd",
+    "mtime": 1797242280.6985352,
+    "seen": 1797242494.3379776,
+    "ast_hash": "e1d70d34f306bc77164bd881958e5d56",
     "semantic_hash": ""
   },
   "backend/routes/cierreContable.js": {
@@ -2958,15 +2400,15 @@
     "semantic_hash": ""
   },
   "backend/services/telegramControlPagosAndBirthdaysService.js": {
-    "mtime": 1796944909.6024292,
-    "seen": 1796944973.3557527,
-    "ast_hash": "60940889205d2fa929697e8266eff8fa",
+    "mtime": 1797241801.1080644,
+    "seen": 1797242494.3379776,
+    "ast_hash": "3c7dacaaaa9b048945cccc30d443b8b3",
     "semantic_hash": ""
   },
   "backend/services/telegramFeedbackAndContextService.js": {
-    "mtime": 1796944909.6024292,
-    "seen": 1796944973.3557527,
-    "ast_hash": "f19334c84414aa05f955fbe1888b2b18",
+    "mtime": 1797242369.9456189,
+    "seen": 1797242494.3379776,
+    "ast_hash": "d57ee4d04b65d0c62913a547e0d97764",
     "semantic_hash": ""
   },
   "backend/services/telegramSpanishScheduleParser.js": {
@@ -3000,9 +2442,9 @@
     "semantic_hash": ""
   },
   "backend/test/telegramControlPagosPay.test.js": {
-    "mtime": 1796944909.6024292,
-    "seen": 1796944973.3557527,
-    "ast_hash": "22dda52c277ec4c97c00d41dee9c830c",
+    "mtime": 1797241848.79574,
+    "seen": 1797242494.3379776,
+    "ast_hash": "a7995a510e736ad5ff6d9733b67a9232",
     "semantic_hash": ""
   },
   "backend/utils/conceptosSugeridosDefaults.js": {
@@ -3090,9 +2532,9 @@
     "semantic_hash": ""
   },
   "frontend/src/hooks/useCachedApi.js": {
-    "mtime": 1796944910.641731,
-    "seen": 1796944973.3557527,
-    "ast_hash": "5821656039c1dc871710f8b14900eeb7",
+    "mtime": 1797241805.2423816,
+    "seen": 1797242494.3379776,
+    "ast_hash": "e68d73d7fc43d6a97cc70f2956ee2d53",
     "semantic_hash": ""
   },
   "frontend/src/utils/conceptoRanking.js": {
@@ -3108,9 +2550,9 @@
     "semantic_hash": ""
   },
   "frontend/src/utils/lazyExport.js": {
-    "mtime": 1796944910.652274,
-    "seen": 1796944973.3557527,
-    "ast_hash": "5e2023853dffb180e4a646ef182be625",
+    "mtime": 1797241786.4815426,
+    "seen": 1797242494.3379776,
+    "ast_hash": "369cac9cd0796772fc3b758f88fccbf2",
     "semantic_hash": ""
   },
   "frontend/test/conceptoRanking.test.js": {
@@ -3129,270 +2571,6 @@
     "mtime": 1796944910.6615565,
     "seen": 1796944973.3557527,
     "ast_hash": "8aed72bd810ab429e2247c76aa2f5a9b",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916021349_7dcd6e73f6c2.pdf": {
-    "mtime": 1796916021.350837,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916021350_b88752511988.pdf": {
-    "mtime": 1796916021.3513634,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916021351_afe80e5873ab.pdf": {
-    "mtime": 1796916021.351881,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916059570_caa46c204569.pdf": {
-    "mtime": 1796916059.5716472,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916059571_8ad15d1820e1.pdf": {
-    "mtime": 1796916059.57297,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916059571_edd513d8a172.pdf": {
-    "mtime": 1796916059.5722191,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916167581_af62598120e7.pdf": {
-    "mtime": 1796916167.582635,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916167582_aa1bd707d041.pdf": {
-    "mtime": 1796916167.582635,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916167583_9caf989cd269.pdf": {
-    "mtime": 1796916167.5841088,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916348930_82e996cd25bb.pdf": {
-    "mtime": 1796916348.9301324,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916348931_72fed29abdc9.pdf": {
-    "mtime": 1796916348.9314427,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916348931_eb53afabc373.pdf": {
-    "mtime": 1796916348.9314427,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916414981_58867e891702.pdf": {
-    "mtime": 1796916414.9818363,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916414982_2cdeaf70c157.pdf": {
-    "mtime": 1796916414.9829464,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916414983_38cefdfa1b27.pdf": {
-    "mtime": 1796916414.9829464,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916442625_7110ad8dfae2.pdf": {
-    "mtime": 1796916442.625703,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916442625_d336e986c303.pdf": {
-    "mtime": 1796916442.6267028,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916442626_2925f5e48279.pdf": {
-    "mtime": 1796916442.6267028,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916649712_4cfe2b1da12c.pdf": {
-    "mtime": 1796916649.713459,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916649713_8eb36210799d.pdf": {
-    "mtime": 1796916649.7144644,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916649713_8f0e1e00cd9b.pdf": {
-    "mtime": 1796916649.713459,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916978334_351364c93d5f.pdf": {
-    "mtime": 1796916978.3334396,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916978334_af56cd6fa5e1.pdf": {
-    "mtime": 1796916978.33493,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916978335_e49851528384.pdf": {
-    "mtime": 1796916978.336213,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917027281_02f8b9d63615.pdf": {
-    "mtime": 1796917027.2820134,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917027282_3cac851d2ae5.pdf": {
-    "mtime": 1796917027.283018,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917027283_34ccb8ac7ac4.pdf": {
-    "mtime": 1796917027.2841046,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917080970_518790a1f6d9.pdf": {
-    "mtime": 1796917080.9715252,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917080971_12f8360cd277.pdf": {
-    "mtime": 1796917080.9715252,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917080972_cb89072c16f6.pdf": {
-    "mtime": 1796917080.973015,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917154995_51a79aaaa599.pdf": {
-    "mtime": 1796917154.9949758,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917154996_1a0abb9feac1.pdf": {
-    "mtime": 1796917154.9964144,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917154996_cc272a19889e.pdf": {
-    "mtime": 1796917154.9964144,
-    "seen": 1796917197.7931542,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916021351_f4c1bbb4a33e.webp": {
-    "mtime": 1796916021.3524,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916059572_17322417b885.webp": {
-    "mtime": 1796916059.5735767,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916167583_9a27b9cb2c2a.webp": {
-    "mtime": 1796916167.5852208,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916348932_55baa36664e3.webp": {
-    "mtime": 1796916348.9326282,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916414983_18266853258c.webp": {
-    "mtime": 1796916414.9829464,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916442626_197924bafff8.webp": {
-    "mtime": 1796916442.6277525,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916649714_21c491b13283.webp": {
-    "mtime": 1796916649.7144644,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796916978336_0311105e0ece.webp": {
-    "mtime": 1796916978.3372192,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917027283_5e8ccffbd143.webp": {
-    "mtime": 1796917027.2853613,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917080973_cfe1deecf4b0.webp": {
-    "mtime": 1796917080.974015,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796917154997_ef55eb2b6934.webp": {
-    "mtime": 1796917154.9976938,
-    "seen": 1796917197.7931542,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   },
   "backend/routes/consultasAnticiposRoutes.js": {
@@ -3432,69 +2610,21 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/EstadoAnticipos.jsx": {
-    "mtime": 1796944907.1579478,
-    "seen": 1796944973.3557527,
-    "ast_hash": "4f1af55aad0f672d53e5388e3efe5381",
+    "mtime": 1797242156.1253288,
+    "seen": 1797242494.3379776,
+    "ast_hash": "bed4369dac6918524c867ff09cb2c76c",
     "semantic_hash": ""
   },
   "frontend/src/pages/EstadoCxc.jsx": {
-    "mtime": 1796944907.1579478,
-    "seen": 1796944973.3557527,
-    "ast_hash": "2881d3bba6429e7400414396b6ec95e4",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796944931171_2025b817a021.pdf": {
-    "mtime": 1796944931.1718762,
-    "seen": 1796944973.356314,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796944931171_29c9d1fd6f89.pdf": {
-    "mtime": 1796944931.1718762,
-    "seen": 1796944973.356314,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796944931172_59bf73dce522.pdf": {
-    "mtime": 1796944931.1718762,
-    "seen": 1796944973.356314,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1796944931172_9cde9f012d8b.webp": {
-    "mtime": 1796944931.1718762,
-    "seen": 1796944973.356314,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+    "mtime": 1797242156.2095683,
+    "seen": 1797242494.3379776,
+    "ast_hash": "fa72bafbe4f7d0a305ca0b67c0e5ee0b",
     "semantic_hash": ""
   },
   "backend/utils/pedidoDurationUtils.js": {
     "mtime": 1797082601.5858953,
     "seen": 1797082712.4983766,
     "ast_hash": "d13f9d33f00be0ae40b9178b5616857a",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797082663341_48b0db6457cd.pdf": {
-    "mtime": 1797082663.3419693,
-    "seen": 1797082712.4995499,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797082663342_77971433e23c.pdf": {
-    "mtime": 1797082663.3430543,
-    "seen": 1797082712.4995499,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797082663342_809173cfdb2b.pdf": {
-    "mtime": 1797082663.3425355,
-    "seen": 1797082712.4995499,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797082663343_ae406198209b.webp": {
-    "mtime": 1797082663.343769,
-    "seen": 1797082712.4995499,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
     "semantic_hash": ""
   },
   "backend/services/competenciaPricesService.js": {
@@ -3515,52 +2645,22 @@
     "ast_hash": "db44dab14ea07acc9ba3933ca60b99e4",
     "semantic_hash": ""
   },
-  "backend/uploads/pagos/pago_501_1797086222068_0688372a6a4b.pdf": {
-    "mtime": 1797086222.0689552,
-    "seen": 1797086264.6560798,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+  "backend/test/securityAndFixesP0P1.test.js": {
+    "mtime": 1797241929.3865936,
+    "seen": 1797242494.3379776,
+    "ast_hash": "573279a7dae84f136bac6ab295f47581",
     "semantic_hash": ""
   },
-  "backend/uploads/pagos/pago_501_1797086222068_2443babf08ad.pdf": {
-    "mtime": 1797086222.0689552,
-    "seen": 1797086264.6560798,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
+  "backend/test/sysSaasAndFlashIntegrity.test.js": {
+    "mtime": 1797241837.1028755,
+    "seen": 1797242494.3379776,
+    "ast_hash": "462a97c3e8b5c7cfa6157dd6ad6375fd",
     "semantic_hash": ""
   },
-  "backend/uploads/pagos/pago_501_1797086222069_ac5c181d1f15.pdf": {
-    "mtime": 1797086222.0689552,
-    "seen": 1797086264.6560798,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797086222069_cc21a1670dbc.webp": {
-    "mtime": 1797086222.0704305,
-    "seen": 1797086264.6560798,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797088179510_05d23ca6f8cc.pdf": {
-    "mtime": 1797088179.5112584,
-    "seen": 1797088220.914345,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797088179511_376657d2c919.pdf": {
-    "mtime": 1797088179.5119166,
-    "seen": 1797088220.914345,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797088179512_385c3b383ddc.pdf": {
-    "mtime": 1797088179.512711,
-    "seen": 1797088220.914345,
-    "ast_hash": "36efe090be45da64fc0a5a9395fe4221",
-    "semantic_hash": ""
-  },
-  "backend/uploads/pagos/pago_501_1797088179512_020d2ee14bc4.webp": {
-    "mtime": 1797088179.512711,
-    "seen": 1797088220.914345,
-    "ast_hash": "6578dcf078d6de6e5b57927c6e155fe8",
+  "frontend/test/useCachedApiAndLazyExport.test.js": {
+    "mtime": 1797241837.1873524,
+    "seen": 1797242494.3379776,
+    "ast_hash": "fd726f08daf8898f19fe5df50450b113",
     "semantic_hash": ""
   }
 }
