@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
     Truck, CheckCircle, XCircle, RefreshCw, AlertTriangle, ExternalLink,
     CreditCard, DollarSign, FileText, CheckCircle2, Clock, Scale, Eye,
-    TrendingUp, TrendingDown, Layers, ChevronRight, Filter, Sliders, CheckSquare, Plus,
+    TrendingUp, TrendingDown, Layers, ChevronRight, ChevronDown, Calendar, Filter, Sliders, CheckSquare, Plus,
     Activity, ShieldCheck, Key, Copy, Lock, EyeOff, Save, ArrowUp, ArrowDown, ArrowUpDown
 } from 'lucide-react';
 import { useToast } from '../components/Toast';
@@ -267,6 +267,52 @@ export default function PedidosCombustible() {
     const [showDetalleModal, setShowDetalleModal] = useState(false);
     const [selectedOrderDetalle, setSelectedOrderDetalle] = useState(null);
     const [promedioDetalleModal, setPromedioDetalleModal] = useState(null);
+
+    // Modal de Histórico de Inventarios de Tanques (ADM-0036)
+    const [inventarioHistorialModal, setInventarioHistorialModal] = useState(null);
+    const [invHistDias, setInvHistDias] = useState(15);
+    const [invHistDesde, setInvHistDesde] = useState('');
+    const [invHistHasta, setInvHistHasta] = useState('');
+    const [invHistViewMode, setInvHistViewMode] = useState('dia'); // 'dia' | 'turno'
+    const [invHistExpandedDays, setInvHistExpandedDays] = useState({});
+    const [invHistData, setInvHistData] = useState(null);
+    const [invHistLoading, setInvHistLoading] = useState(false);
+
+    const fetchInventarioHistorial = async (stationId, params = {}) => {
+        if (!stationId) return;
+        setInvHistLoading(true);
+        try {
+            const query = {};
+            if (params.desde) query.desde = params.desde;
+            if (params.hasta) query.hasta = params.hasta;
+            if (params.dias) query.dias = params.dias;
+            const res = await api.get(`/operaciones/pedidos/historial-inventario/${stationId}`, { params: query });
+            const payload = res.data || { dias: [] };
+            setInvHistData(payload);
+            if (payload.desde) setInvHistDesde(payload.desde);
+            if (payload.hasta) setInvHistHasta(payload.hasta);
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al consultar historial de inventarios', 'error');
+            setInvHistData({ dias: [] });
+        } finally {
+            setInvHistLoading(false);
+        }
+    };
+
+    const openInventarioHistorial = (stationId, stationTitle) => {
+        if (!stationId) return;
+        const hastaDefault = fechaServidor || todayStr();
+        setInventarioHistorialModal({ stationId, stationTitle });
+        setInvHistDias(15);
+        setInvHistViewMode('dia');
+        setInvHistExpandedDays({});
+        setInvHistData(null);
+        fetchInventarioHistorial(stationId, { hasta: hastaDefault, dias: 15 });
+    };
+
+    const toggleInvHistDay = (fecha) => {
+        setInvHistExpandedDays(prev => ({ ...prev, [fecha]: !prev[fecha] }));
+    };
 
     // Diagnóstico Portal Puma
     const [showDiagnosticoModal, setShowDiagnosticoModal] = useState(false);
@@ -1234,6 +1280,33 @@ export default function PedidosCombustible() {
                         )}
                     </h3>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        {metaInfo?.onOpenInventarioHistorial && (
+                            <button
+                                type="button"
+                                onClick={metaInfo.onOpenInventarioHistorial}
+                                disabled={loading || metaInfo.canRefresh === false}
+                                title="Consultar inventario del día anterior y días atrás (cierre diario y por turno)"
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.35rem',
+                                    height: '28px',
+                                    padding: '0 0.65rem',
+                                    borderRadius: '6px',
+                                    border: '1px solid rgba(2, 132, 199, 0.45)',
+                                    background: 'rgba(14, 165, 233, 0.14)',
+                                    color: '#0284c7',
+                                    fontSize: '0.74rem',
+                                    fontWeight: 700,
+                                    cursor: (loading || metaInfo.canRefresh === false) ? 'not-allowed' : 'pointer',
+                                    opacity: (loading || metaInfo.canRefresh === false) ? 0.6 : 1,
+                                    whiteSpace: 'nowrap'
+                                }}
+                            >
+                                <Calendar size={13} />
+                                <span>Histórico</span>
+                            </button>
+                        )}
                         {metaInfo?.onRefresh && (
                             <button
                                 type="button"
@@ -1311,7 +1384,32 @@ export default function PedidosCombustible() {
                             {/* INVENTARIO */}
                             <tr style={{ background: 'rgba(56,189,248,0.08)' }}>
                                 <td style={{ padding: '0.45rem 0.65rem', fontWeight: 'bold', borderBottom: '1px solid var(--border)', color: '#0284c7' }}>
-                                    INVENTARIO
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                        <span>INVENTARIO</span>
+                                        {metaInfo?.onOpenInventarioHistorial && metaInfo?.canRefresh !== false && (
+                                            <button
+                                                type="button"
+                                                onClick={metaInfo.onOpenInventarioHistorial}
+                                                title="Corroborar inventario del día anterior y días atrás"
+                                                style={{
+                                                    fontSize: '0.62rem',
+                                                    fontWeight: 'bold',
+                                                    padding: '0.1rem 0.38rem',
+                                                    borderRadius: '4px',
+                                                    border: '1px solid rgba(2, 132, 199, 0.4)',
+                                                    background: 'rgba(14, 165, 233, 0.14)',
+                                                    color: '#0284c7',
+                                                    cursor: 'pointer',
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: '0.2rem'
+                                                }}
+                                            >
+                                                <Calendar size={10} />
+                                                <span>Ver días atrás</span>
+                                            </button>
+                                        )}
+                                    </div>
                                 </td>
                                 <td style={{ textAlign: 'right', padding: '0.45rem 0.65rem', borderBottom: '1px solid var(--border)', borderLeft: '2px solid rgba(245,158,11,0.3)', fontWeight: 'bold', color: 'var(--text-color, var(--text))' }}>{numFmt(matrixData.D.inventario)}</td>
                                 <td style={{ textAlign: 'right', padding: '0.45rem 0.65rem', borderBottom: '1px solid var(--border)', borderLeft: '2px solid rgba(16,185,129,0.3)', fontWeight: 'bold', color: 'var(--text-color, var(--text))' }}>{numFmt(matrixData.R.inventario)}</td>
@@ -2663,7 +2761,11 @@ export default function PedidosCombustible() {
                                         fechaHoraLabel: datosMeta.fechaHoraLabel,
                                         fechaCierreLabel: datosMeta.fechaCierreLabel,
                                         canRefresh: Boolean(selectedEstacion),
-                                        onRefresh: () => fetchOperationalData(selectedEstacion, fechaServidor || todayStr(), { forceFreshServerDate: true, showSuccessToast: true })
+                                        onRefresh: () => fetchOperationalData(selectedEstacion, fechaServidor || todayStr(), { forceFreshServerDate: true, showSuccessToast: true }),
+                                        onOpenInventarioHistorial: () => openInventarioHistorial(
+                                            selectedEstacion,
+                                            estaciones.find(e => e.id_empresa === selectedEstacion)?.titulo || `Estación ${selectedEstacion}`
+                                        )
                                     }
                                 )
                             )}
@@ -2682,7 +2784,11 @@ export default function PedidosCombustible() {
                                         fechaHoraLabel: datosMeta2.fechaHoraLabel,
                                         fechaCierreLabel: datosMeta2.fechaCierreLabel,
                                         canRefresh: Boolean(selectedEstacion2),
-                                        onRefresh: () => fetchOperationalData2(selectedEstacion2, fechaServidor || fechaConsulta || todayStr(), { showSuccessToast: true })
+                                        onRefresh: () => fetchOperationalData2(selectedEstacion2, fechaServidor || fechaConsulta || todayStr(), { showSuccessToast: true }),
+                                        onOpenInventarioHistorial: () => openInventarioHistorial(
+                                            selectedEstacion2,
+                                            estaciones.find(e => e.id_empresa === selectedEstacion2)?.titulo || `Estación ${selectedEstacion2}`
+                                        )
                                     }
                                 )
                             )}
@@ -3797,6 +3903,385 @@ export default function PedidosCombustible() {
                                         </tr>
                                     </tfoot>
                                 </table>
+                            </div>
+                        </div>
+                    );
+                })()}
+            </Modal>
+
+            {/* Modal: Histórico de Inventarios de Tanques (ADM-0036) */}
+            <Modal
+                isOpen={Boolean(inventarioHistorialModal)}
+                onClose={() => setInventarioHistorialModal(null)}
+                title={
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <Calendar size={18} color="#0284c7" />
+                        <span>Histórico de Inventarios — {inventarioHistorialModal?.stationTitle || ''}</span>
+                    </span>
+                }
+                size="xl"
+                footer={
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                            {invHistData?.fuente === 'saas'
+                                ? 'Fuente: Cierres de turno (lectura final de tanque por día/turno)'
+                                : invHistData?.fuente === 'external'
+                                    ? 'Fuente: Lecturas de tanque RRS (último turno del día)'
+                                    : 'Consulte cualquier rango de hasta 90 días'}
+                        </span>
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => setInventarioHistorialModal(null)}
+                            style={{ height: '36px', padding: '0 1rem', fontSize: '0.8rem' }}
+                        >
+                            Cerrar
+                        </button>
+                    </div>
+                }
+            >
+                {inventarioHistorialModal && (() => {
+                    const diasList = Array.isArray(invHistData?.dias) ? invHistData.dias : [];
+                    const ultimoDia = diasList[0] || null;
+                    const diaAnterior = diasList[1] || null;
+                    const fuelDefs = [
+                        { key: 'D', label: 'Diésel', color: '#d97706' },
+                        { key: 'R', label: 'Regular', color: '#059669' },
+                        { key: 'S', label: 'Súper', color: '#dc2626' },
+                        { key: 'I', label: 'Ion', color: '#7c3aed' }
+                    ];
+                    const hasIonAny = diasList.some(d => (Number(d.inventario?.I) || 0) > 0 || (Number(d.recarga?.I) || 0) > 0);
+                    const shiftRows = diasList.flatMap(d => (d.turnos || []).slice().reverse().map(t => ({ ...t, dayFecha: d.fecha })));
+
+                    return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', fontSize: '0.8rem' }}>
+                            {/* Barra compacta de rango y vista */}
+                            <div
+                                className="card glass"
+                                style={{
+                                    padding: '0.7rem 0.9rem',
+                                    display: 'flex',
+                                    flexWrap: 'wrap',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '0.6rem'
+                                }}
+                            >
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                    {[7, 15, 30, 60].map((dNum) => {
+                                        const active = invHistDias === dNum;
+                                        return (
+                                            <button
+                                                key={dNum}
+                                                type="button"
+                                                disabled={invHistLoading}
+                                                onClick={() => {
+                                                    setInvHistDias(dNum);
+                                                    fetchInventarioHistorial(inventarioHistorialModal.stationId, {
+                                                        hasta: fechaServidor || todayStr(),
+                                                        dias: dNum
+                                                    });
+                                                }}
+                                                style={{
+                                                    height: '32px',
+                                                    padding: '0 0.65rem',
+                                                    borderRadius: '6px',
+                                                    fontSize: '0.76rem',
+                                                    fontWeight: 'bold',
+                                                    cursor: 'pointer',
+                                                    border: active ? '1px solid var(--primary)' : '1px solid var(--border)',
+                                                    background: active ? 'var(--primary)' : 'var(--bg-secondary)',
+                                                    color: active ? '#fff' : 'var(--text-color, var(--text))'
+                                                }}
+                                            >
+                                                {dNum} días
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                    <input
+                                        type="date"
+                                        value={invHistDesde}
+                                        onChange={(e) => setInvHistDesde(e.target.value)}
+                                        style={{ height: '34px', width: '130px', fontSize: '0.78rem', padding: '0 0.45rem' }}
+                                        title="Fecha desde"
+                                    />
+                                    <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>a</span>
+                                    <input
+                                        type="date"
+                                        value={invHistHasta}
+                                        onChange={(e) => setInvHistHasta(e.target.value)}
+                                        style={{ height: '34px', width: '130px', fontSize: '0.78rem', padding: '0 0.45rem' }}
+                                        title="Fecha hasta"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="btn-primary"
+                                        disabled={invHistLoading || !invHistDesde || !invHistHasta}
+                                        onClick={() => {
+                                            setInvHistDias(0);
+                                            fetchInventarioHistorial(inventarioHistorialModal.stationId, {
+                                                desde: invHistDesde,
+                                                hasta: invHistHasta
+                                            });
+                                        }}
+                                        style={{ height: '34px', padding: '0 0.85rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                    >
+                                        <RefreshCw size={13} className={invHistLoading ? 'spin' : ''} />
+                                        <span>Consultar</span>
+                                    </button>
+                                </div>
+
+                                <div style={{ display: 'inline-flex', padding: '2px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '6px', gap: '2px' }}>
+                                    {[
+                                        { id: 'dia', label: 'Por día (cierre)' },
+                                        { id: 'turno', label: 'Por turno (T1–T3)' }
+                                    ].map(mode => (
+                                        <button
+                                            key={mode.id}
+                                            type="button"
+                                            onClick={() => setInvHistViewMode(mode.id)}
+                                            style={{
+                                                height: '28px',
+                                                padding: '0 0.65rem',
+                                                fontSize: '0.74rem',
+                                                fontWeight: 700,
+                                                border: 'none',
+                                                borderRadius: '5px',
+                                                cursor: 'pointer',
+                                                background: invHistViewMode === mode.id ? '#0284c7' : 'transparent',
+                                                color: invHistViewMode === mode.id ? '#fff' : 'var(--text-muted)'
+                                            }}
+                                        >
+                                            {mode.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* Tarjetas rápidas: Cierre más reciente vs Día anterior */}
+                            {!invHistLoading && ultimoDia && (
+                                <div className="form-grid form-grid-2" style={{ gap: '0.65rem' }}>
+                                    {[
+                                        { title: 'Último cierre registrado', row: ultimoDia, accent: '#0284c7', bg: 'rgba(14, 165, 233, 0.08)', border: 'rgba(14, 165, 233, 0.35)' },
+                                        ...(diaAnterior ? [{ title: 'Día anterior', row: diaAnterior, accent: '#7c3aed', bg: 'rgba(124, 58, 237, 0.08)', border: 'rgba(124, 58, 237, 0.35)' }] : [])
+                                    ].map(card => (
+                                        <div
+                                            key={card.title}
+                                            style={{
+                                                padding: '0.65rem 0.85rem',
+                                                borderRadius: '8px',
+                                                background: card.bg,
+                                                border: `1px solid ${card.border}`,
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '0.35rem'
+                                            }}
+                                        >
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.3rem' }}>
+                                                <span style={{ fontSize: '0.73rem', fontWeight: 'bold', textTransform: 'uppercase', color: card.accent }}>
+                                                    {card.title}: {fmtDateArray(card.row.fecha)}
+                                                </span>
+                                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                                    Turno T{card.row.ultimo_turno}{card.row.hora_datos ? ` • ${card.row.hora_datos}` : ''}
+                                                </span>
+                                            </div>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.7rem', fontSize: '0.78rem' }}>
+                                                {fuelDefs.filter(f => f.key !== 'I' || hasIonAny).map(f => (
+                                                    <div key={f.key} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                                                        <span style={{ color: f.color, fontWeight: 'bold' }}>{f.label}:</span>
+                                                        <strong style={{ color: 'var(--text-color, var(--text))' }}>{numFmt(card.row.inventario?.[f.key])}</strong>
+                                                    </div>
+                                                ))}
+                                                <div style={{ marginLeft: 'auto', fontWeight: 'bold', color: card.accent }}>
+                                                    Total: {numFmt(card.row.total_galones)} gln
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+
+                            {/* Tabla histórica */}
+                            <div className="table-responsive" style={{ maxHeight: '420px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '8px' }}>
+                                {invHistLoading ? (
+                                    <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                                        Cargando historial de inventarios...
+                                    </div>
+                                ) : diasList.length === 0 ? (
+                                    <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                                        No se encontraron lecturas de inventario cerradas en el rango seleccionado ({fmtDateArray(invHistDesde)} al {fmtDateArray(invHistHasta)}).
+                                    </div>
+                                ) : invHistViewMode === 'dia' ? (
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '760px' }}>
+                                        <thead>
+                                            <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border)' }}>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>FECHA</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>CIERRE</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: '#d97706' }}>DIESEL</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: '#059669' }}>REGULAR</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: '#dc2626' }}>SUPER</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: '#7c3aed' }}>ION</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--primary)' }}>TOTAL GLN</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>RECARGAS DEL DÍA</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {diasList.map((day, idx) => {
+                                                const isExpanded = Boolean(invHistExpandedDays[day.fecha]);
+                                                const isYesterdayRow = idx === 1;
+                                                const recargasBadges = fuelDefs
+                                                    .filter(f => (Number(day.recarga?.[f.key]) || 0) > 0)
+                                                    .map(f => ({ ...f, val: Number(day.recarga[f.key]) }));
+                                                return (
+                                                    <React.Fragment key={day.fecha}>
+                                                        <tr
+                                                            onClick={() => toggleInvHistDay(day.fecha)}
+                                                            style={{
+                                                                borderBottom: '1px solid var(--border)',
+                                                                cursor: 'pointer',
+                                                                background: isYesterdayRow ? 'rgba(124, 58, 237, 0.05)' : (idx === 0 ? 'rgba(14, 165, 233, 0.06)' : 'transparent')
+                                                            }}
+                                                            title="Clic para desplegar el detalle por turno (T1, T2, T3)"
+                                                        >
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                                                                    {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                                                    <span>{fmtDateArray(day.fecha)}</span>
+                                                                    {idx === 0 && (
+                                                                        <span style={{ fontSize: '0.65rem', padding: '0.1rem 0.35rem', borderRadius: '4px', background: 'rgba(14, 165, 233, 0.16)', color: '#0284c7', fontWeight: 'bold' }}>
+                                                                            Último
+                                                                        </span>
+                                                                    )}
+                                                                    {isYesterdayRow && (
+                                                                        <span style={{ fontSize: '0.65rem', padding: '0.1rem 0.35rem', borderRadius: '4px', background: 'rgba(124, 58, 237, 0.16)', color: '#7c3aed', fontWeight: 'bold' }}>
+                                                                            Día ant.
+                                                                        </span>
+                                                                    )}
+                                                                </span>
+                                                            </td>
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.76rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                                                <strong style={{ color: 'var(--text-color, var(--text))' }}>T{day.ultimo_turno}</strong>
+                                                                {day.hora_datos ? ` · ${day.hora_datos}` : ''}
+                                                                <span style={{ marginLeft: '0.3rem', opacity: 0.7 }}>({day.turnos_count}t)</span>
+                                                            </td>
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', fontWeight: 'bold' }}>{numFmt(day.inventario?.D)}</td>
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', fontWeight: 'bold' }}>{numFmt(day.inventario?.R)}</td>
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', fontWeight: 'bold' }}>{numFmt(day.inventario?.S)}</td>
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', fontWeight: (Number(day.inventario?.I) || 0) > 0 ? 'bold' : 'normal', color: (Number(day.inventario?.I) || 0) > 0 ? 'var(--text-color, var(--text))' : 'var(--text-muted)' }}>
+                                                                {(Number(day.inventario?.I) || 0) > 0 ? numFmt(day.inventario?.I) : '—'}
+                                                            </td>
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', fontWeight: 'bold', color: 'var(--primary)' }}>
+                                                                {numFmt(day.total_galones)}
+                                                            </td>
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem' }}>
+                                                                {recargasBadges.length > 0 ? (
+                                                                    <div style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '0.25rem' }}>
+                                                                        {recargasBadges.map(rb => (
+                                                                            <span
+                                                                                key={rb.key}
+                                                                                style={{
+                                                                                    padding: '0.1rem 0.35rem',
+                                                                                    borderRadius: '4px',
+                                                                                    fontSize: '0.68rem',
+                                                                                    fontWeight: 'bold',
+                                                                                    background: 'rgba(16, 185, 129, 0.14)',
+                                                                                    color: '#059669',
+                                                                                    border: '1px solid rgba(16, 185, 129, 0.35)'
+                                                                                }}
+                                                                            >
+                                                                                +{numFmt(rb.val, 0)} {rb.key}
+                                                                            </span>
+                                                                        ))}
+                                                                    </div>
+                                                                ) : (
+                                                                    <span style={{ color: 'var(--text-muted)' }}>—</span>
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                        {isExpanded && (day.turnos || []).map(sh => {
+                                                            const shRecs = fuelDefs.filter(f => (Number(sh.recarga?.[f.key]) || 0) > 0);
+                                                            return (
+                                                                <tr key={`${day.fecha}-T${sh.turno}`} style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border)', fontSize: '0.75rem' }}>
+                                                                    <td style={{ padding: '0.35rem 0.5rem 0.35rem 1.75rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                                                        Turno {sh.turno}
+                                                                    </td>
+                                                                    <td style={{ padding: '0.35rem 0.5rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                                                        {sh.hora_datos || '—'}
+                                                                    </td>
+                                                                    {['D', 'R', 'S', 'I'].map(fk => (
+                                                                        <td key={fk} style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>
+                                                                            <div style={{ fontWeight: 600 }}>{numFmt(sh.inventario?.[fk])}</div>
+                                                                            <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                                                                                Ini: {numFmt(sh.inicial?.[fk], 0)}
+                                                                                {(Number(sh.consumo?.[fk]) || 0) > 0 ? ` · -${numFmt(sh.consumo[fk], 0)}` : ''}
+                                                                            </div>
+                                                                        </td>
+                                                                    ))}
+                                                                    <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--primary)' }}>
+                                                                        {numFmt(sh.total_galones)}
+                                                                    </td>
+                                                                    <td style={{ padding: '0.35rem 0.5rem', fontSize: '0.7rem' }}>
+                                                                        {shRecs.length > 0
+                                                                            ? shRecs.map(f => `+${numFmt(sh.recarga[f.key], 0)} ${f.key}`).join(' · ')
+                                                                            : '—'}
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        })}
+                                                    </React.Fragment>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                ) : (
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '820px' }}>
+                                        <thead>
+                                            <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border)' }}>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>FECHA</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>TURNO / HORA</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', color: '#d97706' }}>DIESEL</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', color: '#059669' }}>REGULAR</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', color: '#dc2626' }}>SUPER</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', color: '#7c3aed' }}>ION</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--primary)' }}>TOTAL GLN</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', textAlign: 'left', fontSize: '0.74rem', textTransform: 'uppercase' }}>RECARGA</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {shiftRows.map(sh => {
+                                                const shRecs = fuelDefs.filter(f => (Number(sh.recarga?.[f.key]) || 0) > 0);
+                                                return (
+                                                    <tr key={`${sh.dayFecha}-shift-${sh.turno}`} style={{ borderBottom: '1px solid var(--border)' }}>
+                                                        <td style={{ padding: '0.4rem 0.5rem', fontSize: '0.78rem', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                                            {fmtDateArray(sh.dayFecha)}
+                                                        </td>
+                                                        <td style={{ padding: '0.4rem 0.5rem', fontSize: '0.76rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                                            <strong style={{ color: 'var(--text-color, var(--text))' }}>T{sh.turno}</strong>
+                                                            {sh.hora_datos ? ` · ${sh.hora_datos}` : ''}
+                                                        </td>
+                                                        {['D', 'R', 'S', 'I'].map(fk => (
+                                                            <td key={fk} style={{ padding: '0.4rem 0.5rem', textAlign: 'right', fontSize: '0.78rem' }}>
+                                                                <div style={{ fontWeight: 'bold' }}>{numFmt(sh.inventario?.[fk])}</div>
+                                                                <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                                                                    Ini {numFmt(sh.inicial?.[fk], 0)} · -{numFmt(sh.consumo?.[fk], 0)}
+                                                                </div>
+                                                            </td>
+                                                        ))}
+                                                        <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', fontSize: '0.78rem', fontWeight: 'bold', color: 'var(--primary)' }}>
+                                                            {numFmt(sh.total_galones)}
+                                                        </td>
+                                                        <td style={{ padding: '0.4rem 0.5rem', fontSize: '0.72rem', color: '#059669', fontWeight: 600 }}>
+                                                            {shRecs.length > 0 ? shRecs.map(f => `+${numFmt(sh.recarga[f.key], 0)} ${f.key}`).join(' · ') : '—'}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                )}
                             </div>
                         </div>
                     );

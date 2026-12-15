@@ -1253,4 +1253,91 @@ describe('Control de Pagos — Capturas, Creación con Comprobantes, CANCELADO y
             }
         }
     });
+
+    it('ADM-0035: Editar el monto de un recordatorio con abonos existentes re-sincroniza el estado legacy (P <-> C) y evita pagos atascados en PENDIENTE', async () => {
+        // 1. Crear recordatorio SINI por $202.58 (caso real #14268)
+        const createRes = await requestJson('POST', '/api/operaciones/recordatorios', {
+            body: {
+                descripcion: 'SINI',
+                id_ubicacion: 1,
+                iniciar: '2026-12-08',
+                activo: true,
+                monto: 202.58,
+                repetir: 1,
+                repetir_desc: 'VEZ',
+                pagado: false
+            }
+        });
+        assert.equal(createRes.status, 200);
+        const recId = createRes.data.recordatorio_id;
+        const venId = createRes.data.first_vencimiento_id;
+
+        // 2. Registrar abono real de $202.28 (queda PARCIAL por $0.30, estado legacy 'P')
+        const abonoRes = await requestJson('POST', `/api/operaciones/recordatorios/vencimiento/${venId}/abonos`, {
+            body: {
+                tipo_operacion: 'CXP',
+                metodo_pago: 'TRANSFERENCIA',
+                cuenta_bancaria_id: 7,
+                cuenta_label: '[DAVIVIENDA] ANDELSA - (2510128744)',
+                referencia_doc: '580812302',
+                fecha_pago: '2026-12-09',
+                monto: 202.28
+            }
+        });
+        assert.equal(abonoRes.status, 201);
+        assert.equal(abonoRes.data.detail.resumen.estado_pago, 'PARCIAL');
+        let venRow = mockExternalDb.getState().vencimientos.find(v => Number(v.id) === Number(venId));
+        assert.equal(venRow.estado, 'P');
+
+        // 3. Corregir el monto del recordatorio a $202.28 -> debe re-sincronizar inmediatamente a 'C' (CANCELADO)
+        const editDownRes = await requestJson('POST', '/api/operaciones/recordatorios', {
+            body: {
+                id: recId,
+                descripcion: 'SINI',
+                id_ubicacion: 1,
+                iniciar: '2026-12-08',
+                activo: true,
+                monto: 202.28,
+                repetir: 1,
+                repetir_desc: 'VEZ',
+                pagado: false
+            }
+        });
+        assert.equal(editDownRes.status, 200);
+        venRow = mockExternalDb.getState().vencimientos.find(v => Number(v.id) === Number(venId));
+        assert.equal(venRow.estado, 'C', 'El vencimiento debe pasar a estado C en RRS al cubrirse el 100% tras bajar el monto');
+        assert.equal(String(venRow.fecha_cancelacion || '').slice(0, 10), '2026-12-09');
+
+        // 4. Si luego se sube el monto a $250.00, debe revertirse automáticamente a 'P' (PARCIAL)
+        const editUpRes = await requestJson('POST', '/api/operaciones/recordatorios', {
+            body: {
+                id: recId,
+                descripcion: 'SINI',
+                id_ubicacion: 1,
+                iniciar: '2026-12-08',
+                activo: true,
+                monto: 250.00,
+                repetir: 1,
+                repetir_desc: 'VEZ',
+                pagado: false
+            }
+        });
+        assert.equal(editUpRes.status, 200);
+        venRow = mockExternalDb.getState().vencimientos.find(v => Number(v.id) === Number(venId));
+        assert.equal(venRow.estado, 'P', 'Al subir el monto por encima de lo abonado debe volver a estado P');
+        assert.equal(venRow.fecha_cancelacion, null);
+
+        // 5. Auto-sanación en lectura: simular desincronización directa en RRS (monto=202.28, abono=202.28, pero RRS='P')
+        const recObj = mockExternalDb.getState().recordatorios.find(r => Number(r.id) === Number(recId));
+        recObj.monto = 202.28;
+        venRow.estado = 'P';
+        venRow.fecha_cancelacion = null;
+
+        const detRes = await requestJson('GET', `/api/operaciones/recordatorios/vencimiento/${venId}/detalle`);
+        assert.equal(detRes.status, 200);
+        assert.equal(detRes.data.vencimiento.estado, 'CANCELADO');
+        assert.equal(detRes.data.vencimiento.legacy_estado, 'C');
+        venRow = mockExternalDb.getState().vencimientos.find(v => Number(v.id) === Number(venId));
+        assert.equal(venRow.estado, 'C', 'getVencimientoDetail debe auto-sanar la desincronización en RRS');
+    });
 });

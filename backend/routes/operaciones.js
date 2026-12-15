@@ -511,6 +511,221 @@ async function fetchTankReadings(id_empresa, fecha, externalDb, accountingDb) {
     return { fecha: fecha, inventario: [] };
 }
 
+function aggregateTankHistoryRows(rawRows = []) {
+    const fuelKeys = ['D', 'R', 'S', 'I'];
+    const emptyFuelMap = () => ({ D: 0, R: 0, S: 0, I: 0 });
+    const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+    const dayMap = new Map();
+
+    for (const row of rawRows || []) {
+        const fecha = formatDateYMD(row?.fecha);
+        if (!fecha) continue;
+        const tipo = String(row?.tipo_combustible || '').trim().toUpperCase();
+        if (!fuelKeys.includes(tipo)) continue;
+        const turnoNum = parseInt(row?.turno, 10) || 1;
+
+        if (!dayMap.has(fecha)) {
+            dayMap.set(fecha, new Map());
+        }
+        const turnoMap = dayMap.get(fecha);
+        if (!turnoMap.has(turnoNum)) {
+            const dt = formatSqlDateTimeSV(row?.fecha_hora_datos);
+            turnoMap.set(turnoNum, {
+                fecha,
+                turno: turnoNum,
+                hora_datos: dt?.hora || null,
+                fecha_hora_label: dt?.label || null,
+                inventario: emptyFuelMap(),
+                inicial: emptyFuelMap(),
+                recarga: emptyFuelMap(),
+                consumo: emptyFuelMap(),
+                capacidad: emptyFuelMap(),
+                reserva: emptyFuelMap()
+            });
+        }
+
+        const shift = turnoMap.get(turnoNum);
+        shift.inventario[tipo] = round2(shift.inventario[tipo] + (Number(row?.lectura_actual) || 0));
+        shift.inicial[tipo] = round2(shift.inicial[tipo] + (Number(row?.lectura_anterior) || 0));
+        shift.recarga[tipo] = round2(shift.recarga[tipo] + (Number(row?.recarga) || 0));
+        shift.consumo[tipo] = round2(shift.consumo[tipo] + (Number(row?.diferencia) || 0));
+        shift.capacidad[tipo] = round2(shift.capacidad[tipo] + (Number(row?.capacidad) || 0));
+        shift.reserva[tipo] = round2(shift.reserva[tipo] + (Number(row?.reserva) || 0));
+        if (!shift.hora_datos && row?.fecha_hora_datos) {
+            const dt = formatSqlDateTimeSV(row.fecha_hora_datos);
+            shift.hora_datos = dt?.hora || null;
+            shift.fecha_hora_label = dt?.label || null;
+        }
+    }
+
+    const sortedDates = Array.from(dayMap.keys()).sort((a, b) => b.localeCompare(a));
+
+    return sortedDates.map((fecha) => {
+        const turnoMap = dayMap.get(fecha);
+        const turnosAsc = Array.from(turnoMap.values())
+            .sort((a, b) => a.turno - b.turno)
+            .map((s) => ({
+                ...s,
+                total_galones: round2(s.inventario.D + s.inventario.R + s.inventario.S + s.inventario.I),
+                total_recarga: round2(s.recarga.D + s.recarga.R + s.recarga.S + s.recarga.I)
+            }));
+
+        const firstShift = turnosAsc[0];
+        const lastShift = turnosAsc[turnosAsc.length - 1];
+        const recargaDia = emptyFuelMap();
+        const consumoDia = emptyFuelMap();
+
+        for (const s of turnosAsc) {
+            for (const k of fuelKeys) {
+                recargaDia[k] = round2(recargaDia[k] + s.recarga[k]);
+                consumoDia[k] = round2(consumoDia[k] + s.consumo[k]);
+            }
+        }
+
+        return {
+            fecha,
+            ultimo_turno: lastShift.turno,
+            turnos_count: turnosAsc.length,
+            hora_datos: lastShift.hora_datos,
+            fecha_hora_label: lastShift.fecha_hora_label,
+            inventario: { ...lastShift.inventario },
+            inicial: { ...firstShift.inicial },
+            recarga: recargaDia,
+            consumo: consumoDia,
+            capacidad: { ...lastShift.capacidad },
+            total_galones: lastShift.total_galones,
+            total_recarga: round2(recargaDia.D + recargaDia.R + recargaDia.S + recargaDia.I),
+            turnos: turnosAsc
+        };
+    });
+}
+
+async function fetchTankInventoryHistory(id_empresa, { desde = null, hasta = null, dias = 15 } = {}, externalDb = null, accountingDb = null) {
+    const hoySV = getElSalvadorTodayYMD();
+    const safeDias = Math.min(90, Math.max(1, parseInt(dias, 10) || 15));
+    let hastaYMD = formatDateYMD(hasta) || hoySV;
+    let desdeYMD = formatDateYMD(desde) || addDaysYMD(hastaYMD, -(safeDias - 1));
+
+    if (desdeYMD > hastaYMD) {
+        const tmp = desdeYMD;
+        desdeYMD = hastaYMD;
+        hastaYMD = tmp;
+    }
+
+    // Limitar ventana máxima a 90 días para proteger rendimiento en BD
+    const minAllowedDesde = addDaysYMD(hastaYMD, -89);
+    if (desdeYMD < minAllowedDesde) {
+        desdeYMD = minAllowedDesde;
+    }
+
+    // 1. Prioridad: sistema SaaS (gas_station_closeouts + gas_station_closeout_tank_readings)
+    if (accountingDb) {
+        try {
+            const branchId = await resolveStationBranchId(accountingDb, id_empresa);
+            if (branchId) {
+                const [rows] = await accountingDb.query(`
+                    SELECT
+                        DATE_FORMAT(c.fecha_turno, '%Y-%m-%d') AS fecha,
+                        c.numero_turno AS turno,
+                        DATE_FORMAT(COALESCE(c.updated_at, c.closed_at, c.created_at), '%Y-%m-%d %H:%i:%s') AS fecha_hora_datos,
+                        CASE
+                            WHEN t.tipo_combustible = 4 OR t.descripcion LIKE '%Ion%' THEN 'I'
+                            WHEN t.tipo_combustible = 3 OR t.descripcion LIKE '%Diesel%' THEN 'D'
+                            WHEN t.tipo_combustible = 2 OR t.descripcion LIKE '%Super%' THEN 'S'
+                            WHEN t.tipo_combustible = 1 OR t.descripcion LIKE '%Regular%' THEN 'R'
+                            ELSE 'D'
+                        END AS tipo_combustible,
+                        COALESCE(tr.lectura_anterior, 0) AS lectura_anterior,
+                        COALESCE(tr.recarga, 0) AS recarga,
+                        COALESCE(tr.lectura_actual, 0) AS lectura_actual,
+                        COALESCE(tr.diferencia, 0) AS diferencia,
+                        COALESCE(t.capacidad, 0) AS capacidad,
+                        COALESCE(t.reserva, 0) AS reserva
+                    FROM gas_station_closeouts c
+                    INNER JOIN gas_station_closeout_tank_readings tr ON tr.closeout_id = c.id
+                    INNER JOIN gas_station_tanks t ON t.id = tr.tank_id
+                    WHERE c.branch_id = ?
+                      AND c.estado = 'cerrado'
+                      AND c.fecha_turno BETWEEN ? AND ?
+                    ORDER BY c.fecha_turno DESC, CAST(c.numero_turno AS UNSIGNED) ASC, t.codigo ASC
+                `, [branchId, desdeYMD, hastaYMD]);
+
+                if (rows && rows.length > 0) {
+                    const diasAgg = aggregateTankHistoryRows(rows);
+                    return {
+                        id_empresa: String(id_empresa),
+                        fuente: 'saas',
+                        desde: desdeYMD,
+                        hasta: hastaYMD,
+                        dias_con_datos: diasAgg.length,
+                        dias: diasAgg
+                    };
+                }
+            }
+        } catch (saasErr) {
+            console.warn('SaaS historial-inventario warning:', saasErr.message);
+        }
+    }
+
+    // 2. Fallback: base heredada (externalDb - lecturas_tanque)
+    if (externalDb) {
+        try {
+            const [rows] = await externalDb.query(`
+                SELECT
+                    DATE_FORMAT(a.fecha, '%Y-%m-%d') AS fecha,
+                    a.turno AS turno,
+                    DATE_FORMAT(a.fec_copia, '%Y-%m-%d %H:%i:%s') AS fecha_hora_datos,
+                    CASE
+                        WHEN a.id_empresa = '008' THEN
+                            CASE
+                                WHEN b.descripcion LIKE '%DIESEL%' OR (a.id LIKE '%-T' AND b.codigo_producto = '03') THEN 'D'
+                                WHEN b.descripcion LIKE '%SUPER%' OR (a.id LIKE '%-T' AND b.codigo_producto = '01') THEN 'S'
+                                WHEN b.descripcion LIKE '%REGULAR%' OR (a.id LIKE '%-T' AND b.codigo_producto = '02') THEN 'R'
+                                ELSE IF(c.tipo_combustible='M','I',c.tipo_combustible)
+                            END
+                        ELSE IF(c.tipo_combustible='M','I',c.tipo_combustible)
+                    END AS tipo_combustible,
+                    COALESCE(b.anterior, 0) AS lectura_anterior,
+                    COALESCE(b.recarga, 0) AS recarga,
+                    COALESCE(b.lectura, 0) AS lectura_actual,
+                    COALESCE(b.diferencia, 0) AS diferencia,
+                    COALESCE(c.capacidad, 0) AS capacidad,
+                    COALESCE(c.galones_reserva, 0) AS reserva
+                FROM lecturas_tanque a
+                INNER JOIN detalle_lecturas_tanque b ON a.id = b.id_lectura AND a.id_empresa = b.id_empresa
+                LEFT JOIN tanques c ON b.codigo_producto = c.id AND b.id_empresa = c.id_empresa
+                WHERE a.id_empresa = ?
+                  AND a.fecha BETWEEN ? AND ?
+                ORDER BY a.fecha DESC, a.turno ASC
+            `, [id_empresa, desdeYMD, hastaYMD]);
+
+            if (rows && rows.length > 0) {
+                const diasAgg = aggregateTankHistoryRows(rows);
+                return {
+                    id_empresa: String(id_empresa),
+                    fuente: 'external',
+                    desde: desdeYMD,
+                    hasta: hastaYMD,
+                    dias_con_datos: diasAgg.length,
+                    dias: diasAgg
+                };
+            }
+        } catch (extErr) {
+            console.warn('ExternalDb historial-inventario warning:', extErr.message);
+        }
+    }
+
+    return {
+        id_empresa: String(id_empresa),
+        fuente: 'none',
+        desde: desdeYMD,
+        hasta: hastaYMD,
+        dias_con_datos: 0,
+        dias: []
+    };
+}
+
 async function fetchPromedios(id_empresa, fecha, externalDb, accountingDb, options = {}) {
     const agg = { D: 0, R: 0, S: 0, I: 0 };
     const now = options.now instanceof Date ? options.now : new Date();
@@ -679,6 +894,24 @@ router.get('/operaciones/pedidos/datos-tanque/:id_empresa/:fecha', authenticateT
         res.json(data);
     } catch (error) { 
         sendSafeError(res, error, 'Error al consultar datos de tanque'); 
+    }
+});
+
+router.get('/operaciones/pedidos/historial-inventario/:id_empresa', authenticateToken, requirePermission(pedidosViewPerms), async (req, res) => {
+    try {
+        const { id_empresa } = req.params;
+        const { desde, hasta, dias } = req.query || {};
+        const externalDb = await getExternalDb().catch(() => null);
+        const accountingDb = await getAccountingDb().catch(() => null);
+        const history = await fetchTankInventoryHistory(
+            id_empresa,
+            { desde, hasta, dias },
+            externalDb,
+            accountingDb
+        );
+        res.json(history);
+    } catch (error) {
+        sendSafeError(res, error, 'Error al consultar historial de inventarios');
     }
 });
 
@@ -1388,10 +1621,13 @@ router.get('/operaciones/recordatorios', authenticateToken, requirePermission(re
         }
         query += " ORDER BY a.vencimiento ";
         const [rows] = await externalDb.query(query, params);
-        const enriched = await recordatoriosPagosService.enrichRecordatoriosList(db, rows);
-        const finalRows = estado === 'PARCIAL'
-            ? enriched.filter(r => r.estado_pago === 'PARCIAL')
-            : enriched;
+        const enriched = await recordatoriosPagosService.enrichRecordatoriosList(db, rows, { externalDb });
+        let finalRows = enriched;
+        if (estado === 'PARCIAL') {
+            finalRows = enriched.filter(r => r.estado_pago === 'PARCIAL');
+        } else if (estado === 'P') {
+            finalRows = enriched.filter(r => r.estado_pago !== 'CANCELADO');
+        }
         res.json(finalRows);
     } catch (error) { 
         sendSafeError(res, error, 'Error al consultar recordatorios'); 
@@ -1591,6 +1827,23 @@ router.post('/operaciones/recordatorios', authenticateToken, requirePermission([
             throw errTx;
         } finally {
             connection.release();
+        }
+
+        // ADM-0035: Si se editó un recordatorio existente con cuotas/abonos preservados (p. ej. cambio de monto),
+        // re-sincronizar el estado legacy de cada vencimiento con sus abonos para evitar que pagos 100% cubiertos
+        // queden atascados como 'P' (PENDIENTE) o que un aumento de monto deje un parcial en 'C'.
+        if (id && preservePaidSchedule && existingIds.length > 0 && db) {
+            for (const venId of existingIds) {
+                try {
+                    await recordatoriosPagosService.syncVencimientoWithAbonos({
+                        db,
+                        externalDb,
+                        vencimientoId: venId
+                    });
+                } catch (syncErr) {
+                    console.warn(`[Recordatorios] Aviso re-sincronizando vencimiento #${venId} tras editar recordatorio #${id}:`, syncErr.message);
+                }
+            }
         }
 
         // Si se editó un recordatorio pendiente que ya tenía comprobantes o meta preasignados,
@@ -3804,6 +4057,8 @@ router.formatSqlDateTimeSV = formatSqlDateTimeSV;
 router.addDaysYMD = addDaysYMD;
 router.getElSalvadorTodayYMD = getElSalvadorTodayYMD;
 router.fetchPromedios = fetchPromedios;
+router.aggregateTankHistoryRows = aggregateTankHistoryRows;
+router.fetchTankInventoryHistory = fetchTankInventoryHistory;
 router.reconcileScheduledOrdersWithRefills = reconcileScheduledOrdersWithRefills;
 router.fetchProgramadosEstacion = fetchProgramadosEstacion;
 
@@ -3819,5 +4074,7 @@ module.exports.formatSqlDateTimeSV = formatSqlDateTimeSV;
 module.exports.addDaysYMD = addDaysYMD;
 module.exports.getElSalvadorTodayYMD = getElSalvadorTodayYMD;
 module.exports.fetchPromedios = fetchPromedios;
+module.exports.aggregateTankHistoryRows = aggregateTankHistoryRows;
+module.exports.fetchTankInventoryHistory = fetchTankInventoryHistory;
 module.exports.reconcileScheduledOrdersWithRefills = reconcileScheduledOrdersWithRefills;
 module.exports.fetchProgramadosEstacion = fetchProgramadosEstacion;

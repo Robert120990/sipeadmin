@@ -1573,12 +1573,15 @@ export default function ControlRecordatorios() {
                                         No hay registros coincidentes con los filtros aplicados
                                     </td>
                                 </tr>
-                            ) : displayRecordatorios.map((r) => (
+                            ) : displayRecordatorios.map((r) => {
+                                const isRowCancelado = r.estado_pago === 'CANCELADO' || (Number(r.abonos_count || 0) === 0 && r.estado === 'CANCELADO');
+                                const rowEstadoLabel = isRowCancelado ? 'CANCELADO' : 'PENDIENTE';
+                                return (
                                 <tr
                                     key={r.id || `${r.id_recordatorio}-${r.vence}`}
                                     style={{
                                         borderBottom: '1px solid rgba(255,255,255,0.05)',
-                                        backgroundColor: r.estado === 'CANCELADO' ? 'rgba(40, 167, 69, 0.05)' : 'transparent'
+                                        backgroundColor: isRowCancelado ? 'rgba(40, 167, 69, 0.05)' : 'transparent'
                                     }}
                                 >
                                     <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', fontWeight: 'bold', color: 'var(--text-muted)' }}>
@@ -1907,10 +1910,10 @@ export default function ControlRecordatorios() {
                                                 borderRadius: '4px',
                                                 fontSize: '0.72rem',
                                                 fontWeight: 'bold',
-                                                backgroundColor: r.estado === 'CANCELADO' ? 'rgba(40,167,69,0.2)' : 'rgba(255,193,7,0.2)',
-                                                color: r.estado === 'CANCELADO' ? '#28a745' : '#ffc107'
+                                                backgroundColor: isRowCancelado ? 'rgba(40,167,69,0.2)' : 'rgba(255,193,7,0.2)',
+                                                color: isRowCancelado ? '#28a745' : '#ffc107'
                                             }}>
-                                                {r.estado}
+                                                {rowEstadoLabel}
                                             </span>
                                         )}
                                     </td>
@@ -1924,9 +1927,9 @@ export default function ControlRecordatorios() {
                                             className="btn-primary"
                                             style={{
                                                 padding: '0.3rem',
-                                                backgroundColor: r.estado_pago === 'PARCIAL' ? '#0ea5e9' : (r.estado === 'CANCELADO' ? '#10b981' : undefined)
+                                                backgroundColor: r.estado_pago === 'PARCIAL' ? '#0ea5e9' : (isRowCancelado ? '#10b981' : undefined)
                                             }}
-                                            title={r.estado === 'CANCELADO' ? 'Ver pagos y comprobantes' : (r.estado_pago === 'PARCIAL' ? 'Aplicar siguiente abono / completar saldo' : 'Registrar pago o abono parcial')}
+                                            title={isRowCancelado ? 'Ver pagos y comprobantes' : (r.estado_pago === 'PARCIAL' ? 'Aplicar siguiente abono / completar saldo' : 'Registrar pago o abono parcial')}
                                             onClick={() => setPagosPopupRow(r)}
                                         >
                                             <CheckCircle size={14} />
@@ -1977,9 +1980,9 @@ export default function ControlRecordatorios() {
                                         <button
                                             type="button"
                                             className="btn-success"
-                                            style={{ padding: '0.3rem', backgroundColor: r.estado === 'CANCELADO' ? '#6366f1' : '#17a2b8' }}
-                                            title={r.estado === 'CANCELADO' ? 'Gestionar Forma / Comprobantes' : 'Editar Recordatorio'}
-                                            onClick={() => r.estado === 'CANCELADO' ? setPagosPopupRow(r) : loadForEdit(r)}
+                                            style={{ padding: '0.3rem', backgroundColor: isRowCancelado ? '#6366f1' : '#17a2b8' }}
+                                            title={isRowCancelado ? 'Gestionar Forma / Comprobantes' : 'Editar Recordatorio'}
+                                            onClick={() => isRowCancelado ? setPagosPopupRow(r) : loadForEdit(r)}
                                         >
                                             <Edit size={14} />
                                         </button>
@@ -1988,7 +1991,7 @@ export default function ControlRecordatorios() {
                                             className="btn-danger"
                                             style={{ padding: '0.3rem' }}
                                             title={r.abonos_count > 0 ? 'Elimine los abonos desde el popup de pagos antes de borrar' : 'Eliminar'}
-                                            disabled={r.estado === 'CANCELADO' || r.abonos_count > 0}
+                                            disabled={isRowCancelado || r.abonos_count > 0}
                                             onClick={() => handleDelete(r)}
                                         >
                                             <Trash2 size={14} />
@@ -1996,7 +1999,8 @@ export default function ControlRecordatorios() {
                                         </div>
                                     </td>
                                 </tr>
-                            ))}
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>

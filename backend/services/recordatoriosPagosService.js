@@ -761,7 +761,7 @@ async function syncVencimientoWithAbonos({ db, externalDb, vencimientoId, forceP
  * Enriquece la lista de recordatorios de GET /api/operaciones/recordatorios con
  * abonos parciales, saldo pendiente real, comprobantes y tipo de operación (CXP/CXC/GASTO).
  */
-async function enrichRecordatoriosList(db, rows = []) {
+async function enrichRecordatoriosList(db, rows = [], { externalDb = null } = {}) {
     if (!Array.isArray(rows) || rows.length === 0) return [];
     await ensureRecordatoriosPagosTables(db);
 
@@ -812,12 +812,28 @@ async function enrichRecordatoriosList(db, rows = []) {
         metaByVen.set(Number(m.vencimiento_id), m);
     }
 
-    return rows.map(row => {
+    const desyncedIds = [];
+
+    const enriched = rows.map(row => {
         const vid = Number(row.id);
         const abonos = abonosByVen.get(vid) || [];
         const meta = metaByVen.get(vid) || null;
         const legacyFlag = row.estado === 'CANCELADO' || row.estado === 'C' ? 'C' : 'P';
         const balance = computePaymentBalance(row.monto, abonos, legacyFlag);
+
+        // Si existen abonos reales en SIPE Admin y el estado legacy de RRS quedó desfasado
+        // (p. ej. tras editar el monto del recordatorio), normalizar la vista y programar auto-sanación.
+        const hasAbonos = abonos.length > 0;
+        const effectiveEstado = hasAbonos
+            ? (balance.estado_pago === 'CANCELADO' ? 'CANCELADO' : 'PENDIENTE')
+            : row.estado;
+        const effectiveFechaCancelacion = hasAbonos
+            ? (balance.estado_pago === 'CANCELADO' ? (row.fecha_cancelacion || balance.ultima_fecha_pago) : null)
+            : row.fecha_cancelacion;
+
+        if (hasAbonos && legacyFlag !== balance.legacy_estado) {
+            desyncedIds.push(vid);
+        }
 
         const tipoOperacion = meta?.tipo_operacion
             || (abonos.length > 0 ? abonos[abonos.length - 1].tipo_operacion : 'CXP');
@@ -835,6 +851,8 @@ async function enrichRecordatoriosList(db, rows = []) {
 
         return {
             ...row,
+            estado: effectiveEstado,
+            fecha_cancelacion: effectiveFechaCancelacion,
             tipo_operacion: tipoOperacion,
             monto_pagado: balance.monto_pagado,
             saldo_pendiente: balance.saldo_pendiente,
@@ -850,6 +868,18 @@ async function enrichRecordatoriosList(db, rows = []) {
             estado_conciliacion: estadoConciliacion
         };
     });
+
+    if (externalDb && desyncedIds.length > 0) {
+        for (const vid of desyncedIds) {
+            try {
+                await syncVencimientoWithAbonos({ db, externalDb, vencimientoId: vid });
+            } catch (healErr) {
+                console.warn(`[RecordatoriosPagos] Aviso auto-sanando vencimiento #${vid}:`, healErr.message);
+            }
+        }
+    }
+
+    return enriched;
 }
 
 /**
@@ -1155,6 +1185,17 @@ async function getVencimientoDetail({ db, externalDb, vencimientoId }) {
     ]);
 
     const balance = computePaymentBalance(ven.monto, abonos, ven.legacy_estado);
+    const currentLegacyFlag = String(ven.legacy_estado || '').toUpperCase() === 'C' ? 'C' : 'P';
+    if (abonos.length > 0 && currentLegacyFlag !== balance.legacy_estado) {
+        try {
+            await syncVencimientoWithAbonos({ db, externalDb, vencimientoId });
+            ven.legacy_estado = balance.legacy_estado;
+            ven.estado = balance.estado_pago === 'CANCELADO' ? 'CANCELADO' : 'PENDIENTE';
+            ven.fecha_cancelacion = balance.legacy_estado === 'C' ? (ven.fecha_cancelacion || balance.ultima_fecha_pago) : null;
+        } catch (healErr) {
+            console.warn(`[RecordatoriosPagos] Aviso auto-sanando detalle de vencimiento #${vencimientoId}:`, healErr.message);
+        }
+    }
     const meta = metaRows[0] || {
         vencimiento_id: Number(vencimientoId),
         recordatorio_id: Number(ven.id_recordatorio),

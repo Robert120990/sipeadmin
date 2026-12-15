@@ -8,6 +8,8 @@ const {
     inferBankNameFromText,
     inferUbicacionTags,
     fetchPromedios,
+    aggregateTankHistoryRows,
+    fetchTankInventoryHistory,
     reconcileScheduledOrdersWithRefills,
     fetchProgramadosEstacion
 } = require('../routes/operaciones');
@@ -382,6 +384,84 @@ describe('Operaciones - Pedidos Combustible Pagination Tests', () => {
             assert.strictEqual(res.R, 1250);
             assert.strictEqual(res.meta.desglose_diario.length, 2);
             assert.deepStrictEqual(res.meta.totales_ventana, { D: 5000, R: 2500, S: 0, I: 0 });
+        });
+    });
+
+    describe('ADM-0036: Histórico diario y por turno de inventarios de tanques', () => {
+        it('aggregateTankHistoryRows debe agrupar por fecha/turno, tomar cierre del último turno y sumar recargas y consumos diarios', () => {
+            const rows = [
+                // Día 14/12 Turno 1 (con recarga de Diesel)
+                { fecha: '2026-12-14', turno: '1', fecha_hora_datos: '2026-12-14 14:00:00', tipo_combustible: 'D', lectura_anterior: 1500, recarga: 2000, lectura_actual: 3100, diferencia: 400 },
+                { fecha: '2026-12-14', turno: '1', fecha_hora_datos: '2026-12-14 14:00:00', tipo_combustible: 'R', lectura_anterior: 3700, recarga: 0, lectura_actual: 3400, diferencia: 300 },
+                // Día 14/12 Turno 3 (cierre del día)
+                { fecha: '2026-12-14', turno: '3', fecha_hora_datos: '2026-12-15 06:10:00', tipo_combustible: 'D', lectura_anterior: 3100, recarga: 0, lectura_actual: 1995, diferencia: 1105 },
+                { fecha: '2026-12-14', turno: '3', fecha_hora_datos: '2026-12-15 06:10:00', tipo_combustible: 'R', lectura_anterior: 3400, recarga: 0, lectura_actual: 3100, diferencia: 300 },
+                { fecha: '2026-12-14', turno: '3', fecha_hora_datos: '2026-12-15 06:10:00', tipo_combustible: 'S', lectura_anterior: 2540, recarga: 0, lectura_actual: 2440, diferencia: 100 },
+                { fecha: '2026-12-14', turno: '3', fecha_hora_datos: '2026-12-15 06:10:00', tipo_combustible: 'I', lectura_anterior: 290, recarga: 0, lectura_actual: 290, diferencia: 0 },
+                // Día anterior 13/12 Turno 3
+                { fecha: '2026-12-13', turno: '3', fecha_hora_datos: '2026-12-14 06:05:00', tipo_combustible: 'D', lectura_anterior: 1800, recarga: 0, lectura_actual: 1500, diferencia: 300 },
+                { fecha: '2026-12-13', turno: '3', fecha_hora_datos: '2026-12-14 06:05:00', tipo_combustible: 'R', lectura_anterior: 4000, recarga: 0, lectura_actual: 3700, diferencia: 300 }
+            ];
+
+            const dias = aggregateTankHistoryRows(rows);
+            assert.strictEqual(dias.length, 2);
+            // Más reciente primero
+            assert.strictEqual(dias[0].fecha, '2026-12-14');
+            assert.strictEqual(dias[1].fecha, '2026-12-13');
+
+            // Día 14/12: cierre del último turno (T3), inicial del primer turno (T1), recargas y consumo sumados
+            assert.strictEqual(dias[0].ultimo_turno, 3);
+            assert.strictEqual(dias[0].turnos_count, 2);
+            assert.strictEqual(dias[0].inventario.D, 1995);
+            assert.strictEqual(dias[0].inventario.R, 3100);
+            assert.strictEqual(dias[0].inventario.S, 2440);
+            assert.strictEqual(dias[0].inventario.I, 290);
+            assert.strictEqual(dias[0].total_galones, 7825);
+            assert.strictEqual(dias[0].inicial.D, 1500);
+            assert.strictEqual(dias[0].recarga.D, 2000);
+            assert.strictEqual(dias[0].total_recarga, 2000);
+            assert.strictEqual(dias[0].consumo.D, 1505);
+            assert.strictEqual(dias[0].consumo.R, 600);
+
+            // Día anterior 13/12
+            assert.strictEqual(dias[1].inventario.D, 1500);
+            assert.strictEqual(dias[1].inventario.R, 3700);
+        });
+
+        it('fetchTankInventoryHistory debe priorizar SaaS, hacer fallback a RRS y limitar ventanas > 90 días', async () => {
+            const mockSaas = {
+                query: async (sql, params) => {
+                    assert.ok(sql.includes('gas_station_closeout_tank_readings'));
+                    assert.strictEqual(params[0], 7); // Shell Poliedro branch_id=7
+                    return [[
+                        { fecha: '2026-12-14', turno: '3', fecha_hora_datos: '2026-12-15 06:10:00', tipo_combustible: 'D', lectura_anterior: 2038, recarga: 0, lectura_actual: 1995, diferencia: 43, capacidad: 10000, reserva: 210 }
+                    ]];
+                }
+            };
+
+            const resSaas = await fetchTankInventoryHistory('016', { desde: '2025-01-01', hasta: '2026-12-15' }, null, mockSaas);
+            assert.strictEqual(resSaas.fuente, 'saas');
+            assert.strictEqual(resSaas.desde, '2026-09-17'); // clamped to 90 days max window
+            assert.strictEqual(resSaas.hasta, '2026-12-15');
+            assert.strictEqual(resSaas.dias_con_datos, 1);
+            assert.strictEqual(resSaas.dias[0].inventario.D, 1995);
+
+            // Fallback a externalDb cuando SaaS no retorna filas
+            const mockEmptySaas = { query: async () => [[]] };
+            const mockExternal = {
+                query: async (sql) => {
+                    assert.ok(sql.includes('lecturas_tanque'));
+                    return [[
+                        { fecha: '2026-12-13', turno: 2, fecha_hora_datos: '2026-12-13 22:00:00', tipo_combustible: 'S', lectura_anterior: 3200, recarga: 1000, lectura_actual: 3800, diferencia: 400, capacidad: 8000, reserva: 150 }
+                    ]];
+                }
+            };
+            const resExt = await fetchTankInventoryHistory('008', { desde: '2026-12-14', hasta: '2026-12-10' }, mockExternal, mockEmptySaas);
+            assert.strictEqual(resExt.fuente, 'external');
+            assert.strictEqual(resExt.desde, '2026-12-10'); // auto-swapped
+            assert.strictEqual(resExt.hasta, '2026-12-14');
+            assert.strictEqual(resExt.dias[0].inventario.S, 3800);
+            assert.strictEqual(resExt.dias[0].recarga.S, 1000);
         });
     });
 });
