@@ -14,6 +14,12 @@ import { socket } from '../services/socket';
 import { todayStr } from '../utils/date';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
 import { formatDurationDays, roundDurationDays, projectDurationEndDate } from '../utils/pedidoDurationUtils';
+import {
+    FUEL_META,
+    deriveDefaultFuelPrices,
+    suggestOptimalTanker,
+    calculateCompartmentSuggestion
+} from '../utils/pedidoSuggestionUtils';
 
 export default function PedidosCombustible() {
     const { addToast } = useToast();
@@ -116,6 +122,15 @@ export default function PedidosCombustible() {
     const [isLoading2, setIsLoading2] = useState(false);
     const [resumenViewMode, setResumenViewMode] = useState('ambas'); // 'ambas' | 'estacion1' | 'estacion2'
     const [programadosTab, setProgramadosTab] = useState('estacion1'); // 'estacion1' | 'estacion2'
+
+    // Sugerencia Inteligente por Compartimientos, Precios y Monto Total (ADM-0037)
+    const [suggestPrices, setSuggestPrices] = useState({ D: '', R: '', S: '', I: '' });
+    const [suggestMaxBudget, setSuggestMaxBudget] = useState('');
+    const [avoidOverflow, setAvoidOverflow] = useState(true);
+    const [showSuggestConfig, setShowSuggestConfig] = useState(false);
+    const [suggestActive, setSuggestActive] = useState(false);
+    const [lastSuggestionPlan, setLastSuggestionPlan] = useState(null);
+    const pricesTouchedRef = useRef(false);
 
     // Portal Orders State & Pagination (10 por defecto para no sobrecargar)
     const [portalOrders, setPortalOrders] = useState([]);
@@ -844,8 +859,15 @@ export default function PedidosCombustible() {
             );
         }
 
+        const planForThisPipa = (lastSuggestionPlan && String(lastSuggestionPlan.tanker?.id) === String(selectedPipa))
+            ? lastSuggestionPlan
+            : null;
+        const planByCompNum = new Map(
+            (planForThisPipa?.compartmentPlan || []).map((cp) => [Number(cp.compNumber), cp])
+        );
+
         return (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginBottom: '0.65rem', padding: '0.5rem 0.65rem', background: 'rgba(255,255,255,0.04)', borderRadius: '6px', border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginBottom: '0.65rem', padding: '0.55rem 0.65rem', background: 'var(--hover-bg, rgba(255,255,255,0.04))', borderRadius: '6px', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '0.25rem' }}>
                     <span style={{ fontSize: '0.72rem', fontWeight: 'bold', color: 'var(--primary)', letterSpacing: '0.02em' }}>
                         CALIBRACIONES PIPA ({comps.length} {comps.length === 1 ? 'compartimiento' : 'compartimientos'}):
@@ -859,50 +881,94 @@ export default function PedidosCombustible() {
                         const cCap = c.separations && Array.isArray(c.separations) && c.separations.length > 0 
                             ? c.separations.reduce((acc, s) => acc + Number(s.capacity || 0), 0) 
                             : Number(c.capacity || 0);
-                        const cNum = c.number || c.compartment_number || (i + 1);
+                        const cNum = Number(c.number || c.compartment_number || (i + 1));
+                        const compPlan = planByCompNum.get(cNum);
+                        const assignedSlots = compPlan?.assignments || [];
+
                         return (
                             <div 
-                                key={i} 
+                                key={cNum} 
                                 style={{ 
                                     border: '1px solid var(--border)', 
                                     background: 'var(--bg-active)', 
-                                    padding: '0.3rem 0.55rem', 
-                                    borderRadius: '4px', 
+                                    padding: '0.32rem 0.5rem', 
+                                    borderRadius: '5px', 
                                     fontSize: '0.72rem', 
                                     display: 'flex', 
                                     flexDirection: 'column', 
-                                    gap: '0.15rem',
-                                    minWidth: '70px',
-                                    flex: '1 0 auto'
+                                    gap: '0.22rem',
+                                    minWidth: '82px',
+                                    flex: '1 1 88px'
                                 }}
                             >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '0.15rem' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.15rem' }}>
                                     <span style={{ color: 'var(--text-muted)', fontWeight: 'bold' }}>C{cNum}</span>
                                     <b style={{ color: 'var(--text-color)' }}>{numFmt(cCap)}</b>
                                 </div>
-                                {c.separations && Array.isArray(c.separations) && c.separations.length > 1 && (
-                                    <div style={{ display: 'flex', gap: '0.2rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-                                        {c.separations.map((s, si) => (
-                                            <span 
-                                                key={si} 
-                                                title={`Separación ${si + 1}: ${numFmt(s.capacity)} Gal`} 
-                                                style={{ 
-                                                    fontSize: '0.62rem', 
-                                                    background: 'rgba(255,255,255,0.06)', 
-                                                    padding: '1px 3px', 
-                                                    borderRadius: '2px', 
-                                                    color: 'var(--text-muted)' 
-                                                }}
-                                            >
-                                                {numFmt(s.capacity)}
-                                            </span>
-                                        ))}
+                                {assignedSlots.length > 0 ? (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
+                                        {assignedSlots.map((asgn, si) => {
+                                            const meta = asgn.fuel ? FUEL_META[asgn.fuel] : null;
+                                            return (
+                                                <div
+                                                    key={asgn.slotId || si}
+                                                    title={meta
+                                                        ? `C${cNum}${assignedSlots.length > 1 ? ` Sep ${asgn.sepNumber}` : ''}: ${meta.label} (${numFmt(asgn.capacity)} Gal${asgn.cost > 0 ? ` · $${numFmt(asgn.cost)}` : ''})`
+                                                        : `Sin asignar (${numFmt(asgn.capacity)} Gal)`}
+                                                    style={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'space-between',
+                                                        gap: '0.25rem',
+                                                        padding: '0.12rem 0.3rem',
+                                                        borderRadius: '3px',
+                                                        fontSize: '0.64rem',
+                                                        fontWeight: 700,
+                                                        background: meta ? meta.bg : 'var(--bg-secondary, rgba(148,163,184,0.12))',
+                                                        color: meta ? meta.color : 'var(--text-muted)',
+                                                        border: `1px solid ${meta ? meta.border : 'var(--border)'}`
+                                                    }}
+                                                >
+                                                    <span>
+                                                        {esCompartido && asgn.stationKey ? `${asgn.stationKey}·` : ''}
+                                                        {meta ? meta.short : 'VACÍO'}
+                                                    </span>
+                                                    <span>{Math.round(asgn.capacity).toLocaleString('en-US')}</span>
+                                                </div>
+                                            );
+                                        })}
                                     </div>
+                                ) : (
+                                    c.separations && Array.isArray(c.separations) && c.separations.length > 1 && (
+                                        <div style={{ display: 'flex', gap: '0.2rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                                            {c.separations.map((s, si) => (
+                                                <span 
+                                                    key={si} 
+                                                    title={`Separación ${si + 1}: ${numFmt(s.capacity)} Gal`} 
+                                                    style={{ 
+                                                        fontSize: '0.62rem', 
+                                                        background: 'var(--bg-secondary, rgba(255,255,255,0.06))', 
+                                                        padding: '1px 3px', 
+                                                        borderRadius: '2px', 
+                                                        color: 'var(--text-muted)' 
+                                                    }}
+                                                >
+                                                    {numFmt(s.capacity)}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )
                                 )}
                             </div>
                         );
                     })}
                 </div>
+                {planForThisPipa?.warningMessage && (
+                    <div style={{ fontSize: '0.68rem', color: 'var(--warning, #d97706)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem', marginTop: '0.1rem' }}>
+                        <AlertTriangle size={12} style={{ flexShrink: 0 }} />
+                        <span>{planForThisPipa.warningMessage}</span>
+                    </div>
+                )}
             </div>
         );
     };
@@ -1662,72 +1728,172 @@ export default function PedidosCombustible() {
         setComp2({ D: { val: '' }, R: { val: '' }, S: { val: '' }, I: { val: '' } });
         setPrevisualizar(true);
         setPedidoTemp({ id: null });
+        setSuggestActive(false);
+        setLastSuggestionPlan(null);
     };
 
-    const autoSuggestPedido = () => {
-        if (!selectedTransporte) return addToast('Por favor seleccione un Transportista primero', 'warning');
-        if (!matrix || !pipasWithCap.length) return addToast('Faltan datos maestros de pipas o matriz', 'error');
-
-        const activeTypes = ['D', 'R', 'S', 'I'].filter(type => matrix[type].capacidad > 0);
-        const maxFill = {};
-        activeTypes.forEach(type => {
-            maxFill[type] = matrix[type].capacidad - matrix[type].inventario - matrix[type].programado;
+    // Pre-poblar precios sugeridos desde últimos pedidos/quincena si el usuario no los editó manualmente
+    const loadDefaultSuggestPrices = () => {
+        const stationTitle = estaciones.find((e) => e.id_empresa === selectedEstacion)?.titulo || '';
+        const derived = deriveDefaultFuelPrices({ preciosCombustible, portalOrders, stationTitle });
+        setSuggestPrices({
+            D: derived.D > 0 ? String(derived.D) : '',
+            R: derived.R > 0 ? String(derived.R) : '',
+            S: derived.S > 0 ? String(derived.S) : '',
+            I: derived.I > 0 ? String(derived.I) : ''
         });
+    };
 
-        const needsRefill = activeTypes.some(type => maxFill[type] > 500);
-        if (!needsRefill) {
-            return addToast('Los tanques ya están a máxima capacidad proyectada.', 'info');
+    useEffect(() => {
+        if (pricesTouchedRef.current) return;
+        if (preciosCombustible.length > 0 || portalOrders.length > 0) {
+            loadDefaultSuggestPrices();
+        }
+    }, [preciosCombustible, portalOrders, selectedEstacion]);
+
+    // Costo total estimado en dólares del pedido actual (E1 + E2 si multiparada)
+    const estimatedPipaCost = useMemo(() => {
+        const pD = Number(suggestPrices.D || 0) || 0;
+        const pR = Number(suggestPrices.R || 0) || 0;
+        const pS = Number(suggestPrices.S || 0) || 0;
+        const pI = Number(suggestPrices.I || 0) || 0;
+        const gD = Number(comp.D.val || 0) + (esCompartido ? Number(comp2.D.val || 0) : 0);
+        const gR = Number(comp.R.val || 0) + (esCompartido ? Number(comp2.R.val || 0) : 0);
+        const gS = Number(comp.S.val || 0) + (esCompartido ? Number(comp2.S.val || 0) : 0);
+        const gI = Number(comp.I.val || 0) + (esCompartido ? Number(comp2.I.val || 0) : 0);
+        return Math.round(((gD * pD) + (gR * pR) + (gS * pS) + (gI * pI)) * 100) / 100;
+    }, [suggestPrices, comp, comp2, esCompartido]);
+
+    // Recupera matriz limpia (sin contar borrador en inputs cuando previsualizar=true)
+    const buildBaselineMatrix = (mat, draftComp) => {
+        if (!mat) return null;
+        if (!previsualizar) return mat;
+        const base = {};
+        ['D', 'R', 'S', 'I'].forEach((type) => {
+            const col = mat[type];
+            if (!col) return;
+            const draftVal = Number(draftComp?.[type]?.val || 0);
+            base[type] = {
+                ...col,
+                programado: Math.max(0, Number(col.programado || 0) - draftVal)
+            };
+        });
+        return base;
+    };
+
+    const lastRecalcKeyRef = useRef('');
+
+    const runSuggestionForTanker = (targetPipaObj, { showToast = true } = {}) => {
+        if (targetPipaObj?.id) {
+            lastRecalcKeyRef.current = `${targetPipaObj.id}::${selectedEstacion}::${esCompartido}::${selectedEstacion2}`;
+        }
+        const baseE1 = buildBaselineMatrix(matrix, comp);
+        const baseE2 = (esCompartido && selectedEstacion2) ? buildBaselineMatrix(matrix2, comp2) : null;
+        if (!baseE1) {
+            if (showToast) addToast('Faltan datos operacionales de la estación', 'error');
+            return;
         }
 
-        const totalMax = activeTypes.reduce((acc, type) => acc + Math.max(0, maxFill[type]), 0);
-        let carrierPipas = pipasWithCap.filter(p => p.carrier_id === Number(selectedTransporte));
-        if (!carrierPipas.length) return addToast('Este transportista no tiene pipas registradas', 'error');
-
-        let validPipas = carrierPipas.filter(p => p.totalCapacity <= (totalMax + 100)).sort((a,b) => b.totalCapacity - a.totalCapacity);
-        let bestPipa = validPipas.length > 0 ? validPipas[0] : [...carrierPipas].sort((a,b) => a.totalCapacity - b.totalCapacity)[0];
-
-        let alloc = { D: 0, R: 0, S: 0, I: 0 };
-        const getCompCap = (compObj) => {
-            if (compObj.separations && Array.isArray(compObj.separations) && compObj.separations.length > 0) {
-                return compObj.separations.reduce((sum, s) => sum + Number(s.capacity || 0), 0);
-            }
-            return Number(compObj.capacity || 0);
-        };
-        let compartments = [...bestPipa.parsedCompartments].sort((a,b) => getCompCap(b) - getCompCap(a));
-
-        compartments.forEach(c => {
-            const cap = getCompCap(c);
-            let mostCriticalType = null;
-            let lowestDuration = 9999;
-
-            activeTypes.forEach(type => {
-                const currentDur = matrix[type].duracionDias;
-                const remainingSpace = maxFill[type] - alloc[type];
-                if (remainingSpace >= (cap * 0.9) && currentDur < lowestDuration) {
-                    lowestDuration = currentDur;
-                    mostCriticalType = type;
-                }
-            });
-
-            if (mostCriticalType) {
-                alloc[mostCriticalType] += cap;
-            } else {
-                activeTypes.forEach(type => {
-                    if (!mostCriticalType && (maxFill[type] - alloc[type] >= (cap * 0.9))) {
-                        mostCriticalType = type;
-                    }
-                });
-                if (!mostCriticalType) {
-                    mostCriticalType = activeTypes.reduce((a, b) => matrix[a].duracionDias < matrix[b].duracionDias ? a : b);
-                }
-                alloc[mostCriticalType] += cap;
-            }
+        const result = calculateCompartmentSuggestion({
+            tanker: targetPipaObj,
+            matrixE1: baseE1,
+            matrixE2: baseE2,
+            esCompartido: Boolean(esCompartido && selectedEstacion2 && baseE2),
+            pricesByFuel: suggestPrices,
+            maxBudget: suggestMaxBudget,
+            avoidOverflow
         });
 
-        setSelectedPipa(bestPipa.id);
-        setComp({ D: { val: alloc.D }, R: { val: alloc.R }, S: { val: alloc.S }, I: { val: alloc.I } });
-        addToast(`Sugerencia Aplicada: Pipa [${bestPipa.code}] de ${bestPipa.totalCapacity} Galones.`, 'success');
+        if (!result.ok) {
+            setLastSuggestionPlan(result);
+            if (showToast) {
+                addToast(result.warningMessage || result.error || 'No fue posible asignar compartimientos con los límites actuales.', 'warning');
+            }
+            return;
+        }
+
+        setComp({
+            D: { val: result.allocE1.D || '' },
+            R: { val: result.allocE1.R || '' },
+            S: { val: result.allocE1.S || '' },
+            I: { val: result.allocE1.I || '' }
+        });
+        if (esCompartido && selectedEstacion2) {
+            setComp2({
+                D: { val: result.allocE2.D || '' },
+                R: { val: result.allocE2.R || '' },
+                S: { val: result.allocE2.S || '' },
+                I: { val: result.allocE2.I || '' }
+            });
+        }
+        setLastSuggestionPlan(result);
+        setSuggestActive(true);
+
+        if (showToast) {
+            const costText = result.totalCost > 0 ? ` · Est. $${numFmt(result.totalCost)}` : '';
+            addToast(`Sugerencia ordenada: Pipa [${targetPipaObj.code}] · ${numFmt(result.totalGallons)} Gal${costText}`, 'success');
+        }
     };
+
+    const autoSuggestPedido = ({ forceAutoPickTanker = false } = {}) => {
+        if (!matrix || !pipasWithCap.length) {
+            return addToast('Faltan datos maestros de pipas o matriz operacional', 'error');
+        }
+
+        const currentSelectedPipa = (!forceAutoPickTanker && selectedPipa)
+            ? pipasWithCap.find((p) => String(p.id) === String(selectedPipa))
+            : null;
+
+        if (!selectedTransporte && !currentSelectedPipa) {
+            return addToast('Por favor seleccione un Transportista o una Pipa primero', 'warning');
+        }
+
+        let targetPipa = currentSelectedPipa;
+        if (!targetPipa) {
+            const carrierPipas = pipasWithCap.filter((p) => p.carrier_id === Number(selectedTransporte));
+            if (!carrierPipas.length) {
+                return addToast('Este transportista no tiene pipas registradas', 'error');
+            }
+            const baseE1 = buildBaselineMatrix(matrix, comp);
+            const activeTypes = ['D', 'R', 'S', 'I'].filter((t) => baseE1?.[t]?.capacidad > 0);
+            const totalHeadroomE1 = activeTypes.reduce(
+                (acc, t) => acc + Math.max(0, baseE1[t].capacidad - baseE1[t].inventario - baseE1[t].programado),
+                0
+            );
+            const activePriceVals = activeTypes.map((t) => Number(suggestPrices[t] || 0)).filter((v) => v > 0);
+            const avgUnitPrice = activePriceVals.length > 0
+                ? activePriceVals.reduce((a, b) => a + b, 0) / activePriceVals.length
+                : 0;
+
+            targetPipa = suggestOptimalTanker({
+                pipas: carrierPipas,
+                totalNeededGal: totalHeadroomE1,
+                maxBudget: suggestMaxBudget,
+                avgUnitPrice
+            });
+            if (targetPipa) {
+                setSelectedPipa(targetPipa.id);
+            }
+        }
+
+        if (!targetPipa) {
+            return addToast('No se encontró una pipa disponible para calcular la sugerencia.', 'warning');
+        }
+
+        setShowSuggestConfig(true);
+        runSuggestionForTanker(targetPipa, { showToast: true });
+    };
+
+    // Recalcular automáticamente cuando el usuario cambie de Pipa con Sugerencia IA activa (ADM-0037)
+    useEffect(() => {
+        if (!suggestActive || !selectedPipa || !pipasWithCap.length) return;
+        const key = `${selectedPipa}::${selectedEstacion}::${esCompartido}::${selectedEstacion2}`;
+        if (lastRecalcKeyRef.current === key) return;
+        const pipaObj = pipasWithCap.find((p) => String(p.id) === String(selectedPipa));
+        if (!pipaObj) return;
+        lastRecalcKeyRef.current = key;
+        runSuggestionForTanker(pipaObj, { showToast: false });
+    }, [selectedPipa, suggestActive, pipasWithCap, selectedEstacion, esCompartido, selectedEstacion2]);
 
     const parseNum = (val) => {
         const n = Number(val);
@@ -2494,9 +2660,212 @@ export default function PedidosCombustible() {
                                 OPERACIONES PARA AGREGAR PEDIDO
                             </h3>
 
-                            <button onClick={autoSuggestPedido} className="btn-success" style={{ width: '100%', margin: '0.5rem 0', padding: '0.5rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', backgroundColor: '#10b981', color: '#fff' }}>
-                                <ColorIcon icon="sparkles" size={18} /> Sugerir Pedido (IA)
-                            </button>
+                            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', margin: '0.35rem 0', flexWrap: 'wrap' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => autoSuggestPedido({ forceAutoPickTanker: false })}
+                                    className="btn-success"
+                                    style={{
+                                        flex: '1 1 180px',
+                                        height: '36px',
+                                        padding: '0 0.75rem',
+                                        fontWeight: 'bold',
+                                        fontSize: '0.82rem',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: '0.45rem',
+                                        backgroundColor: '#10b981',
+                                        color: '#fff'
+                                    }}
+                                    title={selectedPipa ? 'Calcular distribución ordenada para la pipa seleccionada' : 'Elegir pipa óptima y distribuir por compartimientos'}
+                                >
+                                    <ColorIcon icon="sparkles" size={17} />
+                                    <span>{selectedPipa ? 'Sugerir Pipa Actual (IA)' : 'Sugerir Pedido (IA)'}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowSuggestConfig((prev) => !prev)}
+                                    className="btn-secondary"
+                                    title="Configurar precio por producto y monto máximo de pipa ($)"
+                                    style={{
+                                        height: '36px',
+                                        padding: '0 0.65rem',
+                                        fontSize: '0.76rem',
+                                        fontWeight: 600,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.35rem',
+                                        borderColor: showSuggestConfig ? 'var(--primary)' : 'var(--border)',
+                                        color: showSuggestConfig ? 'var(--primary)' : 'var(--text-color)'
+                                    }}
+                                >
+                                    <Sliders size={14} />
+                                    <span>Precios / Tope $</span>
+                                </button>
+                            </div>
+
+                            {showSuggestConfig && (
+                                <div style={{
+                                    padding: '0.6rem 0.7rem',
+                                    borderRadius: '6px',
+                                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                                    background: 'var(--hover-bg, rgba(16, 185, 129, 0.05))',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '0.5rem',
+                                    marginBottom: '0.35rem'
+                                }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#10b981', letterSpacing: '0.02em' }}>
+                                            PARÁMETROS DE SUGERENCIA IA ($ Y COMPARTIMIENTOS)
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                pricesTouchedRef.current = false;
+                                                loadDefaultSuggestPrices();
+                                                addToast('Precios recientes cargados', 'info');
+                                            }}
+                                            style={{
+                                                background: 'none',
+                                                border: 'none',
+                                                color: 'var(--primary)',
+                                                fontSize: '0.7rem',
+                                                fontWeight: 600,
+                                                cursor: 'pointer',
+                                                textDecoration: 'underline'
+                                            }}
+                                        >
+                                            Cargar últimos precios
+                                        </button>
+                                    </div>
+
+                                    <div className="form-grid form-grid-2" style={{ gap: '0.45rem' }}>
+                                        <div>
+                                            <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: '#d97706', marginBottom: '0.15rem' }}>
+                                                PRECIO DIESEL ($/gal)
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.0001"
+                                                placeholder="0.0000"
+                                                value={suggestPrices.D}
+                                                onChange={(e) => {
+                                                    pricesTouchedRef.current = true;
+                                                    setSuggestPrices((prev) => ({ ...prev, D: e.target.value }));
+                                                }}
+                                                onWheel={(e) => e.target.blur()}
+                                                style={{ width: '100%', height: '34px', padding: '0 0.5rem', textAlign: 'right', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: '#059669', marginBottom: '0.15rem' }}>
+                                                PRECIO REGULAR ($/gal)
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.0001"
+                                                placeholder="0.0000"
+                                                value={suggestPrices.R}
+                                                onChange={(e) => {
+                                                    pricesTouchedRef.current = true;
+                                                    setSuggestPrices((prev) => ({ ...prev, R: e.target.value }));
+                                                }}
+                                                onWheel={(e) => e.target.blur()}
+                                                style={{ width: '100%', height: '34px', padding: '0 0.5rem', textAlign: 'right', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: '#dc2626', marginBottom: '0.15rem' }}>
+                                                PRECIO SUPER ($/gal)
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.0001"
+                                                placeholder="0.0000"
+                                                value={suggestPrices.S}
+                                                onChange={(e) => {
+                                                    pricesTouchedRef.current = true;
+                                                    setSuggestPrices((prev) => ({ ...prev, S: e.target.value }));
+                                                }}
+                                                onWheel={(e) => e.target.blur()}
+                                                style={{ width: '100%', height: '34px', padding: '0 0.5rem', textAlign: 'right', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: '#7c3aed', marginBottom: '0.15rem' }}>
+                                                PRECIO ION ($/gal)
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.0001"
+                                                placeholder="0.0000"
+                                                value={suggestPrices.I}
+                                                onChange={(e) => {
+                                                    pricesTouchedRef.current = true;
+                                                    setSuggestPrices((prev) => ({ ...prev, I: e.target.value }));
+                                                }}
+                                                onWheel={(e) => e.target.blur()}
+                                                style={{ width: '100%', height: '34px', padding: '0 0.5rem', textAlign: 'right', fontSize: '0.8rem', borderRadius: '4px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                        <div style={{ flex: '1 1 130px', minWidth: '120px' }}>
+                                            <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.15rem' }}>
+                                                MONTO MÁX. PIPA ($)
+                                            </label>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="100"
+                                                placeholder="Sin tope ($)"
+                                                value={suggestMaxBudget}
+                                                onChange={(e) => setSuggestMaxBudget(e.target.value)}
+                                                onWheel={(e) => e.target.blur()}
+                                                style={{ width: '100%', height: '34px', padding: '0 0.5rem', textAlign: 'right', fontSize: '0.82rem', fontWeight: 'bold', borderRadius: '4px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--primary)' }}
+                                            />
+                                        </div>
+                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.75rem', cursor: 'pointer', userSelect: 'none', height: '34px' }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={avoidOverflow}
+                                                onChange={(e) => setAvoidOverflow(e.target.checked)}
+                                                style={{ width: '16px', height: '16px' }}
+                                            />
+                                            <span>Evitar &gt;100% tanque</span>
+                                        </label>
+                                    </div>
+
+                                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => autoSuggestPedido({ forceAutoPickTanker: false })}
+                                            className="btn-primary"
+                                            style={{ flex: '1 1 140px', height: '34px', fontSize: '0.76rem', fontWeight: 700, padding: '0 0.75rem' }}
+                                        >
+                                            Recalcular con Pipa Seleccionada
+                                        </button>
+                                        {selectedPipa && (
+                                            <button
+                                                type="button"
+                                                onClick={() => autoSuggestPedido({ forceAutoPickTanker: true })}
+                                                className="btn-secondary"
+                                                style={{ height: '34px', fontSize: '0.74rem', padding: '0 0.65rem' }}
+                                                title="Elegir automáticamente otra pipa según necesidad y presupuesto"
+                                            >
+                                                Auto-elegir Pipa
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '0.75rem', fontWeight: 'bold', width: '80px' }}>FECHA</span>
@@ -2516,7 +2885,19 @@ export default function PedidosCombustible() {
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: '0.75rem', fontWeight: 'bold', width: '80px' }}>PIPA</span>
-                                <select value={selectedPipa} onChange={e => setSelectedPipa(e.target.value)} style={{ flex: '1 1 180px', minWidth: '160px', padding: '0.35rem', fontSize: '0.75rem', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)', borderRadius: '4px', height: '36px' }} disabled={!selectedTransporte}>
+                                <select
+                                    value={selectedPipa}
+                                    onChange={e => {
+                                        const val = e.target.value;
+                                        setSelectedPipa(val);
+                                        if (!val) {
+                                            setLastSuggestionPlan(null);
+                                            setSuggestActive(false);
+                                        }
+                                    }}
+                                    style={{ flex: '1 1 180px', minWidth: '160px', padding: '0.35rem', fontSize: '0.75rem', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)', borderRadius: '4px', height: '36px' }}
+                                    disabled={!selectedTransporte}
+                                >
                                     <option value="" style={{ background: '#1e293b', color: 'white' }}>-- Seleccione Pipa --</option>
                                     {pipas.filter(p => !selectedTransporte || p.carrier_id === Number(selectedTransporte)).map(p => (
                                         <option key={p.id} value={p.id} style={{ background: '#1e293b', color: 'white' }}>{p.code}</option>
@@ -2650,7 +3031,7 @@ export default function PedidosCombustible() {
 
                             <RenderPipaRecommendation />
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.5rem', borderTop: '2px solid var(--border)', paddingTop: '0.75rem' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginTop: '0.5rem', borderTop: '2px solid var(--border)', paddingTop: '0.75rem' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
                                     <div>
                                         <div style={{ fontSize: '0.85rem', fontWeight: 'bold' }}>TOTAL PIPA</div>
@@ -2662,6 +3043,32 @@ export default function PedidosCombustible() {
                                     </div>
                                     <input type="text" readOnly value={numFmt(totalPipa)} style={{ flex: '1 1 120px', maxWidth: '160px', textAlign: 'right', padding: '0.35rem', fontSize: '1rem', fontWeight: 'bold', background: 'var(--bg-active)', color: 'var(--primary)', border: '1px solid var(--border)', borderRadius: '4px', height: '36px' }} />
                                 </div>
+                                {estimatedPipaCost > 0 && (
+                                    <div style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '0.5rem',
+                                        flexWrap: 'wrap',
+                                        padding: '0.35rem 0.6rem',
+                                        borderRadius: '5px',
+                                        fontSize: '0.76rem',
+                                        fontWeight: 700,
+                                        background: (Number(suggestMaxBudget || 0) > 0 && estimatedPipaCost > Number(suggestMaxBudget) + 0.01)
+                                            ? 'rgba(239, 68, 68, 0.12)'
+                                            : 'rgba(16, 185, 129, 0.12)',
+                                        color: (Number(suggestMaxBudget || 0) > 0 && estimatedPipaCost > Number(suggestMaxBudget) + 0.01)
+                                            ? '#ef4444'
+                                            : '#10b981',
+                                        border: `1px solid ${(Number(suggestMaxBudget || 0) > 0 && estimatedPipaCost > Number(suggestMaxBudget) + 0.01) ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)'}`
+                                    }}>
+                                        <span>ESTIMADO PIPA ($):</span>
+                                        <span>
+                                            ${numFmt(estimatedPipaCost)}
+                                            {Number(suggestMaxBudget || 0) > 0 && ` / Tope $${numFmt(Number(suggestMaxBudget))}`}
+                                        </span>
+                                    </div>
+                                )}
                                 <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', width: '100%', flexWrap: 'wrap' }}>
                                     <button className="btn-primary" onClick={handleGuardarPedido} style={{ fontSize: '0.75rem', padding: '0.45rem 0.85rem', flex: '1 1 auto' }}>
                                         {pedidoTemp.id ? (esCompartido ? 'ACTUALIZAR VIAJE COMPARTIDO' : 'ACTUALIZAR PEDIDO') : (esCompartido ? 'AGREGAR VIAJE COMPARTIDO' : 'AGREGAR PEDIDO')}

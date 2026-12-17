@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "backend/routes/operaciones.js": {
-    "mtime": 1797082617.2612398,
-    "seen": 1797082712.4983766,
-    "ast_hash": "a988dfbf722a5710d9d584bec09a5bcc",
+    "mtime": 1797541089.8304238,
+    "seen": 1797541375.2218912,
+    "ast_hash": "b8e0396b37a7eb1dae15e0add8c48b74",
     "semantic_hash": ""
   },
   "backend/routes/rrhh.js": {
@@ -336,9 +336,9 @@
     "semantic_hash": "51fcb487c9ce5ad40c7c6e8c9260c11c"
   },
   "backend/test/operacionesPedidos.test.js": {
-    "mtime": 1795578952.875912,
-    "seen": 1795698614.2091265,
-    "ast_hash": "c5e1d6f72823cd82e16897a455067815",
+    "mtime": 1797541089.8336985,
+    "seen": 1797541375.2218912,
+    "ast_hash": "c78ac348f6fb766c19208007c9d401f6",
     "semantic_hash": ""
   },
   "backend/test/paymentNotifier.test.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797088231.5712519,
-    "seen": 1797242494.3379776,
-    "ast_hash": "40487ce5fc320ca95b5628355b20d8c1",
+    "mtime": 1797541089.8342326,
+    "seen": 1797541375.2218912,
+    "ast_hash": "a25cccd2241152a5a38caec2538cc1fd",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -732,9 +732,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ControlRecordatorios.jsx": {
-    "mtime": 1796944910.6431997,
-    "seen": 1796944973.3557527,
-    "ast_hash": "fb327fae8a8af1f2c034d236b47e325f",
+    "mtime": 1797541089.8352592,
+    "seen": 1797541375.2218912,
+    "ast_hash": "9d589c971bae60be37ebd58b814bb2ca",
     "semantic_hash": ""
   },
   "frontend/src/pages/CuentasBancarias.jsx": {
@@ -858,9 +858,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/PedidosCombustible.jsx": {
-    "mtime": 1797082630.4614513,
-    "seen": 1797082712.4983766,
-    "ast_hash": "eddea1fa77d37ffa3b1e5656fcc81d61",
+    "mtime": 1797541300.2039225,
+    "seen": 1797541375.2218912,
+    "ast_hash": "f2bbb88f6e75e2da9db704d402a18fcd",
     "semantic_hash": ""
   },
   "frontend/src/pages/PedidosProgramadosConsulta.jsx": {
@@ -1566,9 +1566,9 @@
     "semantic_hash": ""
   },
   "backend/services/recordatoriosPagosService.js": {
-    "mtime": 1796944910.065,
-    "seen": 1797082712.4983766,
-    "ast_hash": "4119e697fc45de4a59eeff0e11f9d4e1",
+    "mtime": 1797541089.8315692,
+    "seen": 1797541375.2218912,
+    "ast_hash": "caa59637227649585eddab2c2249fc2d",
     "semantic_hash": ""
   },
   "backend/test/recordatoriosPagos.test.js": {
@@ -1920,9 +1920,9 @@
     "semantic_hash": ""
   },
   "backend/test/controlPagosCapturas.test.js": {
-    "mtime": 1797242389.9259293,
-    "seen": 1797242494.3379776,
-    "ast_hash": "3d7dda92d38bcbf0aaf393efd72f0e2d",
+    "mtime": 1797541089.8326218,
+    "seen": 1797541375.2218912,
+    "ast_hash": "4ee515b49ec4984b87c3e4b96a9cc847",
     "semantic_hash": ""
   },
   "backend/test/fixInvertedLegacyMovimientos.test.js": {
@@ -2661,6 +2661,18 @@
     "mtime": 1797241837.1873524,
     "seen": 1797242494.3379776,
     "ast_hash": "fd726f08daf8898f19fe5df50450b113",
+    "semantic_hash": ""
+  },
+  "backend/test/adm0037PedidoSuggestion.test.js": {
+    "mtime": 1797541300.3325968,
+    "seen": 1797541375.2218912,
+    "ast_hash": "24c0d45329650f34e9d463e5f38c165a",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/pedidoSuggestionUtils.js": {
+    "mtime": 1797541227.2578502,
+    "seen": 1797541375.2218912,
+    "ast_hash": "c50bc1c8fde043b81b2d6b2cd51c5e66",
     "semantic_hash": ""
   }
 }
