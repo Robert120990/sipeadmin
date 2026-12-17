@@ -52,14 +52,28 @@ export const extractDirectUrlCandidate = (raw = '') => {
     return null;
 };
 
+export const SEARCH_ENGINES = {
+    bing: {
+        id: 'bing',
+        label: 'Bing',
+        buildUrl: (query) => `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=es`
+    },
+    google: {
+        id: 'google',
+        label: 'Google',
+        buildUrl: (query) => `https://www.google.com/search?q=${encodeURIComponent(query)}&hl=es`
+    }
+};
+
 /**
  * Resuelve la entrada de la barra de direcciones estilo Omnibox:
  * - URLs o dominios válidos navegan directamente.
- * - Cualquier otro texto o frase se abre en Google Search.
+ * - Cualquier otro texto o frase se abre en el buscador configurado (Bing por defecto, compatible con navegador remoto).
  * @param {string} raw
- * @returns {{ ok: boolean, url?: string, isSearch?: boolean, query?: string, error?: string }}
+ * @param {{ searchEngine?: 'bing'|'google' }} [options]
+ * @returns {{ ok: boolean, url?: string, isSearch?: boolean, query?: string, searchEngine?: string, error?: string }}
  */
-export const resolveOmniboxInput = (raw = '') => {
+export const resolveOmniboxInput = (raw = '', { searchEngine = 'bing' } = {}) => {
     const trimmed = String(raw || '').trim();
     if (!trimmed) {
         return { ok: false, error: 'Escribe una búsqueda o dirección web.' };
@@ -85,11 +99,13 @@ export const resolveOmniboxInput = (raw = '') => {
         if (norm.ok) return { ok: true, url: norm.url, isSearch: false };
     }
 
+    const engine = SEARCH_ENGINES[searchEngine] || SEARCH_ENGINES.bing;
     return {
         ok: true,
-        url: `https://www.google.com/search?q=${encodeURIComponent(trimmed)}&hl=es`,
+        url: engine.buildUrl(trimmed),
         isSearch: true,
-        query: trimmed
+        query: trimmed,
+        searchEngine: engine.id
     };
 };
 

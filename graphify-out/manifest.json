@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797547361.2461069,
-    "seen": 1797547739.9603212,
-    "ast_hash": "b182ece4500ad651ec5cb164891463db",
+    "mtime": 1797547741.628651,
+    "seen": 1797548034.1721995,
+    "ast_hash": "39e081b43c2bae8376953db023eb1a27",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -2682,21 +2682,21 @@
     "semantic_hash": ""
   },
   "backend/test/adm0038WebExplorer.test.js": {
-    "mtime": 1797547691.7410982,
-    "seen": 1797547739.9603212,
-    "ast_hash": "aaa863f5f38fd68aa8153ef296cdb3fd",
+    "mtime": 1797547986.6566424,
+    "seen": 1797548034.1721995,
+    "ast_hash": "b6e484eba12418f8815f854f3b232c44",
     "semantic_hash": ""
   },
   "frontend/src/pages/ExploradorWeb.jsx": {
-    "mtime": 1797547691.600618,
-    "seen": 1797547739.9603212,
-    "ast_hash": "008a6077a9aaca2b2914df31b30f42b2",
+    "mtime": 1797547986.5158746,
+    "seen": 1797548034.1721995,
+    "ast_hash": "6e70960f30cb152e7b4cfed15d6ec823",
     "semantic_hash": ""
   },
   "frontend/src/utils/webExplorerUtils.js": {
-    "mtime": 1797547691.4703739,
-    "seen": 1797547739.9613428,
-    "ast_hash": "40895152a23db02f4c40d3fd5498bbd5",
+    "mtime": 1797547986.3573923,
+    "seen": 1797548034.1721995,
+    "ast_hash": "7ae32637a716c612e8c6d763a42919d4",
     "semantic_hash": ""
   },
   "backend/services/remoteBrowserBridge.js": {

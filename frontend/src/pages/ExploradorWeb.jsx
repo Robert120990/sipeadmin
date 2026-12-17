@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
     Globe, ArrowLeft, ArrowRight, RotateCw, Home, ExternalLink, PanelRightOpen,
     Star, Plus, X, Lock, AlertTriangle, ShieldAlert, Trash2, Copy, Check, ZoomIn, Clock,
-    Download, Upload, Monitor, Server, Eye, FileSpreadsheet, FileText, File, Cast, Layers
+    Download, Upload, Monitor, Server, Eye, FileSpreadsheet, FileText, File, Cast, Layers, Search
 } from 'lucide-react';
 import api from '../services/api';
 import { socket, syncSocketSession } from '../services/socket';
@@ -151,6 +151,18 @@ export default function ExploradorWeb() {
     // Estado del motor Navegador Remoto (169.58.207.115) vs Iframe
     const [remoteHealth, setRemoteHealth] = useState({ checked: false, online: false, configured: false });
     const [renderMode, setRenderMode] = useState('iframe'); // 'remote' | 'iframe'
+    const [searchEngine, setSearchEngine] = useState(() => {
+        try {
+            const raw = localStorage.getItem(storageKey);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (parsed?.searchEngine === 'google' || parsed?.searchEngine === 'bing') {
+                return parsed.searchEngine;
+            }
+        } catch {
+            /* ignorar */
+        }
+        return 'bing';
+    });
     const [remoteTabStates, setRemoteTabStates] = useState({}); // tabId -> { sessionId, ready, loading, url, title, canGoBack, canGoForward, error }
 
     // Captura de descargas (Pantalla y Servidor)
@@ -241,12 +253,13 @@ export default function ExploradorWeb() {
                 tabs: innerTabs,
                 activeInnerTabId: activeTab?.id || innerTabs[0]?.id,
                 customBookmarks,
-                recentHistory
+                recentHistory,
+                searchEngine
             }));
         } catch {
             /* ignorar límite de storage */
         }
-    }, [innerTabs, activeTab?.id, customBookmarks, recentHistory, storageKey]);
+    }, [innerTabs, activeTab?.id, customBookmarks, recentHistory, searchEngine, storageKey]);
 
     const registerObjectUrl = useCallback((blob) => {
         const objUrl = URL.createObjectURL(blob);
@@ -820,13 +833,14 @@ export default function ExploradorWeb() {
     };
 
     const navigateTabTo = useCallback((rawInput, { titleHint = '', newInnerTab = false } = {}) => {
-        const parsed = resolveOmniboxInput(rawInput);
+        const parsed = resolveOmniboxInput(rawInput, { searchEngine });
         if (!parsed.ok) {
             addToast(parsed.error, 'warning');
             return;
         }
         const targetUrl = parsed.url;
-        const domainTitle = titleHint || (parsed.isSearch ? `Google: ${parsed.query.slice(0, 24)}` : getDomainLabel(targetUrl));
+        const engineLabel = parsed.searchEngine === 'google' ? 'Google' : 'Bing';
+        const domainTitle = titleHint || (parsed.isSearch ? `${engineLabel}: ${parsed.query.slice(0, 24)}` : getDomainLabel(targetUrl));
 
         setRecentHistory((prev) => {
             const filtered = prev.filter((item) => item.url !== targetUrl);
@@ -862,7 +876,7 @@ export default function ExploradorWeb() {
             mountedProbeUrlsRef.current.add(targetUrl);
             probeUrl(targetUrl);
         }
-    }, [activeTab?.id, addToast, innerTabs.length, probeUrl, remoteHealth.online, renderMode, startOrNavigateRemoteTab]);
+    }, [activeTab?.id, addToast, innerTabs.length, probeUrl, remoteHealth.online, renderMode, searchEngine, startOrNavigateRemoteTab]);
 
     useEffect(() => {
         try {
@@ -1451,7 +1465,7 @@ export default function ExploradorWeb() {
                             type="text"
                             value={addressInput}
                             onChange={(e) => setAddressInput(e.target.value)}
-                            placeholder="Buscar en Google o escribir dirección web (ej. sys.sipesv.com)..."
+                            placeholder="Buscar en la web o escribir dirección (ej. sys.sipesv.com)..."
                             style={{
                                 width: '100%',
                                 minWidth: 0,
@@ -1475,6 +1489,21 @@ export default function ExploradorWeb() {
                                 {copiedUrl ? <Check size={13} color="#10b981" /> : <Copy size={13} />}
                             </button>
                         )}
+                    </div>
+                    <div
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', flexShrink: 0 }}
+                        title="Buscador web predeterminado (Bing funciona sin bloqueos desde el navegador remoto)"
+                    >
+                        <Search size={13} color="var(--text-muted)" />
+                        <select
+                            value={searchEngine}
+                            onChange={(e) => setSearchEngine(e.target.value)}
+                            aria-label="Buscador web"
+                            style={{ height: '32px', fontSize: '0.74rem', padding: '0 0.35rem', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
+                        >
+                            <option value="bing">Bing</option>
+                            <option value="google">Google</option>
+                        </select>
                     </div>
                     <button
                         type="submit"
