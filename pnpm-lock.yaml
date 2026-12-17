@@ -79,6 +79,9 @@ importers:
       tough-cookie:
         specifier: ^6.1.0
         version: 6.1.0
+      ws:
+        specifier: '>=8.23.0'
+        version: 8.23.0
     devDependencies:
       eslint:
         specifier: ^8.57.1

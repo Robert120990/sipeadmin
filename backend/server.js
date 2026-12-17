@@ -8,6 +8,7 @@ const { logger, createRequestLogger } = require('./utils/logger');
 const { getSchedulerSnapshot } = require('./utils/schedulerRegistry');
 const { getGeminiApiKeyCandidates } = require('./services/telegramGeminiService');
 const { checkLocalLlmHealth, isLocalLlmConfigured } = require('./services/localLlmFallbackService');
+const { registerRemoteBrowserSocketEvents } = require('./services/remoteBrowserBridge');
 const {
     guardProtectedUploadsMiddleware,
     requireSignedOrAuthenticatedRootUpload,
@@ -213,6 +214,7 @@ io.on("connection", (socket) => {
     socket.on("disconnect", () => {
         console.log(`Usuario desconectado: ${socket.id}`);
     });
+    registerRemoteBrowserSocketEvents(socket);
 });
 
 // Rate limiting general para la API (300 req / min por IP)

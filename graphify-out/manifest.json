@@ -66,9 +66,9 @@
     "semantic_hash": "cfa6cd6595f7f3e45450283a6825e5e9"
   },
   "backend/package.json": {
-    "mtime": 1796257257.4215298,
-    "seen": 1796771221.8301573,
-    "ast_hash": "803605b1bf35003ba4dfe630481fcb47",
+    "mtime": 1797547153.6453266,
+    "seen": 1797547359.1274755,
+    "ast_hash": "ad5fa43e2824b3129299f586c4f1abcb",
     "semantic_hash": ""
   },
   "backend/routes/ai.js": {
@@ -216,9 +216,9 @@
     "semantic_hash": "95bc5f979ecea73b9feb01f8bf87ee87"
   },
   "backend/server.js": {
-    "mtime": 1797545551.6449327,
-    "seen": 1797545682.7073512,
-    "ast_hash": "63851a492acedeed1fffa6d6e3310721",
+    "mtime": 1797547186.6978757,
+    "seen": 1797547359.1274755,
+    "ast_hash": "b435f69d47b78ad643e70106ec17a40f",
     "semantic_hash": ""
   },
   "backend/services/birthdayNotifier.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797545348.7192254,
-    "seen": 1797545682.7073512,
-    "ast_hash": "e73b97d6cc29fb2916e7ed31689d5c89",
+    "mtime": 1797545743.518675,
+    "seen": 1797547359.1274755,
+    "ast_hash": "83a260697d4cf204b86a970216cd755d",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -2676,27 +2676,51 @@
     "semantic_hash": ""
   },
   "backend/routes/webExplorer.js": {
-    "mtime": 1797545696.8835227,
-    "seen": 1797545730.6508737,
-    "ast_hash": "d29fb4fd48b5511856964a7f1b52a2d4",
+    "mtime": 1797547186.8375015,
+    "seen": 1797547359.1274755,
+    "ast_hash": "b22f0e849e00873f73146751f566da74",
     "semantic_hash": ""
   },
   "backend/test/adm0038WebExplorer.test.js": {
-    "mtime": 1797545645.4422555,
-    "seen": 1797545682.7073512,
-    "ast_hash": "b96cc1034554771754dac1a0997f7bdc",
+    "mtime": 1797547309.338685,
+    "seen": 1797547359.1274755,
+    "ast_hash": "d694450849aedfe744e04eeda65d0c04",
     "semantic_hash": ""
   },
   "frontend/src/pages/ExploradorWeb.jsx": {
-    "mtime": 1797545645.3039365,
-    "seen": 1797545682.7073512,
-    "ast_hash": "f17a30771aa7eee1424911f297a9cd6e",
+    "mtime": 1797547278.1017582,
+    "seen": 1797547359.1274755,
+    "ast_hash": "cae3352863b089f1ebf1e04ed1092f3a",
     "semantic_hash": ""
   },
   "frontend/src/utils/webExplorerUtils.js": {
     "mtime": 1797545563.1077719,
     "seen": 1797545682.7073512,
     "ast_hash": "70f80680a63d3902734213a9ca073836",
+    "semantic_hash": ""
+  },
+  "backend/services/remoteBrowserBridge.js": {
+    "mtime": 1797547177.6647875,
+    "seen": 1797547359.1274755,
+    "ast_hash": "8b9ae471460d00378726a548be53e8d3",
+    "semantic_hash": ""
+  },
+  "services/remote-browser/package.json": {
+    "mtime": 1797547107.6176727,
+    "seen": 1797547359.1274755,
+    "ast_hash": "d1b5c84e92fbeba1acb2ea7f6ac33c5a",
+    "semantic_hash": ""
+  },
+  "services/remote-browser/server.js": {
+    "mtime": 1797547107.8887973,
+    "seen": 1797547359.1274755,
+    "ast_hash": "dc6eff4dfee2bfbfa536fe80dab80a02",
+    "semantic_hash": ""
+  },
+  "services/remote-browser/ssrfGuard.js": {
+    "mtime": 1797547107.7499895,
+    "seen": 1797547359.1274755,
+    "ast_hash": "6d86595bdebe941dcb1eb7517001af3c",
     "semantic_hash": ""
   }
 }

@@ -7,6 +7,11 @@ const { pathToFileURL } = require('node:url');
 const express = require('express');
 
 const webExplorerRouter = require('../routes/webExplorer');
+const remoteSsrfGuard = require('../../services/remote-browser/ssrfGuard');
+const {
+    registerRemoteSessionOwnership,
+    getUserRemoteSession
+} = require('../services/remoteBrowserBridge');
 const {
     isPrivateIpAddress,
     validatePublicWebUrl,
@@ -145,9 +150,38 @@ describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe, descargas y
 
             const delRes = await fetch(`${base}/api/web-explorer/downloads/1`, { method: 'DELETE' });
             assert.equal(delRes.status, 401);
+
+            const remStatusRes = await fetch(`${base}/api/web-explorer/remote/status`);
+            assert.equal(remStatusRes.status, 401);
+
+            const remTransferRes = await fetch(`${base}/api/web-explorer/remote/downloads/dl-1/transfer`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sessionId: 'rb-1-abc', mode: 'screen' })
+            });
+            assert.equal(remTransferRes.status, 401);
         } finally {
             await new Promise((resolve) => srv.close(resolve));
         }
+    });
+
+    it('valida SSRF en services/remote-browser y ownership de sesiones en remoteBrowserBridge', async () => {
+        assert.equal(remoteSsrfGuard.isPrivateIpAddress('127.0.0.1'), true);
+        assert.equal(remoteSsrfGuard.isPrivateIpAddress('169.254.169.254'), true);
+        assert.equal(remoteSsrfGuard.isPrivateIpAddress('8.8.8.8'), false);
+        assert.equal(remoteSsrfGuard.validatePublicWebUrl('http://localhost:8795/health').ok, false);
+        assert.equal(remoteSsrfGuard.validatePublicWebUrl('https://sys.sipesv.com/').ok, true);
+        assert.equal(remoteSsrfGuard.validatePublicWebUrl('https://www.mh.gob.sv/').ok, true);
+
+        await assert.rejects(
+            () => remoteSsrfGuard.assertPublicHostDns('interno.test', async () => [{ address: '192.168.1.1', family: 4 }]),
+            (err) => err.status === 403
+        );
+
+        registerRemoteSessionOwnership('rb-7-test123', 7);
+        assert.equal(getUserRemoteSession(7, 'rb-7-test123'), true);
+        assert.equal(getUserRemoteSession(99, 'rb-7-test123'), false);
+        assert.equal(getUserRemoteSession(7, 'rb-other'), false);
     });
 
     it('normaliza URLs, clasifica vistas previas en frontend y mantiene cableado en UI', async () => {

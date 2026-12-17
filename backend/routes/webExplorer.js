@@ -7,6 +7,11 @@ const net = require('net');
 const path = require('path');
 const { authenticateToken, isAdminUser } = require('../middleware/auth');
 const { getDb } = require('../db');
+const {
+    checkRemoteBrowserHealth,
+    fetchRemoteDownload,
+    getUserRemoteSession
+} = require('../services/remoteBrowserBridge');
 
 const router = express.Router();
 
@@ -883,6 +888,75 @@ router.delete('/downloads/:id', authenticateToken, async (req, res) => {
         return res.json({ ok: true, id });
     } catch (err) {
         return res.status(500).json({ ok: false, message: err?.message || 'Error eliminando descarga.' });
+    }
+});
+
+/**
+ * GET /api/web-explorer/remote/status
+ * Verifica si el servicio de Navegador Remoto en 169.58.207.115 está activo.
+ */
+router.get('/remote/status', authenticateToken, async (_req, res) => {
+    const status = await checkRemoteBrowserHealth();
+    return res.json(status);
+});
+
+/**
+ * POST /api/web-explorer/remote/downloads/:downloadId/transfer
+ * Transfiere una descarga capturada por Chromium remoto hacia la pantalla o hacia el servidor.
+ */
+router.post('/remote/downloads/:downloadId/transfer', authenticateToken, async (req, res) => {
+    const downloadId = path.basename(String(req.params.downloadId || ''));
+    const sessionId = path.basename(String(req.body?.sessionId || ''));
+    const mode = ['screen', 'server', 'both'].includes(req.body?.mode) ? req.body.mode : 'both';
+    const customFilename = req.body?.filename;
+    const notes = req.body?.notes;
+
+    if (!downloadId || !sessionId) {
+        return res.status(400).json({ ok: false, message: 'Se requiere sessionId y downloadId válidos.' });
+    }
+    if (!getUserRemoteSession(req.user.id, sessionId) && !isAdminUser(req.user)) {
+        return res.status(403).json({ ok: false, message: 'No tienes permiso sobre esta sesión de navegador remoto.' });
+    }
+
+    try {
+        const fetched = await fetchRemoteDownload({ sessionId, downloadId });
+        if (fetched.sizeBytes > MAX_CAPTURE_BYTES) {
+            return res.status(413).json({ ok: false, message: 'El archivo excede el límite máximo permitido de 15 MB.' });
+        }
+
+        const finalFilename = sanitizeDownloadFilename(customFilename || fetched.filename, fetched.mimeType);
+        const extCheck = validateCaptureExtension(finalFilename, fetched.mimeType);
+        if (!extCheck.ok) {
+            return res.status(400).json({ ok: false, message: extCheck.error });
+        }
+
+        if (mode === 'screen') {
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Content-Type', fetched.mimeType || 'application/octet-stream');
+            res.setHeader('X-Captured-Filename', encodeURIComponent(finalFilename));
+            res.setHeader('X-Captured-Mime', fetched.mimeType || 'application/octet-stream');
+            if (fetched.sourceUrl) {
+                res.setHeader('X-Captured-Source', encodeURIComponent(fetched.sourceUrl));
+            }
+            res.setHeader('Content-Disposition', `inline; filename="${finalFilename.replace(/"/g, '')}"`);
+            return res.send(fetched.buffer);
+        }
+
+        const pool = getDb();
+        const item = await persistCapturedFileOnServer({
+            pool,
+            user: req.user,
+            buffer: fetched.buffer,
+            filename: finalFilename,
+            mimeType: fetched.mimeType,
+            sourceUrl: fetched.sourceUrl || req.body?.sourceUrl || null,
+            notes
+        });
+
+        return res.status(201).json({ ok: true, mode, item });
+    } catch (err) {
+        const status = err?.status && err.status >= 400 && err.status < 600 ? err.status : 502;
+        return res.status(status).json({ ok: false, message: err?.message || 'Error al transferir descarga remota.' });
     }
 });
 

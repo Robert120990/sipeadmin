@@ -2,9 +2,10 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
     Globe, ArrowLeft, ArrowRight, RotateCw, Home, ExternalLink, PanelRightOpen,
     Star, Plus, X, Lock, AlertTriangle, ShieldAlert, Trash2, Copy, Check, ZoomIn, Clock,
-    Download, Upload, Monitor, Server, Eye, FileSpreadsheet, FileText, File
+    Download, Upload, Monitor, Server, Eye, FileSpreadsheet, FileText, File, Cast, Layers
 } from 'lucide-react';
 import api from '../services/api';
+import { socket, syncSocketSession } from '../services/socket';
 import Modal from '../components/Modal';
 import ColorIcon from '../components/ColorIcon';
 import { useToast } from '../components/Toast';
@@ -21,6 +22,12 @@ import {
 const MAX_INNER_TABS = 6;
 const MAX_HISTORY_ENTRIES = 16;
 const MAX_SCREEN_CAPTURES = 12;
+
+const SPECIAL_REMOTE_KEYS = new Set([
+    'Enter', 'Backspace', 'Tab', 'Escape', 'Delete',
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    'Home', 'End', 'PageUp', 'PageDown'
+]);
 
 const PRESET_BOOKMARKS = [
     { id: 'preset-sipe-saas', title: 'SIPE SaaS (Facturación)', url: 'https://sys.sipesv.com', category: 'Interno' },
@@ -67,6 +74,11 @@ const triggerBrowserSave = (blobUrl, filename) => {
     a.click();
     document.body.removeChild(a);
 };
+
+const clampRemoteViewport = (w, h) => ({
+    width: Math.max(420, Math.min(1440, Math.round(Number(w) || 1024))),
+    height: Math.max(340, Math.min(960, Math.round(Number(h) || 640)))
+});
 
 export default function ExploradorWeb() {
     const { addToast } = useToast();
@@ -135,9 +147,14 @@ export default function ExploradorWeb() {
     const [reloadSeedMap, setReloadSeedMap] = useState({});
     const [copiedUrl, setCopiedUrl] = useState(false);
 
+    // Estado del motor Navegador Remoto (169.58.207.115) vs Iframe
+    const [remoteHealth, setRemoteHealth] = useState({ checked: false, online: false, configured: false });
+    const [renderMode, setRenderMode] = useState('iframe'); // 'remote' | 'iframe'
+    const [remoteTabStates, setRemoteTabStates] = useState({}); // tabId -> { sessionId, ready, loading, url, title, canGoBack, canGoForward, error }
+
     // Captura de descargas (Pantalla y Servidor)
     const [showDownloadsPanel, setShowDownloadsPanel] = useState(false);
-    const [downloadsTab, setDownloadsTab] = useState('screen'); // 'screen' | 'server'
+    const [downloadsTab, setDownloadsTab] = useState('screen');
     const [captureMode, setCaptureMode] = useState('both'); // 'screen' | 'server' | 'both'
     const [captureUrlInput, setCaptureUrlInput] = useState('');
     const [isCapturing, setIsCapturing] = useState(false);
@@ -157,10 +174,25 @@ export default function ExploradorWeb() {
     const mountedProbeUrlsRef = useRef(new Set());
     const createdObjectUrlsRef = useRef(new Set());
     const fileInputRef = useRef(null);
+    const canvasRef = useRef(null);
+    const canvasWrapRef = useRef(null);
+    const activeTabIdRef = useRef(activeTab?.id);
+    activeTabIdRef.current = activeTab?.id;
+    const captureModeRef = useRef(captureMode);
+    captureModeRef.current = captureMode;
+    const lastMouseMoveTsRef = useRef(0);
+    const remoteTabStatesRef = useRef(remoteTabStates);
+    remoteTabStatesRef.current = remoteTabStates;
+    const activeRemoteTabsSetRef = useRef(new Set());
 
     useEffect(() => {
         const urlsRef = createdObjectUrlsRef.current;
+        const remoteTabsRef = activeRemoteTabsSetRef.current;
         return () => {
+            for (const tabId of remoteTabsRef) {
+                socket.emit('remote_browser:stop', { tabId });
+            }
+            remoteTabsRef.clear();
             for (const u of urlsRef) {
                 try { URL.revokeObjectURL(u); } catch { /* noop */ }
             }
@@ -181,12 +213,26 @@ export default function ExploradorWeb() {
     }, []);
 
     useEffect(() => {
+        syncSocketSession();
         fetchServerDownloads();
+        api.get('/web-explorer/remote/status')
+            .then((res) => {
+                const d = res?.data || {};
+                const online = Boolean(d.online);
+                setRemoteHealth({ checked: true, online, configured: Boolean(d.configured) });
+                if (online) {
+                    setRenderMode('remote');
+                }
+            })
+            .catch(() => {
+                setRemoteHealth({ checked: true, online: false, configured: false });
+            });
     }, [fetchServerDownloads]);
 
     useEffect(() => {
-        setAddressInput(activeTab?.url || '');
-    }, [activeTab?.id, activeTab?.url]);
+        const activeRemoteUrl = renderMode === 'remote' ? remoteTabStates[activeTab?.id]?.url : '';
+        setAddressInput(activeRemoteUrl || activeTab?.url || '');
+    }, [activeTab?.id, activeTab?.url, renderMode, remoteTabStates]);
 
     useEffect(() => {
         try {
@@ -200,77 +246,6 @@ export default function ExploradorWeb() {
             /* ignorar límite de storage */
         }
     }, [innerTabs, activeTab?.id, customBookmarks, recentHistory, storageKey]);
-
-    const probeUrl = useCallback(async (url, { forceIframe = false } = {}) => {
-        if (!url) return;
-        setProbeStates((prev) => ({
-            ...prev,
-            [url]: { ...(prev[url] || {}), status: 'checking', forceIframe: forceIframe || Boolean(prev[url]?.forceIframe) }
-        }));
-
-        try {
-            const res = await api.get('/web-explorer/check', { params: { url } });
-            const data = res?.data || {};
-            setProbeStates((prev) => ({
-                ...prev,
-                [url]: {
-                    status: 'ready',
-                    embeddable: Boolean(data.embeddable),
-                    isDownloadable: Boolean(data.isDownloadable),
-                    suggestedFileName: data.suggestedFileName || null,
-                    contentLength: data.contentLength || null,
-                    contentType: data.contentType || null,
-                    finalUrl: data.finalUrl || url,
-                    blockReason: data.blockReason || null,
-                    probeWarning: data.probeWarning || null,
-                    xFrameOptions: data.xFrameOptions || null,
-                    frameAncestors: data.frameAncestors || null,
-                    forceIframe: forceIframe || Boolean(prev[url]?.forceIframe)
-                }
-            }));
-            if (!data.isDownloadable && (data.embeddable || forceIframe)) {
-                setIframeLoadingMap((prev) => ({ ...prev, [url]: true }));
-                setTimeout(() => {
-                    setIframeLoadingMap((prev) => ({ ...prev, [url]: false }));
-                }, 2500);
-            }
-        } catch (err) {
-            const status = err?.response?.status;
-            const msg = err?.response?.data?.message || 'No se pudo verificar la URL.';
-            if (status === 400 || status === 403) {
-                setProbeStates((prev) => ({
-                    ...prev,
-                    [url]: {
-                        status: 'blocked_policy',
-                        embeddable: false,
-                        isDownloadable: false,
-                        finalUrl: url,
-                        blockReason: msg,
-                        forceIframe: false
-                    }
-                }));
-                return;
-            }
-            setProbeStates((prev) => ({
-                ...prev,
-                [url]: {
-                    status: 'ready',
-                    embeddable: true,
-                    isDownloadable: false,
-                    finalUrl: url,
-                    probeWarning: 'Verificación previa omitida; intentando carga directa en navegador.',
-                    forceIframe: true
-                }
-            }));
-        }
-    }, []);
-
-    useEffect(() => {
-        if (activeTab?.url && !mountedProbeUrlsRef.current.has(activeTab.url)) {
-            mountedProbeUrlsRef.current.add(activeTab.url);
-            probeUrl(activeTab.url);
-        }
-    }, [activeTab?.url, probeUrl]);
 
     const registerObjectUrl = useCallback((blob) => {
         const objUrl = URL.createObjectURL(blob);
@@ -339,6 +314,311 @@ export default function ExploradorWeb() {
         setScreenCaptures((prev) => [entry, ...prev].slice(0, MAX_SCREEN_CAPTURES));
         return entry;
     }, [registerObjectUrl]);
+
+    const transferRemoteDownload = useCallback(async ({ sessionId, downloadId, filename, sourceUrl, mode = captureModeRef.current }) => {
+        if (!sessionId || !downloadId) return;
+        setIsCapturing(true);
+        try {
+            if (mode === 'screen') {
+                const res = await api.post(
+                    `/web-explorer/remote/downloads/${encodeURIComponent(downloadId)}/transfer`,
+                    { sessionId, mode: 'screen', filename, sourceUrl },
+                    { responseType: 'blob' }
+                );
+                const hdrName = res.headers?.['x-captured-filename'];
+                const resolvedName = hdrName ? decodeURIComponent(hdrName) : (filename || 'descarga');
+                const mimeType = res.headers?.['x-captured-mime'] || res.data?.type || 'application/octet-stream';
+                const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: mimeType });
+                const entry = addScreenCaptureEntry({ filename: resolvedName, mimeType, sizeBytes: blob.size, blob, sourceUrl });
+                setDownloadsTab('screen');
+                setShowDownloadsPanel(true);
+                addToast(`Descarga capturada en pantalla: ${entry.filename}`, 'success');
+                openBlobInViewer(entry);
+            } else {
+                const res = await api.post(`/web-explorer/remote/downloads/${encodeURIComponent(downloadId)}/transfer`, {
+                    sessionId,
+                    mode,
+                    filename,
+                    sourceUrl
+                });
+                const item = res?.data?.item;
+                await fetchServerDownloads();
+                setShowDownloadsPanel(true);
+                setDownloadsTab(mode === 'both' ? 'screen' : 'server');
+                if (mode === 'both' && item) {
+                    const fileRes = await api.get(`/web-explorer/downloads/${item.id}/file`, { responseType: 'blob' });
+                    const blob = fileRes.data instanceof Blob ? fileRes.data : new Blob([fileRes.data], { type: item.mime_type });
+                    const entry = addScreenCaptureEntry({
+                        filename: item.original_filename,
+                        mimeType: item.mime_type,
+                        sizeBytes: item.size_bytes,
+                        blob,
+                        sourceUrl: item.source_url,
+                        serverId: item.id
+                    });
+                    addToast(`Descarga capturada (Pantalla y Servidor): ${item.original_filename}`, 'success');
+                    openBlobInViewer({ ...entry, serverItem: item });
+                } else if (item) {
+                    addToast(`Descarga guardada en el servidor: ${item.original_filename}`, 'success');
+                }
+            }
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'Error al capturar la descarga remota.', 'error');
+        } finally {
+            setIsCapturing(false);
+        }
+    }, [addScreenCaptureEntry, addToast, fetchServerDownloads, openBlobInViewer]);
+
+    // Listeners de Socket.io para Navegador Remoto (frames + estado + descargas)
+    useEffect(() => {
+        const handleFrame = async (payload) => {
+            if (!payload || payload.tabId !== activeTabIdRef.current || !payload.frame) return;
+            const canvas = canvasRef.current;
+            if (!canvas) return;
+            try {
+                const blob = new Blob([payload.frame], { type: 'image/jpeg' });
+                const bmp = await createImageBitmap(blob);
+                if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+                    canvas.width = bmp.width;
+                    canvas.height = bmp.height;
+                }
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                    ctx.drawImage(bmp, 0, 0);
+                }
+                bmp.close?.();
+            } catch {
+                /* ignorar frame corrupto */
+            }
+        };
+
+        const handleReady = (payload) => {
+            if (!payload?.tabId) return;
+            activeRemoteTabsSetRef.current.add(payload.tabId);
+            setRemoteTabStates((prev) => ({
+                ...prev,
+                [payload.tabId]: {
+                    ...(prev[payload.tabId] || {}),
+                    ready: true,
+                    sessionId: payload.sessionId,
+                    error: null
+                }
+            }));
+        };
+
+        const handleState = (payload) => {
+            if (!payload?.tabId) return;
+            setRemoteTabStates((prev) => ({
+                ...prev,
+                [payload.tabId]: {
+                    ...(prev[payload.tabId] || {}),
+                    ready: true,
+                    sessionId: payload.sessionId || prev[payload.tabId]?.sessionId,
+                    url: payload.url || '',
+                    title: payload.title || '',
+                    canGoBack: Boolean(payload.canGoBack),
+                    canGoForward: Boolean(payload.canGoForward),
+                    loading: Boolean(payload.loading),
+                    error: null
+                }
+            }));
+            if (payload.url) {
+                setInnerTabs((prev) => prev.map((t) => (
+                    t.id === payload.tabId
+                        ? { ...t, url: payload.url, title: payload.title ? payload.title.slice(0, 32) : getDomainLabel(payload.url) }
+                        : t
+                )));
+            }
+        };
+
+        const handleDownloadReady = (payload) => {
+            if (!payload?.downloadId || !payload?.sessionId) return;
+            transferRemoteDownload({
+                sessionId: payload.sessionId,
+                downloadId: payload.downloadId,
+                filename: payload.filename,
+                sourceUrl: payload.sourceUrl,
+                mode: captureModeRef.current
+            });
+        };
+
+        const handleError = (payload) => {
+            if (!payload?.tabId) return;
+            const msg = payload.message || 'Error en navegador remoto';
+            setRemoteTabStates((prev) => ({
+                ...prev,
+                [payload.tabId]: {
+                    ...(prev[payload.tabId] || {}),
+                    loading: false,
+                    error: msg
+                }
+            }));
+            addToast(msg, 'warning');
+        };
+
+        const handleClosed = (payload) => {
+            if (!payload?.tabId) return;
+            activeRemoteTabsSetRef.current.delete(payload.tabId);
+            setRemoteTabStates((prev) => ({
+                ...prev,
+                [payload.tabId]: {
+                    ...(prev[payload.tabId] || {}),
+                    ready: false,
+                    loading: false
+                }
+            }));
+        };
+
+        socket.on('remote_browser:frame', handleFrame);
+        socket.on('remote_browser:ready', handleReady);
+        socket.on('remote_browser:state', handleState);
+        socket.on('remote_browser:download_ready', handleDownloadReady);
+        socket.on('remote_browser:error', handleError);
+        socket.on('remote_browser:closed', handleClosed);
+
+        return () => {
+            socket.off('remote_browser:frame', handleFrame);
+            socket.off('remote_browser:ready', handleReady);
+            socket.off('remote_browser:state', handleState);
+            socket.off('remote_browser:download_ready', handleDownloadReady);
+            socket.off('remote_browser:error', handleError);
+            socket.off('remote_browser:closed', handleClosed);
+        };
+    }, [addToast, transferRemoteDownload]);
+
+    const startOrNavigateRemoteTab = useCallback((tabId, targetUrl) => {
+        syncSocketSession();
+        const rect = canvasWrapRef.current?.getBoundingClientRect();
+        const vp = clampRemoteViewport(rect?.width || 1024, rect?.height || 640);
+        const curState = remoteTabStatesRef.current[tabId];
+
+        if (curState?.ready && curState?.sessionId) {
+            setRemoteTabStates((prev) => ({
+                ...prev,
+                [tabId]: { ...(prev[tabId] || {}), loading: true, error: null }
+            }));
+            socket.emit('remote_browser:navigate', { tabId, url: targetUrl });
+            return;
+        }
+
+        activeRemoteTabsSetRef.current.add(tabId);
+        setRemoteTabStates((prev) => ({
+            ...prev,
+            [tabId]: { ...(prev[tabId] || {}), ready: false, loading: true, error: null }
+        }));
+        socket.emit('remote_browser:start', {
+            tabId,
+            url: targetUrl,
+            width: vp.width,
+            height: vp.height
+        });
+    }, []);
+
+    // ResizeObserver para ajustar viewport del Chromium remoto al tamaño del panel (Split Screen o móvil)
+    useEffect(() => {
+        if (renderMode !== 'remote' || !activeTab?.url) return undefined;
+        const wrap = canvasWrapRef.current;
+        if (!wrap || typeof ResizeObserver === 'undefined') return undefined;
+
+        let timer = null;
+        const observer = new ResizeObserver((entries) => {
+            const cr = entries[0]?.contentRect;
+            if (!cr || cr.width < 200 || cr.height < 200) return;
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const tid = activeTabIdRef.current;
+                if (remoteTabStatesRef.current[tid]?.ready) {
+                    const vp = clampRemoteViewport(cr.width, cr.height);
+                    socket.emit('remote_browser:resize', { tabId: tid, width: vp.width, height: vp.height });
+                }
+            }, 320);
+        });
+        observer.observe(wrap);
+        return () => {
+            clearTimeout(timer);
+            observer.disconnect();
+        };
+    }, [renderMode, activeTab?.id, activeTab?.url]);
+
+    // Si la pestaña activa tiene URL y está en modo remoto sin sesión iniciada, iniciarla automáticamente
+    useEffect(() => {
+        if (renderMode !== 'remote' || !activeTab?.id || !activeTab?.url) return;
+        const st = remoteTabStatesRef.current[activeTab.id];
+        if (!st || (!st.ready && !st.loading && !st.error)) {
+            startOrNavigateRemoteTab(activeTab.id, activeTab.url);
+        }
+    }, [renderMode, activeTab?.id, activeTab?.url, startOrNavigateRemoteTab]);
+
+    const probeUrl = useCallback(async (url, { forceIframe = false } = {}) => {
+        if (!url) return;
+        setProbeStates((prev) => ({
+            ...prev,
+            [url]: { ...(prev[url] || {}), status: 'checking', forceIframe: forceIframe || Boolean(prev[url]?.forceIframe) }
+        }));
+
+        try {
+            const res = await api.get('/web-explorer/check', { params: { url } });
+            const data = res?.data || {};
+            setProbeStates((prev) => ({
+                ...prev,
+                [url]: {
+                    status: 'ready',
+                    embeddable: Boolean(data.embeddable),
+                    isDownloadable: Boolean(data.isDownloadable),
+                    suggestedFileName: data.suggestedFileName || null,
+                    contentLength: data.contentLength || null,
+                    contentType: data.contentType || null,
+                    finalUrl: data.finalUrl || url,
+                    blockReason: data.blockReason || null,
+                    probeWarning: data.probeWarning || null,
+                    xFrameOptions: data.xFrameOptions || null,
+                    frameAncestors: data.frameAncestors || null,
+                    forceIframe: forceIframe || Boolean(prev[url]?.forceIframe)
+                }
+            }));
+            if (!data.isDownloadable && (data.embeddable || forceIframe)) {
+                setIframeLoadingMap((prev) => ({ ...prev, [url]: true }));
+                setTimeout(() => {
+                    setIframeLoadingMap((prev) => ({ ...prev, [url]: false }));
+                }, 2500);
+            }
+        } catch (err) {
+            const status = err?.response?.status;
+            const msg = err?.response?.data?.message || 'No se pudo verificar la URL.';
+            if (status === 400 || status === 403) {
+                setProbeStates((prev) => ({
+                    ...prev,
+                    [url]: {
+                        status: 'blocked_policy',
+                        embeddable: false,
+                        isDownloadable: false,
+                        finalUrl: url,
+                        blockReason: msg,
+                        forceIframe: false
+                    }
+                }));
+                return;
+            }
+            setProbeStates((prev) => ({
+                ...prev,
+                [url]: {
+                    status: 'ready',
+                    embeddable: true,
+                    isDownloadable: false,
+                    finalUrl: url,
+                    probeWarning: 'Verificación previa omitida; intentando carga directa en navegador.',
+                    forceIframe: true
+                }
+            }));
+        }
+    }, []);
+
+    useEffect(() => {
+        if (renderMode === 'iframe' && activeTab?.url && !mountedProbeUrlsRef.current.has(activeTab.url)) {
+            mountedProbeUrlsRef.current.add(activeTab.url);
+            probeUrl(activeTab.url);
+        }
+    }, [renderMode, activeTab?.url, probeUrl]);
 
     const handleCaptureFromUrl = async (rawTargetUrl, mode = captureMode) => {
         const parsed = normalizeBrowserUrl(rawTargetUrl || captureUrlInput || activeTab?.url);
@@ -552,14 +832,15 @@ export default function ExploradorWeb() {
             return [{ url: targetUrl, title: domainTitle, visitedAt: new Date().toISOString() }, ...filtered].slice(0, MAX_HISTORY_ENTRIES);
         });
 
+        let resolvedTabId = activeTab?.id;
         if (newInnerTab && innerTabs.length < MAX_INNER_TABS) {
             const created = createInnerTab(targetUrl, domainTitle);
+            resolvedTabId = created.id;
             setInnerTabs((prev) => [...prev, created]);
             setActiveInnerTabId(created.id);
         } else {
-            const targetId = activeTab?.id;
             setInnerTabs((prev) => prev.map((t) => {
-                if (t.id !== targetId) return t;
+                if (t.id !== resolvedTabId) return t;
                 const sliced = (t.history || ['']).slice(0, (t.historyIndex || 0) + 1);
                 const nextHist = sliced[sliced.length - 1] === targetUrl ? sliced : [...sliced, targetUrl];
                 return {
@@ -573,9 +854,14 @@ export default function ExploradorWeb() {
         }
 
         setAddressInput(targetUrl);
-        mountedProbeUrlsRef.current.add(targetUrl);
-        probeUrl(targetUrl);
-    }, [activeTab?.id, addToast, innerTabs.length, probeUrl]);
+
+        if (renderMode === 'remote' && remoteHealth.online) {
+            startOrNavigateRemoteTab(resolvedTabId, targetUrl);
+        } else {
+            mountedProbeUrlsRef.current.add(targetUrl);
+            probeUrl(targetUrl);
+        }
+    }, [activeTab?.id, addToast, innerTabs.length, probeUrl, remoteHealth.online, renderMode, startOrNavigateRemoteTab]);
 
     useEffect(() => {
         try {
@@ -605,6 +891,10 @@ export default function ExploradorWeb() {
     };
 
     const handleGoHome = () => {
+        if (activeTab?.id && remoteTabStates[activeTab.id]?.ready) {
+            socket.emit('remote_browser:stop', { tabId: activeTab.id });
+            activeRemoteTabsSetRef.current.delete(activeTab.id);
+        }
         setInnerTabs((prev) => prev.map((t) => {
             if (t.id !== activeTab.id) return t;
             const sliced = (t.history || ['']).slice(0, (t.historyIndex || 0) + 1);
@@ -622,6 +912,13 @@ export default function ExploradorWeb() {
 
     const handleHistoryStep = (delta) => {
         if (!activeTab) return;
+        if (renderMode === 'remote' && remoteTabStates[activeTab.id]?.ready) {
+            socket.emit('remote_browser:nav_action', {
+                tabId: activeTab.id,
+                action: delta < 0 ? 'back' : 'forward'
+            });
+            return;
+        }
         const nextIdx = activeTab.historyIndex + delta;
         if (nextIdx < 0 || nextIdx >= activeTab.history.length) return;
         const nextUrl = activeTab.history[nextIdx] || '';
@@ -641,6 +938,14 @@ export default function ExploradorWeb() {
 
     const handleReloadPage = () => {
         if (!activeTab?.url) return;
+        if (renderMode === 'remote' && remoteHealth.online) {
+            if (remoteTabStates[activeTab.id]?.ready) {
+                socket.emit('remote_browser:nav_action', { tabId: activeTab.id, action: 'reload' });
+            } else {
+                startOrNavigateRemoteTab(activeTab.id, activeTab.url);
+            }
+            return;
+        }
         setReloadSeedMap((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] || 0) + 1 }));
         probeUrl(activeTab.url, { forceIframe: Boolean(probeStates[activeTab.url]?.forceIframe) });
     };
@@ -657,6 +962,10 @@ export default function ExploradorWeb() {
 
     const handleCloseInnerTab = (tabId, e) => {
         e?.stopPropagation();
+        if (remoteTabStates[tabId]?.ready) {
+            socket.emit('remote_browser:stop', { tabId });
+            activeRemoteTabsSetRef.current.delete(tabId);
+        }
         if (innerTabs.length === 1) {
             handleGoHome();
             return;
@@ -673,6 +982,143 @@ export default function ExploradorWeb() {
     const handleZoomChange = (val) => {
         const z = Number(val) || 100;
         setInnerTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, zoom: z } : t)));
+    };
+
+    const handleSwitchRenderMode = (nextMode) => {
+        if (nextMode === 'remote' && !remoteHealth.online) {
+            addToast('El servidor de navegador remoto (169.58.207.115) no está disponible en este momento.', 'warning');
+            return;
+        }
+        setRenderMode(nextMode);
+        if (nextMode === 'remote' && activeTab?.url) {
+            startOrNavigateRemoteTab(activeTab.id, activeTab.url);
+        } else if (nextMode === 'iframe' && activeTab?.url) {
+            if (remoteTabStates[activeTab.id]?.ready) {
+                socket.emit('remote_browser:stop', { tabId: activeTab.id });
+                activeRemoteTabsSetRef.current.delete(activeTab.id);
+            }
+            probeUrl(activeTab.url);
+        }
+    };
+
+    // Eventos de ratón y teclado para el <canvas> remoto
+    const getRemoteCanvasCoords = (e) => {
+        const canvas = canvasRef.current;
+        if (!canvas) return { x: 0, y: 0 };
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return { x: 0, y: 0 };
+        const scaleX = (canvas.width || rect.width) / rect.width;
+        const scaleY = (canvas.height || rect.height) / rect.height;
+        return {
+            x: Math.max(0, Math.round((e.clientX - rect.left) * scaleX)),
+            y: Math.max(0, Math.round((e.clientY - rect.top) * scaleY))
+        };
+    };
+
+    const mapMouseButton = (btn) => (btn === 2 ? 'right' : btn === 1 ? 'middle' : 'left');
+
+    const handleCanvasMouseMove = (e) => {
+        const now = Date.now();
+        if (now - lastMouseMoveTsRef.current < 40) return;
+        lastMouseMoveTsRef.current = now;
+        const { x, y } = getRemoteCanvasCoords(e);
+        socket.emit('remote_browser:input', { tabId: activeTab.id, kind: 'mouse', action: 'move', x, y });
+    };
+
+    const handleCanvasMouseDown = (e) => {
+        canvasRef.current?.focus();
+        const { x, y } = getRemoteCanvasCoords(e);
+        socket.emit('remote_browser:input', {
+            tabId: activeTab.id,
+            kind: 'mouse',
+            action: 'down',
+            x,
+            y,
+            button: mapMouseButton(e.button)
+        });
+    };
+
+    const handleCanvasMouseUp = (e) => {
+        const { x, y } = getRemoteCanvasCoords(e);
+        socket.emit('remote_browser:input', {
+            tabId: activeTab.id,
+            kind: 'mouse',
+            action: 'up',
+            x,
+            y,
+            button: mapMouseButton(e.button)
+        });
+    };
+
+    const handleCanvasDblClick = (e) => {
+        const { x, y } = getRemoteCanvasCoords(e);
+        socket.emit('remote_browser:input', {
+            tabId: activeTab.id,
+            kind: 'mouse',
+            action: 'dblclick',
+            x,
+            y,
+            button: 'left'
+        });
+    };
+
+    const handleCanvasWheel = (e) => {
+        e.preventDefault();
+        socket.emit('remote_browser:input', {
+            tabId: activeTab.id,
+            kind: 'mouse',
+            action: 'wheel',
+            deltaX: Math.round(e.deltaX),
+            deltaY: Math.round(e.deltaY)
+        });
+    };
+
+    const handleCanvasKeyDown = (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+            return; // Dejar que onPaste maneje el pegado
+        }
+        if ((e.ctrlKey || e.metaKey) && ['a', 'c', 'x', 'z', 'y'].includes(e.key.toLowerCase())) {
+            e.preventDefault();
+            socket.emit('remote_browser:input', {
+                tabId: activeTab.id,
+                kind: 'key',
+                action: 'press',
+                key: `Control+${e.key.toLowerCase()}`
+            });
+            return;
+        }
+        if (SPECIAL_REMOTE_KEYS.has(e.key)) {
+            e.preventDefault();
+            socket.emit('remote_browser:input', {
+                tabId: activeTab.id,
+                kind: 'key',
+                action: 'press',
+                key: e.key
+            });
+            return;
+        }
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            socket.emit('remote_browser:input', {
+                tabId: activeTab.id,
+                kind: 'key',
+                action: 'text',
+                text: e.key
+            });
+        }
+    };
+
+    const handleCanvasPaste = (e) => {
+        const text = e.clipboardData?.getData('text/plain');
+        if (text) {
+            e.preventDefault();
+            socket.emit('remote_browser:input', {
+                tabId: activeTab.id,
+                kind: 'key',
+                action: 'text',
+                text
+            });
+        }
     };
 
     const openInDockedWindow = (urlToOpen) => {
@@ -700,9 +1146,10 @@ export default function ExploradorWeb() {
     };
 
     const handleCopyUrl = async () => {
-        if (!activeTab?.url) return;
+        const urlToCopy = activeTab?.url || addressInput;
+        if (!urlToCopy) return;
         try {
-            await navigator.clipboard.writeText(activeTab.url);
+            await navigator.clipboard.writeText(urlToCopy);
             setCopiedUrl(true);
             setTimeout(() => setCopiedUrl(false), 1800);
         } catch {
@@ -711,9 +1158,10 @@ export default function ExploradorWeb() {
     };
 
     const openSaveBookmarkModal = () => {
+        const urlNow = activeTab?.url || '';
         setBookmarkForm({
-            title: activeTab?.url ? getDomainLabel(activeTab.url) : '',
-            url: activeTab?.url || '',
+            title: urlNow ? getDomainLabel(urlNow) : '',
+            url: urlNow,
             category: 'Mis sitios'
         });
         setBookmarkModalOpen(true);
@@ -752,13 +1200,20 @@ export default function ExploradorWeb() {
     };
 
     const currentUrl = activeTab?.url || '';
+    const activeRemoteState = activeTab ? remoteTabStates[activeTab.id] : null;
     const probe = currentUrl ? probeStates[currentUrl] : null;
-    const canGoBack = Boolean(activeTab && activeTab.historyIndex > 0);
-    const canGoForward = Boolean(activeTab && activeTab.historyIndex < (activeTab.history?.length || 1) - 1);
+
+    const canGoBack = renderMode === 'remote'
+        ? Boolean(activeRemoteState?.canGoBack)
+        : Boolean(activeTab && activeTab.historyIndex > 0);
+    const canGoForward = renderMode === 'remote'
+        ? Boolean(activeRemoteState?.canGoForward)
+        : Boolean(activeTab && activeTab.historyIndex < (activeTab.history?.length || 1) - 1);
+
     const zoomPct = activeTab?.zoom || 100;
     const zoomScale = zoomPct / 100;
-    const showDownloadPrompt = Boolean(currentUrl && probe && probe.isDownloadable && !probe.forceIframe && probe.status !== 'blocked_policy');
-    const showIframe = Boolean(currentUrl && probe && !showDownloadPrompt && (probe.embeddable || probe.forceIframe) && probe.status !== 'blocked_policy');
+    const showDownloadPrompt = renderMode === 'iframe' && Boolean(currentUrl && probe && probe.isDownloadable && !probe.forceIframe && probe.status !== 'blocked_policy');
+    const showIframe = renderMode === 'iframe' && Boolean(currentUrl && probe && !showDownloadPrompt && (probe.embeddable || probe.forceIframe) && probe.status !== 'blocked_policy');
     const totalCapturedCount = screenCaptures.length + serverDownloads.length;
 
     const renderFileKindIcon = (filename, mimeType) => {
@@ -778,25 +1233,94 @@ export default function ExploradorWeb() {
                     handleCaptureLocalFiles(pastedFiles, captureMode);
                 }
             }}
-            style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', height: 'calc(100vh - 142px)', minHeight: '500px' }}
+            style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                height: 'calc(100vh - 142px)',
+                minHeight: '500px',
+                width: '100%',
+                minWidth: 0,
+                overflowX: 'hidden'
+            }}
         >
             {/* Header compacto */}
-            <div className="page-header" style={{ marginBottom: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div className="page-header" style={{ marginBottom: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
                     <ColorIcon icon="flat-color-icons:globe" size={22} />
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                         <h1 style={{ fontSize: '1.15rem', margin: 0, lineHeight: 1.2 }}>Explorador Web Externo</h1>
-                        <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                            Navega portales externos y captura descargas directo a la pantalla o al servidor
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            {remoteHealth.online
+                                ? 'Motor Remoto en línea (sin bloqueos X-Frame) y captura automática de descargas'
+                                : 'Navega portales externos y captura descargas hacia la pantalla o el servidor'}
                         </span>
                     </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {remoteHealth.checked && (
+                        <div
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                borderRadius: '6px',
+                                border: '1px solid var(--border)',
+                                overflow: 'hidden',
+                                height: '32px'
+                            }}
+                            title="Elegir motor del explorador"
+                        >
+                            <button
+                                type="button"
+                                onClick={() => handleSwitchRenderMode('remote')}
+                                disabled={!remoteHealth.online}
+                                style={{
+                                    height: '100%',
+                                    padding: '0 0.55rem',
+                                    border: 'none',
+                                    fontSize: '0.74rem',
+                                    fontWeight: 600,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.3rem',
+                                    cursor: remoteHealth.online ? 'pointer' : 'not-allowed',
+                                    opacity: remoteHealth.online ? 1 : 0.45,
+                                    background: renderMode === 'remote' ? 'var(--primary)' : 'var(--bg-color)',
+                                    color: renderMode === 'remote' ? '#fff' : 'var(--text-color)'
+                                }}
+                            >
+                                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: remoteHealth.online ? '#10b981' : '#ef4444' }} />
+                                <Cast size={12} />
+                                <span>Remoto</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleSwitchRenderMode('iframe')}
+                                style={{
+                                    height: '100%',
+                                    padding: '0 0.55rem',
+                                    border: 'none',
+                                    borderLeft: '1px solid var(--border)',
+                                    fontSize: '0.74rem',
+                                    fontWeight: 600,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.3rem',
+                                    cursor: 'pointer',
+                                    background: renderMode === 'iframe' ? 'var(--primary)' : 'var(--bg-color)',
+                                    color: renderMode === 'iframe' ? '#fff' : 'var(--text-color)'
+                                }}
+                            >
+                                <Layers size={12} />
+                                <span>Iframe</span>
+                            </button>
+                        </div>
+                    )}
                     <button
                         type="button"
                         onClick={() => setShowDownloadsPanel((prev) => !prev)}
                         className={showDownloadsPanel ? 'btn-primary' : 'btn-secondary'}
-                        style={{ height: '34px', padding: '0 0.75rem', fontSize: '0.78rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                        style={{ height: '32px', padding: '0 0.65rem', fontSize: '0.76rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
                         title="Capturar descargas por URL o archivo local hacia la pantalla o el servidor"
                     >
                         <Download size={14} />
@@ -806,17 +1330,17 @@ export default function ExploradorWeb() {
                         type="button"
                         onClick={openSaveBookmarkModal}
                         className="btn-secondary"
-                        style={{ height: '34px', padding: '0 0.7rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                        style={{ height: '32px', padding: '0 0.65rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
                         title="Guardar página o URL en Mis Marcadores"
                     >
                         <Star size={14} />
-                        <span>Guardar marcador</span>
+                        <span>Marcador</span>
                     </button>
                 </div>
             </div>
 
             {/* Pestañas internas del explorador */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap', minWidth: 0 }}>
                 {innerTabs.map((t) => {
                     const isAct = t.id === activeTab?.id;
                     return (
@@ -825,19 +1349,19 @@ export default function ExploradorWeb() {
                             type="button"
                             onClick={() => setActiveInnerTabId(t.id)}
                             style={{
-                                height: '30px',
-                                padding: '0 0.55rem',
+                                height: '28px',
+                                padding: '0 0.5rem',
                                 borderRadius: '6px',
                                 border: `1px solid ${isAct ? 'var(--primary)' : 'var(--border)'}`,
                                 background: isAct ? 'var(--bg-active, rgba(59,130,246,0.14))' : 'var(--card-bg)',
                                 color: isAct ? 'var(--primary)' : 'var(--text-color)',
-                                fontSize: '0.75rem',
+                                fontSize: '0.74rem',
                                 fontWeight: isAct ? 700 : 500,
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: '0.35rem',
+                                gap: '0.3rem',
                                 cursor: 'pointer',
-                                maxWidth: '190px'
+                                maxWidth: '185px'
                             }}
                             title={t.url || 'Inicio · Marcadores'}
                         >
@@ -865,7 +1389,7 @@ export default function ExploradorWeb() {
                         type="button"
                         onClick={handleAddInnerTab}
                         className="btn-secondary"
-                        style={{ height: '30px', width: '30px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                        style={{ height: '28px', width: '28px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                         title="Nueva pestaña en el explorador"
                     >
                         <Plus size={14} />
@@ -873,15 +1397,15 @@ export default function ExploradorWeb() {
                 )}
             </div>
 
-            {/* Barra de navegación estilo navegador */}
-            <div className="card glass" style={{ padding: '0.5rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+            {/* Barra de navegación estilo navegador (sin recorte horizontal) */}
+            <div className="card glass" style={{ padding: '0.45rem 0.6rem', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap', minWidth: 0 }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', flexShrink: 0 }}>
                     <button
                         type="button"
                         onClick={() => handleHistoryStep(-1)}
                         disabled={!canGoBack}
                         className="btn-secondary"
-                        style={{ height: '34px', width: '32px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: canGoBack ? 1 : 0.45 }}
+                        style={{ height: '32px', width: '30px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: canGoBack ? 1 : 0.45 }}
                         title="Atrás"
                     >
                         <ArrowLeft size={14} />
@@ -891,7 +1415,7 @@ export default function ExploradorWeb() {
                         onClick={() => handleHistoryStep(1)}
                         disabled={!canGoForward}
                         className="btn-secondary"
-                        style={{ height: '34px', width: '32px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: canGoForward ? 1 : 0.45 }}
+                        style={{ height: '32px', width: '30px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: canGoForward ? 1 : 0.45 }}
                         title="Adelante"
                     >
                         <ArrowRight size={14} />
@@ -901,49 +1425,50 @@ export default function ExploradorWeb() {
                         onClick={handleReloadPage}
                         disabled={!currentUrl}
                         className="btn-secondary"
-                        style={{ height: '34px', width: '32px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: currentUrl ? 1 : 0.45 }}
+                        style={{ height: '32px', width: '30px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: currentUrl ? 1 : 0.45 }}
                         title="Recargar página"
                     >
-                        <RotateCw size={14} />
+                        <RotateCw size={14} className={activeRemoteState?.loading ? 'spin' : undefined} />
                     </button>
                     <button
                         type="button"
                         onClick={handleGoHome}
                         className="btn-secondary"
-                        style={{ height: '34px', width: '32px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                        style={{ height: '32px', width: '30px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                         title="Ir a Inicio / Marcadores"
                     >
                         <Home size={14} />
                     </button>
                 </div>
 
-                <form onSubmit={handleFormSubmit} style={{ flex: '1 1 220px', display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: '180px' }}>
-                    <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
-                        <span style={{ position: 'absolute', left: '0.6rem', color: currentUrl.startsWith('https://') ? '#10b981' : 'var(--text-muted)', display: 'inline-flex' }}>
-                            {currentUrl.startsWith('https://') ? <Lock size={13} /> : <Globe size={13} />}
+                <form onSubmit={handleFormSubmit} style={{ flex: '1 1 200px', display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: '150px' }}>
+                    <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center', minWidth: 0 }}>
+                        <span style={{ position: 'absolute', left: '0.55rem', color: (addressInput || '').startsWith('https://') ? '#10b981' : 'var(--text-muted)', display: 'inline-flex' }}>
+                            {(addressInput || '').startsWith('https://') ? <Lock size={13} /> : <Globe size={13} />}
                         </span>
                         <input
                             type="text"
                             value={addressInput}
                             onChange={(e) => setAddressInput(e.target.value)}
-                            placeholder="Escribe una dirección web o link de descarga (ej. dgehm.gob.sv)"
+                            placeholder="Dirección web (ej. sys.sipesv.com o mh.gob.sv)"
                             style={{
                                 width: '100%',
-                                height: '34px',
-                                paddingLeft: '1.85rem',
-                                paddingRight: '2rem',
-                                fontSize: '0.82rem',
+                                minWidth: 0,
+                                height: '32px',
+                                paddingLeft: '1.75rem',
+                                paddingRight: '1.85rem',
+                                fontSize: '0.8rem',
                                 borderRadius: '6px',
                                 border: '1px solid var(--border)',
                                 background: 'var(--bg-color)',
                                 color: 'var(--text-color)'
                             }}
                         />
-                        {currentUrl && (
+                        {addressInput && (
                             <button
                                 type="button"
                                 onClick={handleCopyUrl}
-                                style={{ position: 'absolute', right: '0.45rem', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'inline-flex' }}
+                                style={{ position: 'absolute', right: '0.4rem', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'inline-flex' }}
                                 title="Copiar URL"
                             >
                                 {copiedUrl ? <Check size={13} color="#10b981" /> : <Copy size={13} />}
@@ -953,26 +1478,28 @@ export default function ExploradorWeb() {
                     <button
                         type="submit"
                         className="btn-primary"
-                        style={{ height: '34px', padding: '0 0.85rem', fontSize: '0.8rem', fontWeight: 600 }}
+                        style={{ height: '32px', padding: '0 0.75rem', fontSize: '0.78rem', fontWeight: 600, flexShrink: 0 }}
                     >
                         Ir
                     </button>
                 </form>
 
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }} title="Escala visual para adaptar sitios en pantalla dividida">
-                        <ZoomIn size={13} color="var(--text-muted)" />
-                        <select
-                            value={zoomPct}
-                            onChange={(e) => handleZoomChange(e.target.value)}
-                            style={{ height: '34px', fontSize: '0.76rem', padding: '0 0.35rem', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
-                        >
-                            <option value={80}>80%</option>
-                            <option value={90}>90%</option>
-                            <option value={100}>100%</option>
-                            <option value={110}>110%</option>
-                        </select>
-                    </div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                    {renderMode === 'iframe' && (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }} title="Escala visual">
+                            <ZoomIn size={13} color="var(--text-muted)" />
+                            <select
+                                value={zoomPct}
+                                onChange={(e) => handleZoomChange(e.target.value)}
+                                style={{ height: '32px', fontSize: '0.74rem', padding: '0 0.3rem', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
+                            >
+                                <option value={80}>80%</option>
+                                <option value={90}>90%</option>
+                                <option value={100}>100%</option>
+                                <option value={110}>110%</option>
+                            </select>
+                        </div>
+                    )}
 
                     {currentUrl && (
                         <>
@@ -981,30 +1508,30 @@ export default function ExploradorWeb() {
                                 disabled={isCapturing}
                                 onClick={() => handleCaptureFromUrl(currentUrl, captureMode)}
                                 className="btn-secondary"
-                                style={{ height: '34px', padding: '0 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                style={{ height: '32px', padding: '0 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
                                 title="Capturar esta URL/archivo para la pantalla o el servidor"
                             >
-                                <Download size={14} />
+                                <Download size={13} />
                                 <span>Capturar URL</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => openInDockedWindow(currentUrl)}
                                 className="btn-secondary"
-                                style={{ height: '34px', padding: '0 0.65rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                                title="Abrir en ventana acoplada a la mitad de la pantalla (ideal para bancos o portales bloqueados)"
+                                style={{ height: '32px', padding: '0 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                title="Abrir en ventana acoplada a la mitad de la pantalla"
                             >
-                                <PanelRightOpen size={14} />
-                                <span>Ventana acoplada</span>
+                                <PanelRightOpen size={13} />
+                                <span>Acoplada</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => openInNewBrowserTab(currentUrl)}
                                 className="btn-secondary"
-                                style={{ height: '34px', padding: '0 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                                title="Abrir en pestaña externa del navegador"
+                                style={{ height: '32px', padding: '0 0.5rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center' }}
+                                title="Abrir en pestaña nueva del navegador"
                             >
-                                <ExternalLink size={14} />
+                                <ExternalLink size={13} />
                             </button>
                         </>
                     )}
@@ -1028,19 +1555,19 @@ export default function ExploradorWeb() {
                         }
                     }}
                     style={{
-                        padding: '0.65rem 0.85rem',
+                        padding: '0.6rem 0.8rem',
                         border: isDraggingFile ? '2px dashed var(--primary)' : '1px solid rgba(59,130,246,0.35)',
                         background: isDraggingFile ? 'rgba(59,130,246,0.08)' : undefined,
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '0.55rem',
-                        maxHeight: '295px',
+                        gap: '0.5rem',
+                        maxHeight: '285px',
                         overflowY: 'auto'
                     }}
                 >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase' }}>
                                 Capturar hacia:
                             </span>
                             {[
@@ -1056,33 +1583,33 @@ export default function ExploradorWeb() {
                                         type="button"
                                         onClick={() => setCaptureMode(opt.id)}
                                         style={{
-                                            height: '28px',
-                                            padding: '0 0.55rem',
+                                            height: '26px',
+                                            padding: '0 0.5rem',
                                             borderRadius: '5px',
                                             border: `1px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
                                             background: active ? 'var(--primary)' : 'var(--bg-color)',
                                             color: active ? '#fff' : 'var(--text-color)',
-                                            fontSize: '0.72rem',
+                                            fontSize: '0.7rem',
                                             fontWeight: 600,
                                             display: 'inline-flex',
                                             alignItems: 'center',
-                                            gap: '0.3rem',
+                                            gap: '0.25rem',
                                             cursor: 'pointer'
                                         }}
                                     >
-                                        <IconOpt size={12} />
+                                        <IconOpt size={11} />
                                         <span>{opt.label}</span>
                                     </button>
                                 );
                             })}
                         </div>
 
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                             <button
                                 type="button"
                                 onClick={() => setDownloadsTab('screen')}
                                 className={downloadsTab === 'screen' ? 'btn-primary' : 'btn-secondary'}
-                                style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem' }}
+                                style={{ height: '26px', padding: '0 0.55rem', fontSize: '0.7rem' }}
                             >
                                 En Pantalla ({screenCaptures.length})
                             </button>
@@ -1093,41 +1620,41 @@ export default function ExploradorWeb() {
                                     fetchServerDownloads();
                                 }}
                                 className={downloadsTab === 'server' ? 'btn-primary' : 'btn-secondary'}
-                                style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem' }}
+                                style={{ height: '26px', padding: '0 0.55rem', fontSize: '0.7rem' }}
                             >
-                                Guardadas en Servidor ({serverDownloads.length})
+                                Servidor ({serverDownloads.length})
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setShowDownloadsPanel(false)}
                                 className="btn-secondary"
-                                style={{ height: '28px', width: '28px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                                style={{ height: '26px', width: '26px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                                 title="Ocultar panel de descargas"
                             >
-                                <X size={13} />
+                                <X size={12} />
                             </button>
                         </div>
                     </div>
 
-                    {/* Captura por URL o Archivo (drag & drop / Ctrl+V / file picker) */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                         <form
                             onSubmit={(e) => {
                                 e.preventDefault();
                                 handleCaptureFromUrl(captureUrlInput, captureMode);
                             }}
-                            style={{ flex: '1 1 240px', display: 'flex', gap: '0.35rem' }}
+                            style={{ flex: '1 1 220px', display: 'flex', gap: '0.3rem', minWidth: '160px' }}
                         >
                             <input
                                 type="text"
                                 value={captureUrlInput}
                                 onChange={(e) => setCaptureUrlInput(e.target.value)}
-                                placeholder="Pega enlace directo de descarga (PDF, Excel, CSV, XML, ZIP)..."
+                                placeholder="Enlace directo de descarga (PDF, Excel, CSV, XML, ZIP)..."
                                 style={{
                                     flex: 1,
-                                    height: '32px',
-                                    padding: '0 0.6rem',
-                                    fontSize: '0.78rem',
+                                    minWidth: 0,
+                                    height: '30px',
+                                    padding: '0 0.55rem',
+                                    fontSize: '0.76rem',
                                     borderRadius: '6px',
                                     border: '1px solid var(--border)',
                                     background: 'var(--bg-color)',
@@ -1138,7 +1665,7 @@ export default function ExploradorWeb() {
                                 type="submit"
                                 disabled={isCapturing}
                                 className="btn-primary"
-                                style={{ height: '32px', padding: '0 0.75rem', fontSize: '0.76rem', fontWeight: 600 }}
+                                style={{ height: '30px', padding: '0 0.65rem', fontSize: '0.74rem', fontWeight: 600 }}
                             >
                                 {isCapturing ? 'Capturando...' : 'Capturar enlace'}
                             </button>
@@ -1161,19 +1688,18 @@ export default function ExploradorWeb() {
                             disabled={isCapturing}
                             onClick={() => fileInputRef.current?.click()}
                             className="btn-secondary"
-                            style={{ height: '32px', padding: '0 0.7rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                            title="También puedes arrastrar aquí un archivo descargado o presionar Ctrl+V"
+                            style={{ height: '30px', padding: '0 0.65rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            title="También puedes arrastrar aquí un archivo o presionar Ctrl+V"
                         >
-                            <Upload size={13} />
-                            <span>Subir / Arrastrar descarga</span>
+                            <Upload size={12} />
+                            <span>Subir / Arrastrar</span>
                         </button>
                     </div>
 
-                    {/* Lista según pestaña activa */}
                     {downloadsTab === 'screen' ? (
                         screenCaptures.length === 0 ? (
-                            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.35rem 0' }}>
-                                No hay archivos capturados en pantalla todavía. Captura un enlace o arrastra aquí un PDF/Excel/CSV descargado (máx. 15 MB).
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', padding: '0.25rem 0' }}>
+                                No hay archivos capturados en pantalla aún. Cualquier descarga en Navegador Remoto se capturará aquí automáticamente.
                             </div>
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
@@ -1184,34 +1710,34 @@ export default function ExploradorWeb() {
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'space-between',
-                                            gap: '0.5rem',
+                                            gap: '0.45rem',
                                             flexWrap: 'wrap',
-                                            padding: '0.35rem 0.55rem',
+                                            padding: '0.3rem 0.5rem',
                                             borderRadius: '6px',
                                             border: '1px solid var(--border)',
                                             background: 'var(--bg-color)'
                                         }}
                                     >
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0, flex: '1 1 200px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flex: '1 1 180px' }}>
                                             {renderFileKindIcon(sc.filename, sc.mimeType)}
                                             <div style={{ minWidth: 0 }}>
-                                                <div style={{ fontSize: '0.78rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                <div style={{ fontSize: '0.76rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                     {sc.filename}
                                                 </div>
-                                                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                                                    {formatBytesHuman(sc.sizeBytes)} · {sc.serverId ? 'En pantalla y servidor' : 'Temporal en pantalla'}
+                                                <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                                                    {formatBytesHuman(sc.sizeBytes)} · {sc.serverId ? 'Pantalla + Servidor' : 'Solo Pantalla'}
                                                 </div>
                                             </div>
                                         </div>
-                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', flexWrap: 'wrap' }}>
                                             <button
                                                 type="button"
                                                 onClick={() => openBlobInViewer(sc)}
                                                 className="btn-primary"
-                                                style={{ height: '28px', padding: '0 0.55rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                                style={{ height: '26px', padding: '0 0.5rem', fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
                                             >
-                                                <Eye size={12} />
-                                                <span>Ver en pantalla</span>
+                                                <Eye size={11} />
+                                                <span>Ver</span>
                                             </button>
                                             {!sc.serverId && (
                                                 <button
@@ -1219,29 +1745,29 @@ export default function ExploradorWeb() {
                                                     disabled={isCapturing}
                                                     onClick={() => handlePromoteScreenToServer(sc)}
                                                     className="btn-secondary"
-                                                    style={{ height: '28px', padding: '0 0.55rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                                    style={{ height: '26px', padding: '0 0.5rem', fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
                                                 >
-                                                    <Server size={12} />
-                                                    <span>Guardar en servidor</span>
+                                                    <Server size={11} />
+                                                    <span>Guardar</span>
                                                 </button>
                                             )}
                                             <button
                                                 type="button"
                                                 onClick={() => triggerBrowserSave(sc.objectUrl, sc.filename)}
                                                 className="btn-secondary"
-                                                style={{ height: '28px', padding: '0 0.5rem', fontSize: '0.72rem' }}
-                                                title="Descargar copia a tu computadora"
+                                                style={{ height: '26px', padding: '0 0.45rem', fontSize: '0.7rem' }}
+                                                title="Descargar copia"
                                             >
-                                                <Download size={12} />
+                                                <Download size={11} />
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => handleRemoveScreenCapture(sc)}
                                                 className="btn-secondary"
-                                                style={{ height: '28px', padding: '0 0.45rem', color: 'var(--danger, #ef4444)' }}
-                                                title="Quitar de la pantalla"
+                                                style={{ height: '26px', padding: '0 0.4rem', color: 'var(--danger, #ef4444)' }}
+                                                title="Quitar"
                                             >
-                                                <X size={12} />
+                                                <X size={11} />
                                             </button>
                                         </div>
                                     </div>
@@ -1249,11 +1775,11 @@ export default function ExploradorWeb() {
                             </div>
                         )
                     ) : loadingServerDownloads ? (
-                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.35rem 0' }}>
-                            Cargando descargas guardadas en el servidor...
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', padding: '0.25rem 0' }}>
+                            Cargando descargas del servidor...
                         </div>
                     ) : serverDownloads.length === 0 ? (
-                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.35rem 0' }}>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', padding: '0.25rem 0' }}>
                             No tienes descargas almacenadas en el servidor aún.
                         </div>
                     ) : (
@@ -1265,52 +1791,52 @@ export default function ExploradorWeb() {
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'space-between',
-                                        gap: '0.5rem',
+                                        gap: '0.45rem',
                                         flexWrap: 'wrap',
-                                        padding: '0.35rem 0.55rem',
+                                        padding: '0.3rem 0.5rem',
                                         borderRadius: '6px',
                                         border: '1px solid var(--border)',
                                         background: 'var(--bg-color)'
                                     }}
                                 >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0, flex: '1 1 200px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flex: '1 1 180px' }}>
                                         {renderFileKindIcon(item.original_filename, item.mime_type)}
                                         <div style={{ minWidth: 0 }}>
-                                            <div style={{ fontSize: '0.78rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            <div style={{ fontSize: '0.76rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                 {item.original_filename}
                                             </div>
-                                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                                                {formatBytesHuman(item.size_bytes)} · {item.source_url ? getDomainLabel(item.source_url) : 'Subido local'} · {new Date(item.created_at).toLocaleString()}
+                                            <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                                                {formatBytesHuman(item.size_bytes)} · {item.source_url ? getDomainLabel(item.source_url) : 'Local'} · {new Date(item.created_at).toLocaleString()}
                                             </div>
                                         </div>
                                     </div>
-                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', flexWrap: 'wrap' }}>
                                         <button
                                             type="button"
                                             onClick={() => handleOpenServerItemInScreen(item)}
                                             className="btn-primary"
-                                            style={{ height: '28px', padding: '0 0.55rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                            style={{ height: '26px', padding: '0 0.5rem', fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
                                         >
-                                            <Eye size={12} />
-                                            <span>Ver en pantalla</span>
+                                            <Eye size={11} />
+                                            <span>Ver</span>
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => handleOpenServerItemInScreen(item, { forceDownload: true })}
                                             className="btn-secondary"
-                                            style={{ height: '28px', padding: '0 0.5rem', fontSize: '0.72rem' }}
-                                            title="Descargar copia desde el servidor"
+                                            style={{ height: '26px', padding: '0 0.45rem', fontSize: '0.7rem' }}
+                                            title="Descargar copia"
                                         >
-                                            <Download size={12} />
+                                            <Download size={11} />
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => handleDeleteServerDownload(item)}
                                             className="btn-secondary"
-                                            style={{ height: '28px', padding: '0 0.45rem', color: 'var(--danger, #ef4444)' }}
-                                            title="Eliminar archivo del servidor"
+                                            style={{ height: '26px', padding: '0 0.4rem', color: 'var(--danger, #ef4444)' }}
+                                            title="Eliminar del servidor"
                                         >
-                                            <Trash2 size={12} />
+                                            <Trash2 size={11} />
                                         </button>
                                     </div>
                                 </div>
@@ -1322,6 +1848,7 @@ export default function ExploradorWeb() {
 
             {/* Área principal de contenido */}
             <div
+                ref={canvasWrapRef}
                 className="card glass"
                 style={{
                     flex: 1,
@@ -1330,14 +1857,14 @@ export default function ExploradorWeb() {
                     overflow: 'hidden',
                     display: 'flex',
                     flexDirection: 'column',
-                    position: 'relative'
+                    position: 'relative',
+                    minWidth: 0
                 }}
             >
                 {!currentUrl ? (
-                    <div style={{ padding: '1rem 1.25rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                        {/* Mis Marcadores */}
+                    <div style={{ padding: '1rem 1.2rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
                         <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.4rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', flexWrap: 'wrap', gap: '0.4rem' }}>
                                 <span style={{ fontSize: '0.76rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--primary)' }}>
                                     Mis Marcadores Guardados ({customBookmarks.length})
                                 </span>
@@ -1351,8 +1878,8 @@ export default function ExploradorWeb() {
                                 </button>
                             </div>
                             {customBookmarks.length === 0 ? (
-                                <div style={{ padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px dashed var(--border)', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                    Aún no has guardado sitios propios. Usa <b>Guardar marcador</b> o ingresa cualquier URL en la barra superior.
+                                <div style={{ padding: '0.6rem 0.8rem', borderRadius: '6px', border: '1px dashed var(--border)', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                    Aún no has guardado sitios propios. Usa <b>Marcador</b> o ingresa cualquier URL en la barra superior.
                                 </div>
                             ) : (
                                 <div className="form-grid form-grid-3" style={{ gap: '0.5rem' }}>
@@ -1361,7 +1888,7 @@ export default function ExploradorWeb() {
                                             key={bm.id}
                                             onClick={() => navigateTabTo(bm.url, { titleHint: bm.title })}
                                             style={{
-                                                padding: '0.55rem 0.7rem',
+                                                padding: '0.5rem 0.65rem',
                                                 borderRadius: '8px',
                                                 border: '1px solid var(--border)',
                                                 background: 'var(--bg-active, rgba(255,255,255,0.03))',
@@ -1369,12 +1896,12 @@ export default function ExploradorWeb() {
                                                 display: 'flex',
                                                 justifyContent: 'space-between',
                                                 alignItems: 'center',
-                                                gap: '0.5rem'
+                                                gap: '0.45rem'
                                             }}
                                         >
                                             <div style={{ minWidth: 0 }}>
-                                                <div style={{ fontSize: '0.82rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bm.title}</div>
-                                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{getDomainLabel(bm.url)}</div>
+                                                <div style={{ fontSize: '0.8rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bm.title}</div>
+                                                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{getDomainLabel(bm.url)}</div>
                                             </div>
                                             <button
                                                 type="button"
@@ -1390,9 +1917,8 @@ export default function ExploradorWeb() {
                             )}
                         </div>
 
-                        {/* Accesos rápidos */}
                         <div>
-                            <div style={{ fontSize: '0.76rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                            <div style={{ fontSize: '0.76rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
                                 Portales de Productividad (Operaciones, Gobierno y Bancos)
                             </div>
                             <div className="form-grid form-grid-3" style={{ gap: '0.5rem' }}>
@@ -1403,7 +1929,7 @@ export default function ExploradorWeb() {
                                         onClick={() => navigateTabTo(preset.url, { titleHint: preset.title })}
                                         style={{
                                             textAlign: 'left',
-                                            padding: '0.55rem 0.7rem',
+                                            padding: '0.5rem 0.65rem',
                                             borderRadius: '8px',
                                             border: '1px solid var(--border)',
                                             background: 'var(--bg-color)',
@@ -1415,32 +1941,31 @@ export default function ExploradorWeb() {
                                         }}
                                     >
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
-                                            <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>{preset.title}</span>
-                                            <span style={{ fontSize: '0.66rem', padding: '0.1rem 0.35rem', borderRadius: '4px', background: 'rgba(59,130,246,0.14)', color: 'var(--primary)' }}>
+                                            <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{preset.title}</span>
+                                            <span style={{ fontSize: '0.64rem', padding: '0.1rem 0.35rem', borderRadius: '4px', background: 'rgba(59,130,246,0.14)', color: 'var(--primary)' }}>
                                                 {preset.category}
                                             </span>
                                         </div>
-                                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{getDomainLabel(preset.url)}</span>
+                                        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{getDomainLabel(preset.url)}</span>
                                     </button>
                                 ))}
                             </div>
                         </div>
 
-                        {/* Historial reciente */}
                         {recentHistory.length > 0 && (
                             <div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
                                     <Clock size={13} />
                                     <span>Historial Reciente</span>
                                 </div>
-                                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                                     {recentHistory.slice(0, 8).map((item) => (
                                         <button
                                             key={item.url}
                                             type="button"
                                             onClick={() => navigateTabTo(item.url, { titleHint: item.title })}
                                             className="btn-secondary"
-                                            style={{ height: '30px', padding: '0 0.65rem', fontSize: '0.75rem' }}
+                                            style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.74rem' }}
                                             title={item.url}
                                         >
                                             {item.title || getDomainLabel(item.url)}
@@ -1449,6 +1974,78 @@ export default function ExploradorWeb() {
                                 </div>
                             </div>
                         )}
+                    </div>
+                ) : renderMode === 'remote' ? (
+                    <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: '#111827' }}>
+                        {activeRemoteState?.loading && (
+                            <div style={{
+                                position: 'absolute',
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                zIndex: 4,
+                                padding: '0.25rem 0.65rem',
+                                background: 'rgba(15, 23, 42, 0.85)',
+                                borderBottom: '1px solid var(--border)',
+                                fontSize: '0.72rem',
+                                color: '#93c5fd',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.4rem'
+                            }}>
+                                <RotateCw size={12} className="spin" />
+                                <span>Cargando {getDomainLabel(currentUrl)} en navegador remoto...</span>
+                            </div>
+                        )}
+                        {activeRemoteState?.error && (
+                            <div style={{
+                                position: 'absolute',
+                                bottom: '0.75rem',
+                                left: '0.75rem',
+                                right: '0.75rem',
+                                zIndex: 5,
+                                padding: '0.5rem 0.75rem',
+                                borderRadius: '6px',
+                                background: 'rgba(127, 29, 29, 0.92)',
+                                color: '#fecaca',
+                                fontSize: '0.76rem',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '0.5rem',
+                                flexWrap: 'wrap'
+                            }}>
+                                <span>{activeRemoteState.error}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => startOrNavigateRemoteTab(activeTab.id, currentUrl)}
+                                    className="btn-secondary"
+                                    style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem' }}
+                                >
+                                    Reintentar
+                                </button>
+                            </div>
+                        )}
+                        <canvas
+                            ref={canvasRef}
+                            tabIndex={0}
+                            onMouseMove={handleCanvasMouseMove}
+                            onMouseDown={handleCanvasMouseDown}
+                            onMouseUp={handleCanvasMouseUp}
+                            onDoubleClick={handleCanvasDblClick}
+                            onWheel={handleCanvasWheel}
+                            onContextMenu={(e) => e.preventDefault()}
+                            onKeyDown={handleCanvasKeyDown}
+                            onPaste={handleCanvasPaste}
+                            style={{
+                                width: '100%',
+                                height: '100%',
+                                display: 'block',
+                                outline: 'none',
+                                cursor: 'default',
+                                objectFit: 'contain'
+                            }}
+                        />
                     </div>
                 ) : (!probe || probe.status === 'checking') ? (
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '1.5rem', color: 'var(--text-muted)' }}>
@@ -1523,7 +2120,7 @@ export default function ExploradorWeb() {
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                                     <AlertTriangle size={13} color="#eab308" />
                                     {iframeLoadingMap[currentUrl]
-                                        ? 'Cargando sitio externo... Si ves la pantalla en blanco, el portal bloquea incrustación directa.'
+                                        ? 'Cargando sitio externo...'
                                         : probe.probeWarning}
                                 </span>
                                 <button
@@ -1564,49 +2161,38 @@ export default function ExploradorWeb() {
                                 </div>
                             </div>
                             <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-color)', lineHeight: 1.45 }}>
-                                {probe.blockReason || 'Este sitio web bloquea la visualización dentro de un iframe por política de seguridad del proveedor (ej. portales bancarios o gubernamentales).'}
+                                {probe.blockReason || 'Este sitio web bloquea la visualización dentro de un iframe por política de seguridad del proveedor.'}
                             </p>
                             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
+                                {remoteHealth.online && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSwitchRenderMode('remote')}
+                                        className="btn-primary"
+                                        style={{ height: '36px', padding: '0 0.9rem', fontSize: '0.82rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                                    >
+                                        <Cast size={15} />
+                                        <span>Abrir con Navegador Remoto</span>
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => openInDockedWindow(probe.finalUrl || currentUrl)}
-                                    className="btn-primary"
-                                    style={{ height: '36px', padding: '0 0.9rem', fontSize: '0.82rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                                    className="btn-secondary"
+                                    style={{ height: '36px', padding: '0 0.85rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                                 >
                                     <PanelRightOpen size={15} />
-                                    <span>Abrir en Ventana Acoplada (Mitad Derecha)</span>
+                                    <span>Ventana Acoplada</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => openInNewBrowserTab(probe.finalUrl || currentUrl)}
                                     className="btn-secondary"
-                                    style={{ height: '36px', padding: '0 0.85rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                                    style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                                 >
                                     <ExternalLink size={14} />
                                     <span>Nueva Pestaña</span>
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowDownloadsPanel(true)}
-                                    className="btn-secondary"
-                                    style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                                >
-                                    <Upload size={14} />
-                                    <span>Capturar descarga</span>
-                                </button>
-                                {probe.status !== 'blocked_policy' && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setProbeStates((prev) => ({
-                                            ...prev,
-                                            [currentUrl]: { ...prev[currentUrl], forceIframe: true }
-                                        }))}
-                                        className="btn-secondary"
-                                        style={{ height: '36px', padding: '0 0.75rem', fontSize: '0.76rem' }}
-                                    >
-                                        Intentar iframe
-                                    </button>
-                                )}
                             </div>
                         </div>
                     </div>
