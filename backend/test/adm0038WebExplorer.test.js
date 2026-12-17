@@ -1,0 +1,134 @@
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { pathToFileURL } = require('node:url');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const { JWT_SECRET } = require('../middleware/auth');
+
+const webExplorerRouter = require('../routes/webExplorer');
+const {
+    isPrivateIpAddress,
+    validatePublicWebUrl,
+    assertPublicHostDns,
+    evaluateFrameHeaders
+} = webExplorerRouter;
+
+describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe y cableado UI)', () => {
+    it('bloquea direcciones privadas, loopback, esquemas peligrosos y puertos no estándar', async () => {
+        assert.equal(isPrivateIpAddress('127.0.0.1'), true);
+        assert.equal(isPrivateIpAddress('10.20.30.40'), true);
+        assert.equal(isPrivateIpAddress('172.16.0.1'), true);
+        assert.equal(isPrivateIpAddress('192.168.1.10'), true);
+        assert.equal(isPrivateIpAddress('169.254.169.254'), true);
+        assert.equal(isPrivateIpAddress('::1'), true);
+        assert.equal(isPrivateIpAddress('::ffff:192.168.1.1'), true);
+        assert.equal(isPrivateIpAddress('8.8.8.8'), false);
+
+        for (const bad of [
+            '',
+            'javascript:alert(1)',
+            'file:///etc/passwd',
+            'http://localhost:5001/api/health',
+            'https://user:pass@dgehm.gob.sv',
+            'https://nas.local',
+            'http://192.168.31.222:5000',
+            'https://dgehm.gob.sv:8443'
+        ]) {
+            const res = validatePublicWebUrl(bad);
+            assert.equal(res.ok, false, `Debió rechazar URL insegura: ${bad}`);
+        }
+
+        const okDomain = validatePublicWebUrl('dgehm.gob.sv');
+        assert.equal(okDomain.ok, true);
+        assert.equal(okDomain.url, 'https://dgehm.gob.sv/');
+
+        await assert.rejects(
+            () => assertPublicHostDns('fake-internal.example.com', async () => [{ address: '10.0.0.5', family: 4 }]),
+            (err) => err.status === 403
+        );
+    });
+
+    it('detecta correctamente restricciones X-Frame-Options y CSP frame-ancestors', () => {
+        const denyRes = evaluateFrameHeaders({ 'x-frame-options': 'DENY' }, 'www.bancoagricola.com');
+        assert.equal(denyRes.embeddable, false);
+        assert.match(denyRes.blockReason, /X-Frame-Options|marco/i);
+
+        const sameOriginExt = evaluateFrameHeaders({ 'x-frame-options': 'SAMEORIGIN' }, 'www.baccredomatic.com');
+        assert.equal(sameOriginExt.embeddable, false);
+
+        const sameOriginSelf = evaluateFrameHeaders({ 'x-frame-options': 'SAMEORIGIN' }, 'admin.sipesv.com');
+        assert.equal(sameOriginSelf.embeddable, true);
+
+        const cspBlocked = evaluateFrameHeaders({
+            'content-security-policy': "default-src 'self'; frame-ancestors 'self'"
+        }, 'portal.externo.com');
+        assert.equal(cspBlocked.embeddable, false);
+        assert.match(cspBlocked.blockReason, /frame-ancestors/i);
+
+        const cspAllowed = evaluateFrameHeaders({
+            'x-frame-options': 'SAMEORIGIN',
+            'content-security-policy': "frame-ancestors 'self' https://admin.sipesv.com"
+        }, 'portal.partner.com');
+        assert.equal(cspAllowed.embeddable, true);
+
+        const openSite = evaluateFrameHeaders({ 'content-type': 'text/html' }, 'dgehm.gob.sv');
+        assert.equal(openSite.embeddable, true);
+        assert.equal(openSite.blockReason, null);
+    });
+
+    it('protege GET /api/web-explorer/check contra accesos sin autenticar y URLs inválidas', async () => {
+        const app = express();
+        app.use('/api/web-explorer', webExplorerRouter);
+
+        const srv = http.createServer(app);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        const { port } = srv.address();
+        const base = `http://127.0.0.1:${port}`;
+
+        try {
+            const unauthRes = await fetch(`${base}/api/web-explorer/check?url=https://dgehm.gob.sv`);
+            assert.equal(unauthRes.status, 401);
+
+            const token = jwt.sign({ id: 999, role_id: 1, role: 'Administrator' }, JWT_SECRET);
+            const badUrlRes = await fetch(`${base}/api/web-explorer/check?url=${encodeURIComponent('http://127.0.0.1:5001')}`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            assert.equal(badUrlRes.status, 400);
+        } finally {
+            await new Promise((resolve) => srv.close(resolve));
+        }
+    });
+
+    it('normaliza URLs en frontend utils y mantiene cableado en navigation, routeRegistry y SplitScreenPicker', async () => {
+        const utilsUrl = pathToFileURL(
+            path.resolve(__dirname, '..', '..', 'frontend', 'src', 'utils', 'webExplorerUtils.js')
+        ).href;
+        const {
+            normalizeBrowserUrl,
+            extractDirectUrlCandidate,
+            WEB_EXPLORER_PATH
+        } = await import(utilsUrl);
+
+        assert.equal(WEB_EXPLORER_PATH, '/dashboard/explorador-web');
+        assert.equal(normalizeBrowserUrl('www.mh.gob.sv').url, 'https://www.mh.gob.sv/');
+        assert.equal(normalizeBrowserUrl('javascript:void(0)').ok, false);
+        assert.equal(extractDirectUrlCandidate('Control de Pagos'), null);
+        assert.equal(extractDirectUrlCandidate('dgehm.gob.sv'), 'https://dgehm.gob.sv/');
+
+        const navSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'frontend', 'src', 'config', 'navigation.js'), 'utf8');
+        const routeSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'frontend', 'src', 'config', 'routeRegistry.jsx'), 'utf8');
+        const pickerSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'frontend', 'src', 'components', 'workspace', 'SplitScreenPicker.jsx'), 'utf8');
+        const layoutSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'frontend', 'src', 'pages', 'DashboardLayout.jsx'), 'utf8');
+
+        assert.match(navSrc, /exploradorWebNavItem/);
+        assert.match(navSrc, /\/dashboard\/explorador-web/);
+        assert.match(routeSrc, /defineRoute\('explorador-web'/);
+        assert.match(routeSrc, /\/dashboard\/explorador-web/);
+        assert.match(pickerSrc, /entry\.keywords/);
+        assert.match(pickerSrc, /extractDirectUrlCandidate/);
+        assert.match(layoutSrc, /exploradorWebNavItem/);
+    });
+});

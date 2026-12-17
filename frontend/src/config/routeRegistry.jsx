@@ -57,7 +57,8 @@ import {
     SupportTickets,
     ConfiguracionAgentesIA,
     ControlNAS,
-    CentroTutoriales
+    CentroTutoriales,
+    ExploradorWeb
 } from '../pages/lazyPages';
 
 const ADMIN_ROLE_NAMES = new Set([
@@ -84,7 +85,7 @@ export const LEGACY_ROUTE_REDIRECTS = {
  */
 export function hasRoutePermission(user, path) {
     if (!user) return false;
-    if (!path || path === '/dashboard' || path === '/dashboard/tutoriales' || path === '/dashboard/settings/theme' || path === '/dashboard/seguridad/tickets') {
+    if (!path || path === '/dashboard' || path === '/dashboard/tutoriales' || path === '/dashboard/explorador-web' || path === '/dashboard/settings/theme' || path === '/dashboard/seguridad/tickets') {
         return true;
     }
     const roleLabel = String(user.role || user.role_name || '').trim().toLowerCase();
@@ -191,6 +192,7 @@ const defineRoute = (relativePath, render, options = {}) => ({
 export const DASHBOARD_ROUTES = [
     defineRoute('', () => <Dashboard />, { requiresPermission: false }),
     defineRoute('tutoriales', () => <CentroTutoriales />, { requiresPermission: false }),
+    defineRoute('explorador-web', () => <ExploradorWeb />, { requiresPermission: false }),
     defineRoute('users', () => <Users />),
     defineRoute('carriers', () => <Carriers />),
     defineRoute('tankers', () => <Tankers />),

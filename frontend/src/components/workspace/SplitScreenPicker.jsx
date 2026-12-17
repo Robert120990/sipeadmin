@@ -1,5 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { Search, Columns, X, Pin, ArrowRight, FileText } from 'lucide-react';
+import { Search, Columns, X, Pin, ArrowRight, FileText, Globe } from 'lucide-react';
+import {
+    WEB_EXPLORER_PATH,
+    WEB_EXPLORER_PENDING_URL_KEY,
+    WEB_EXPLORER_EVENT_OPEN_URL,
+    extractDirectUrlCandidate
+} from '../../utils/webExplorerUtils';
 
 /**
  * Selector estilo navegador para elegir qué pestaña abierta o módulo
@@ -42,24 +48,57 @@ export default function SplitScreenPicker({
                 icon: item.icon,
                 pinned: false,
                 groupLabel: item.category || 'General',
+                keywords: Array.isArray(item.keywords) ? item.keywords.join(' ') : '',
             }));
     }, [navItems, tabs, otherTabPath]);
+
+    const directUrlTarget = useMemo(() => {
+        if (otherTabPath === WEB_EXPLORER_PATH) return null;
+        return extractDirectUrlCandidate(query);
+    }, [query, otherTabPath]);
 
     const filtered = useMemo(() => {
         const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
         const matches = (entry) => {
             if (tokens.length === 0) return true;
-            const hay = `${entry.name} ${entry.groupLabel} ${entry.path}`.toLowerCase();
+            const hay = `${entry.name} ${entry.groupLabel} ${entry.path} ${entry.keywords || ''}`.toLowerCase();
             return tokens.every((tok) => hay.includes(tok));
         };
         const openList = openCandidates.filter(matches);
         const modList = moduleCandidates.filter(matches).slice(0, tokens.length > 0 ? 36 : 24);
+        const directList = directUrlTarget
+            ? [{
+                path: WEB_EXPLORER_PATH,
+                name: `Abrir "${directUrlTarget}" en Explorador Web`,
+                icon: Globe,
+                pinned: false,
+                groupLabel: 'Explorador Web Externo',
+                directUrl: directUrlTarget,
+                __isDirectUrlAction: true,
+            }]
+            : [];
         return {
             openList,
             modList,
-            all: [...openList, ...modList],
+            directList,
+            all: [...directList, ...openList, ...modList],
         };
-    }, [openCandidates, moduleCandidates, query]);
+    }, [openCandidates, moduleCandidates, query, directUrlTarget]);
+
+    const triggerEntrySelection = (entry) => {
+        if (!entry) return;
+        if (entry.directUrl) {
+            try {
+                sessionStorage.setItem(WEB_EXPLORER_PENDING_URL_KEY, entry.directUrl);
+            } catch {
+                /* ignorar */
+            }
+            window.dispatchEvent(new CustomEvent(WEB_EXPLORER_EVENT_OPEN_URL, {
+                detail: { url: entry.directUrl }
+            }));
+        }
+        onSelectTab?.(entry.path, side);
+    };
 
     const safeIdx = filtered.all.length > 0 ? Math.min(highlightIdx, filtered.all.length - 1) : 0;
 
@@ -84,7 +123,7 @@ export default function SplitScreenPicker({
         }
         if (e.key === 'Enter' && filtered.all[safeIdx]) {
             e.preventDefault();
-            onSelectTab?.(filtered.all[safeIdx].path, side);
+            triggerEntrySelection(filtered.all[safeIdx]);
         }
     };
 
@@ -93,10 +132,10 @@ export default function SplitScreenPicker({
         const isHighlighted = globalIdx === safeIdx;
         return (
             <button
-                key={entry.path}
+                key={entry.__isDirectUrlAction ? `direct-${entry.directUrl}` : entry.path}
                 type="button"
                 onMouseEnter={() => setHighlightIdx(globalIdx)}
-                onClick={() => onSelectTab?.(entry.path, side)}
+                onClick={() => triggerEntrySelection(entry)}
                 className={`ws-picker-card ${isHighlighted ? 'highlighted' : ''}`}
             >
                 <div className="ws-picker-card-left">
@@ -170,11 +209,22 @@ export default function SplitScreenPicker({
                         />
                     </div>
 
+                    {filtered.directList.length > 0 && (
+                        <div className="ws-picker-section">
+                            <h4>Navegador web externo</h4>
+                            <div className="ws-picker-grid">
+                                {filtered.directList.map((entry, idx) => renderCard(entry, idx))}
+                            </div>
+                        </div>
+                    )}
+
                     {filtered.openList.length > 0 && (
                         <div className="ws-picker-section">
                             <h4>Pestañas abiertas</h4>
                             <div className="ws-picker-grid">
-                                {filtered.openList.map((entry, idx) => renderCard(entry, idx))}
+                                {filtered.openList.map((entry, idx) =>
+                                    renderCard(entry, filtered.directList.length + idx)
+                                )}
                             </div>
                         </div>
                     )}
@@ -184,7 +234,7 @@ export default function SplitScreenPicker({
                             <h4>Módulos y pantallas</h4>
                             <div className="ws-picker-grid">
                                 {filtered.modList.map((entry, idx) =>
-                                    renderCard(entry, filtered.openList.length + idx)
+                                    renderCard(entry, filtered.directList.length + filtered.openList.length + idx)
                                 )}
                             </div>
                         </div>

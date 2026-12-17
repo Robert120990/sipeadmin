@@ -7,9 +7,17 @@ export const tutorialesNavItem = {
     keywords: ['tutorial', 'tutoriales', 'guia', 'ayuda', 'manual', 'paso a paso', 'operaciones', 'bancos', 'conciliacion', 'cheques', 'pedidos', 'capacitacion']
 };
 
+export const exploradorWebNavItem = {
+    name: 'Explorador Web',
+    path: '/dashboard/explorador-web',
+    icon: createColorIcon('flat-color-icons:globe'),
+    keywords: ['web', 'explorador', 'navegador', 'browser', 'pagina', 'paginas', 'externa', 'externas', 'url', 'portal', 'bancos', 'internet', 'sitio', 'chrome', 'iframe']
+};
+
 export const mainNavItems = [
     { name: 'Dashboard', path: '/dashboard', icon: createColorIcon('fluent-color:home-24') },
     tutorialesNavItem,
+    exploradorWebNavItem,
 ];
 
 export const estrategiaMenu = [

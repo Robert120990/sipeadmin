@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, ChevronDown, ChevronRight, ChevronLeft, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen, PanelLeftOpen } from 'lucide-react';
+import { LogOut, ChevronDown, ChevronRight, ChevronLeft, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen, PanelLeftOpen, Globe } from 'lucide-react';
 import { useTheme } from '../components/ThemeProvider';
 import { useViewport } from '../hooks/useViewport';
 import NotificationBell from '../components/NotificationBell';
@@ -14,7 +14,7 @@ import WorkspaceTabsBar from '../components/workspace/WorkspaceTabsBar';
 import WorkspaceTabViewport from '../components/workspace/WorkspaceTabViewport';
 import SidebarCollapsedFlyout from '../components/workspace/SidebarCollapsedFlyout';
 import { useWorkspaceTabShortcuts } from '../hooks/useWorkspaceTabShortcuts';
-import { tutorialesNavItem, catalogItems, bancosMenu, bancosReportes, finanzasMenu, rrhhMenu, operacionesMenu, consultasItemsRoot, consultasEstaciones, consultasOtras, securityItems, configuracionMenu, estrategiaMenu } from '../config/navigation';
+import { tutorialesNavItem, exploradorWebNavItem, catalogItems, bancosMenu, bancosReportes, finanzasMenu, rrhhMenu, operacionesMenu, consultasItemsRoot, consultasEstaciones, consultasOtras, securityItems, configuracionMenu, estrategiaMenu } from '../config/navigation';
 
 import {
     LEGACY_ROUTE_REDIRECTS,
@@ -97,6 +97,7 @@ export default function DashboardLayout() {
     const allNavItems = useMemo(() => ([
         { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
         tutorialesNavItem,
+        exploradorWebNavItem,
         ...estrategiaMenu,
         ...catalogItems,
         ...operacionesMenu,
@@ -796,7 +797,7 @@ export default function DashboardLayout() {
 
     const commandPaletteItems = useMemo(() => {
         const groups = [
-            { category: 'General', items: [{ name: 'Dashboard Principal', path: '/dashboard', icon: LayoutDashboard }, tutorialesNavItem] },
+            { category: 'General', items: [{ name: 'Dashboard Principal', path: '/dashboard', icon: LayoutDashboard }, tutorialesNavItem, exploradorWebNavItem] },
             { category: 'Dirección Estratégica', items: filteredEstrategia },
             { category: 'Catálogos', items: filteredCatalogs },
             { category: 'Operaciones', items: filteredOperaciones },
@@ -1037,8 +1038,10 @@ export default function DashboardLayout() {
                 icon: (p) => <ColorIcon icon="fluent-color:home-24" size={p.size || 20} />
             };
             const TutorialesIcon = tutorialesNavItem.icon || BookOpen;
+            const ExploradorIcon = exploradorWebNavItem.icon || Globe;
             const isDashboardActive = activeTabPath === '/dashboard';
             const isTutorialesActive = activeTabPath === tutorialesNavItem.path;
+            const isExploradorActive = activeTabPath === exploradorWebNavItem.path;
 
             return (
                 <nav
@@ -1063,6 +1066,15 @@ export default function DashboardLayout() {
                     >
                         <TutorialesIcon size={20} />
                         <span className="sidebar-rail-label">Guías</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { closeFlyoutNow(); openTab(exploradorWebNavItem); }}
+                        className={`sidebar-rail-item ${isExploradorActive ? 'active' : ''}`}
+                        title={exploradorWebNavItem.name}
+                    >
+                        <ExploradorIcon size={20} />
+                        <span className="sidebar-rail-label">Web</span>
                     </button>
 
                     <div className="sidebar-rail-divider" />
@@ -1101,6 +1113,7 @@ export default function DashboardLayout() {
             <nav className={navClassName} style={variant === 'drawer' ? undefined : { flex: 1, overflowY: 'auto' }}>
                 {renderNavItem({ name: 'Dashboard', path: '/dashboard', icon: (p) => <ColorIcon icon="fluent-color:home-24" size={p.size || 20} /> })}
                 {renderNavItem(tutorialesNavItem)}
+                {renderNavItem(exploradorWebNavItem)}
 
                 {filteredEstrategia.length > 0 && (
                     <div>
@@ -1678,6 +1691,10 @@ export default function DashboardLayout() {
                         <button className="sheet-item" onClick={() => { closeMore(); openTab(tutorialesNavItem); }}>
                             <BookOpen size={18} />
                             Centro de Tutoriales
+                        </button>
+                        <button className="sheet-item" onClick={() => { closeMore(); openTab(exploradorWebNavItem); }}>
+                            <Globe size={18} />
+                            Explorador Web Externo
                         </button>
                         <button className="sheet-item" onClick={() => { closeMore(); openQuickTicket({ autoCapture: true }); }}>
                             <Ticket size={18} />

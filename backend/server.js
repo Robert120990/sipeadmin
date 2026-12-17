@@ -74,7 +74,7 @@ app.use(helmet({
             fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
             imgSrc: ["'self'", "data:", "blob:", "https:"],
             connectSrc: ["'self'", "ws:", "wss:", "https:", "http://localhost:5001", "http://127.0.0.1:5001"],
-            frameSrc: ["'self'", "blob:"],
+            frameSrc: ["'self'", "blob:", "https:", "http:"],
             objectSrc: ["'self'", "blob:"],
             workerSrc: ["'self'", "blob:"]
         }
@@ -292,6 +292,7 @@ const githubChangesRoutes = require('./routes/githubChanges').router;
 const rrhhRoutes = require('./routes/rrhh');
 const telegramRoutes = require('./routes/telegram');
 const ticketsRoutes = require('./routes/tickets');
+const webExplorerRoutes = require('./routes/webExplorer');
 const nasBackupRoutes = require('./routes/nasBackup');
 const { UPLOADS_DIR, SIBLING_SAAS_UPLOADS, initTicketRealtimeWatcher, stopTicketRealtimeWatcher } = require('./services/ticketService');
 const fs = require('fs');
@@ -322,6 +323,7 @@ app.use('/api', bitacoraRoutes);
 app.use('/api/check-designer', checkDesignerRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/tickets', ticketsRoutes);
+app.use('/api/web-explorer', webExplorerRoutes);
 app.use('/api/uploads', guardProtectedUploadsMiddleware, requireSignedOrAuthenticatedRootUpload);
 app.use('/api/uploads', express.static(UPLOADS_DIR, {
     dotfiles: 'deny',
