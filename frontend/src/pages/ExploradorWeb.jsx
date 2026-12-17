@@ -15,6 +15,7 @@ import {
     WEB_EXPLORER_PENDING_URL_KEY,
     WEB_EXPLORER_EVENT_OPEN_URL,
     normalizeBrowserUrl,
+    resolveOmniboxInput,
     formatBytesHuman,
     getCapturePreviewKind
 } from '../utils/webExplorerUtils';
@@ -819,13 +820,13 @@ export default function ExploradorWeb() {
     };
 
     const navigateTabTo = useCallback((rawInput, { titleHint = '', newInnerTab = false } = {}) => {
-        const parsed = normalizeBrowserUrl(rawInput);
+        const parsed = resolveOmniboxInput(rawInput);
         if (!parsed.ok) {
             addToast(parsed.error, 'warning');
             return;
         }
         const targetUrl = parsed.url;
-        const domainTitle = titleHint || getDomainLabel(targetUrl);
+        const domainTitle = titleHint || (parsed.isSearch ? `Google: ${parsed.query.slice(0, 24)}` : getDomainLabel(targetUrl));
 
         setRecentHistory((prev) => {
             const filtered = prev.filter((item) => item.url !== targetUrl);
@@ -1450,7 +1451,7 @@ export default function ExploradorWeb() {
                             type="text"
                             value={addressInput}
                             onChange={(e) => setAddressInput(e.target.value)}
-                            placeholder="Dirección web (ej. sys.sipesv.com o mh.gob.sv)"
+                            placeholder="Buscar en Google o escribir dirección web (ej. sys.sipesv.com)..."
                             style={{
                                 width: '100%',
                                 minWidth: 0,

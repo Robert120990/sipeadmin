@@ -190,6 +190,7 @@ describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe, descargas y
         ).href;
         const {
             normalizeBrowserUrl,
+            resolveOmniboxInput,
             extractDirectUrlCandidate,
             formatBytesHuman,
             getCapturePreviewKind,
@@ -199,6 +200,12 @@ describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe, descargas y
         assert.equal(WEB_EXPLORER_PATH, '/dashboard/explorador-web');
         assert.equal(normalizeBrowserUrl('www.mh.gob.sv').url, 'https://www.mh.gob.sv/');
         assert.equal(normalizeBrowserUrl('javascript:void(0)').ok, false);
+        assert.equal(resolveOmniboxInput('precio gasolina el salvador').url, 'https://www.google.com/search?q=precio%20gasolina%20el%20salvador&hl=es');
+        assert.equal(resolveOmniboxInput('precio gasolina el salvador').isSearch, true);
+        assert.equal(resolveOmniboxInput('hacienda').url, 'https://www.google.com/search?q=hacienda&hl=es');
+        assert.equal(resolveOmniboxInput('sys.sipesv.com').url, 'https://sys.sipesv.com/');
+        assert.equal(resolveOmniboxInput('sys.sipesv.com').isSearch, false);
+        assert.equal(resolveOmniboxInput('javascript:alert(1)').ok, false);
         assert.equal(extractDirectUrlCandidate('Control de Pagos'), null);
         assert.equal(extractDirectUrlCandidate('dgehm.gob.sv'), 'https://dgehm.gob.sv/');
         assert.equal(formatBytesHuman(1536), '1.5 KB');

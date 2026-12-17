@@ -53,6 +53,47 @@ export const extractDirectUrlCandidate = (raw = '') => {
 };
 
 /**
+ * Resuelve la entrada de la barra de direcciones estilo Omnibox:
+ * - URLs o dominios válidos navegan directamente.
+ * - Cualquier otro texto o frase se abre en Google Search.
+ * @param {string} raw
+ * @returns {{ ok: boolean, url?: string, isSearch?: boolean, query?: string, error?: string }}
+ */
+export const resolveOmniboxInput = (raw = '') => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) {
+        return { ok: false, error: 'Escribe una búsqueda o dirección web.' };
+    }
+
+    const lower = trimmed.toLowerCase();
+    if (
+        lower.startsWith('javascript:')
+        || lower.startsWith('data:')
+        || lower.startsWith('vbscript:')
+        || lower.startsWith('file:')
+    ) {
+        return { ok: false, error: 'Esquema de URL bloqueado por seguridad.' };
+    }
+
+    if (/^https?:\/\/[^\s]+$/i.test(trimmed)) {
+        const norm = normalizeBrowserUrl(trimmed);
+        return norm.ok ? { ok: true, url: norm.url, isSearch: false } : norm;
+    }
+
+    if (!/\s/.test(trimmed) && /^[a-z0-9-]+(\.[a-z0-9-]+)+([/:?#][^\s]*)?$/i.test(trimmed)) {
+        const norm = normalizeBrowserUrl(trimmed);
+        if (norm.ok) return { ok: true, url: norm.url, isSearch: false };
+    }
+
+    return {
+        ok: true,
+        url: `https://www.google.com/search?q=${encodeURIComponent(trimmed)}&hl=es`,
+        isSearch: true,
+        query: trimmed
+    };
+};
+
+/**
  * Formatea tamaño en bytes legible para UI (B, KB, MB).
  * @param {number} bytes
  */
