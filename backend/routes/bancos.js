@@ -237,6 +237,7 @@ function formatSignedComprobanteRow(row) {
 const bancosViewPerms = [
     '/dashboard/bancos/cuentas',
     '/dashboard/bancos/movimientos',
+    '/dashboard/bancos/busqueda-movimientos',
     '/dashboard/bancos/transferencias',
     '/dashboard/bancos/conciliacion',
     '/dashboard/bancos/cheques',
@@ -282,6 +283,7 @@ const chequerasManagePerms = [
 
 const movimientosViewPerms = [
     '/dashboard/bancos/movimientos',
+    '/dashboard/bancos/busqueda-movimientos',
     '/dashboard/bancos/transferencias',
     '/dashboard/bancos/conciliacion',
     '/dashboard/bancos/reportes/movimientos-fecha',
@@ -2085,6 +2087,215 @@ router.get('/movimientos/reporte-fecha', authenticateToken, requirePermission(mo
         res.json(formatted);
     } catch (error) {
         sendSafeError(res, error, 'Error al generar reporte de movimientos por fecha');
+    }
+});
+
+// Búsqueda General de Movimientos en Todas las Cuentas (ADM-0031)
+router.get('/movimientos/busqueda-general', authenticateToken, requirePermission(movimientosViewPerms), async (req, res) => {
+    const {
+        fecha,
+        desde,
+        hasta,
+        concepto,
+        cuenta,
+        cuenta_bancaria_id,
+        monto,
+        referencia,
+        tipo = 'TODOS',
+        estado = 'TODOS',
+        page = 1,
+        limit = 150,
+        export_all
+    } = req.query;
+
+    try {
+        const db = getDb();
+        let whereSql = 'WHERE m.deleted_at IS NULL ';
+        const params = [];
+
+        if (fecha && String(fecha).trim()) {
+            const parsedFecha = parseStrictDBDate(fecha);
+            if (!parsedFecha) {
+                return res.status(400).json({ message: 'La fecha exacta no es válida (use YYYY-MM-DD).' });
+            }
+            whereSql += ' AND m.fecha = ?';
+            params.push(parsedFecha);
+        } else {
+            const parsedDesde = desde ? parseStrictDBDate(desde) : null;
+            if (desde && !parsedDesde) {
+                return res.status(400).json({ message: 'La fecha desde no es válida (use YYYY-MM-DD).' });
+            }
+            const parsedHasta = hasta ? parseStrictDBDate(hasta) : null;
+            if (hasta && !parsedHasta) {
+                return res.status(400).json({ message: 'La fecha hasta no es válida (use YYYY-MM-DD).' });
+            }
+            if (parsedDesde && parsedHasta && parsedDesde > parsedHasta) {
+                return res.status(400).json({ message: 'La fecha desde no puede ser mayor que la fecha hasta.' });
+            }
+            if (parsedDesde && parsedHasta) {
+                whereSql += ' AND m.fecha BETWEEN ? AND ?';
+                params.push(parsedDesde, parsedHasta);
+            } else if (parsedDesde) {
+                whereSql += ' AND m.fecha >= ?';
+                params.push(parsedDesde);
+            } else if (parsedHasta) {
+                whereSql += ' AND m.fecha <= ?';
+                params.push(parsedHasta);
+            }
+        }
+
+        const cleanConcepto = String(concepto || '').trim();
+        if (cleanConcepto) {
+            whereSql += ' AND (m.concepto LIKE ? OR m.documento LIKE ?)';
+            params.push(`%${cleanConcepto}%`, `%${cleanConcepto}%`);
+        }
+
+        const cleanRef = String(referencia || '').trim();
+        if (cleanRef) {
+            whereSql += ' AND m.documento LIKE ?';
+            params.push(`%${cleanRef}%`);
+        }
+
+        const resolvedCuentaId = parseInt(cuenta_bancaria_id, 10);
+        if (Number.isInteger(resolvedCuentaId) && resolvedCuentaId > 0) {
+            whereSql += ' AND m.cuenta_bancaria_id = ?';
+            params.push(resolvedCuentaId);
+        }
+
+        const cleanCuenta = String(cuenta || '').trim();
+        if (cleanCuenta) {
+            whereSql += ' AND (cb.numero LIKE ? OR cb.nombre LIKE ? OR b.descripcion LIKE ? OR e.nombre LIKE ?)';
+            const likeCuenta = `%${cleanCuenta}%`;
+            params.push(likeCuenta, likeCuenta, likeCuenta, likeCuenta);
+        }
+
+        if (monto !== undefined && monto !== null && String(monto).trim() !== '') {
+            const cleanMontoStr = String(monto).replace(/[$,\s]/g, '').trim();
+            const parsedMonto = Number(cleanMontoStr);
+            if (!Number.isFinite(parsedMonto) || parsedMonto < 0) {
+                return res.status(400).json({ message: 'El monto ingresado no es válido.' });
+            }
+            whereSql += ' AND (ABS(COALESCE(m.monto, 0) - ?) < 0.005 OR ABS(COALESCE(m.cargo, 0) - ?) < 0.005 OR ABS(COALESCE(m.abono, 0) - ?) < 0.005)';
+            params.push(parsedMonto, parsedMonto, parsedMonto);
+        }
+
+        const normTipo = String(tipo || 'TODOS').trim().toUpperCase();
+        if (normTipo === 'CARGOS') {
+            whereSql += ' AND m.cargo > 0';
+        } else if (normTipo === 'ABONOS') {
+            whereSql += ' AND m.abono > 0';
+        } else if (normTipo === 'REMESA') {
+            whereSql += " AND (UPPER(COALESCE(tr.descripcion, '')) LIKE '%REMESA%' OR tr.codigo IN ('01', 'RM'))";
+        } else if (normTipo === 'NOTA_CARGO') {
+            whereSql += " AND (UPPER(COALESCE(tr.descripcion, '')) LIKE '%NOTA DE CARGO%' OR tr.codigo IN ('02', 'NC'))";
+        } else if (normTipo === 'NOTA_ABONO') {
+            whereSql += " AND (UPPER(COALESCE(tr.descripcion, '')) LIKE '%NOTA DE ABONO%' OR tr.codigo IN ('03', 'NA'))";
+        } else if (normTipo === 'CHEQUE') {
+            whereSql += " AND (UPPER(COALESCE(tr.descripcion, '')) LIKE '%CHEQUE%' OR tr.codigo = 'CH')";
+        } else if (normTipo === 'TRANSFERENCIA') {
+            whereSql += " AND (m.transfer_group_id IS NOT NULL OR UPPER(COALESCE(tr.descripcion, '')) LIKE '%TRANSFER%' OR UPPER(COALESCE(m.concepto, '')) LIKE '%TRANSF%')";
+        }
+
+        const normEstado = String(estado || 'TODOS').trim().toUpperCase();
+        if (normEstado === 'CONCILIADOS') {
+            whereSql += ' AND m.fecha_aplicado IS NOT NULL';
+        } else if (normEstado === 'EN_TRANSITO') {
+            whereSql += ' AND m.fecha_aplicado IS NULL';
+        }
+
+        const baseJoins =
+            'FROM movimientos_bancarios m ' +
+            'LEFT JOIN empresas e ON m.empresa_id = e.id ' +
+            'LEFT JOIN cuentas_bancarias cb ON m.cuenta_bancaria_id = cb.id ' +
+            'LEFT JOIN bancos b ON cb.banco_id = b.id ' +
+            'LEFT JOIN tipos_remesas tr ON m.tipo_remesa_id = tr.id ';
+
+        const isExportAll = export_all === 'true' || export_all === '1';
+        const safeLimit = isExportAll
+            ? 5000
+            : Math.min(500, Math.max(1, parseInt(limit, 10) || 150));
+        const safePage = isExportAll ? 1 : Math.max(1, parseInt(page, 10) || 1);
+        const offset = (safePage - 1) * safeLimit;
+
+        const [[aggRow]] = await db.query(
+            `SELECT COUNT(*) AS total,
+                    COALESCE(SUM(m.cargo), 0) AS total_cargos,
+                    COALESCE(SUM(m.abono), 0) AS total_abonos,
+                    COALESCE(SUM(m.monto), 0) AS total_monto
+             ${baseJoins} ${whereSql}`,
+            params
+        );
+        const total = Number(aggRow?.total || 0);
+
+        const [rows] = await db.query(
+            `SELECT m.id, m.cuenta_bancaria_id, e.codigo AS id_empresa, e.nombre AS empresa_nombre,
+                    cb.numero AS numero_cuenta, cb.nombre AS cuenta_nombre,
+                    b.descripcion AS banco_nombre,
+                    m.fecha, m.fecha_aplicado, m.documento, m.concepto,
+                    m.monto, m.cargo, m.abono,
+                    tr.codigo AS cod_remesa, tr.descripcion AS remesa_descripcion,
+                    m.transfer_group_id, m.comprobante_url,
+                    (SELECT COUNT(*) FROM movimientos_bancarios_comprobantes mbc WHERE mbc.movimiento_id = m.id) AS comprobantes_count,
+                    IF(m.es_contabilizado, 'S', 'N') AS es_contabilizado
+             ${baseJoins} ${whereSql}
+             ORDER BY m.fecha DESC, m.id DESC
+             LIMIT ? OFFSET ?`,
+            [...params, safeLimit, offset]
+        );
+
+        const items = rows.map((r) => {
+            const rawUrl = r.comprobante_url ? String(r.comprobante_url).split('?')[0] : null;
+            const signedUrl = rawUrl ? signUploadUrl(rawUrl) : null;
+            const cargoNum = Number(r.cargo || 0);
+            const abonoNum = Number(r.abono || 0);
+            const direccion = cargoNum > 0 ? 'CARGO' : 'ABONO';
+            const tipoMov = String(r.remesa_descripcion || '').trim() || (direccion === 'CARGO' ? 'CARGO' : 'REMESA');
+            return {
+                id: r.id,
+                llave: String(r.id),
+                cuenta_bancaria_id: r.cuenta_bancaria_id,
+                id_empresa: r.id_empresa,
+                empresa_nombre: r.empresa_nombre || '',
+                numero_cuenta: r.numero_cuenta || '',
+                cuenta_nombre: r.cuenta_nombre || '',
+                banco_nombre: r.banco_nombre || '',
+                fecha: toDisplayDate(r.fecha),
+                fecha_raw: r.fecha ? toDBDate(r.fecha) : '',
+                fecha_aplicado: toDisplayDate(r.fecha_aplicado),
+                tipo_movimiento: tipoMov,
+                cod_remesa: r.cod_remesa || '',
+                direccion,
+                concepto: r.concepto || '',
+                referencia: r.documento || '',
+                documento: r.documento || '',
+                monto: Number(r.monto || (cargoNum > 0 ? cargoNum : abonoNum)),
+                cargo: cargoNum,
+                abono: abonoNum,
+                transfer_group_id: r.transfer_group_id || null,
+                es_contabilizado: r.es_contabilizado,
+                comprobante_url: signedUrl,
+                signed_url: signedUrl,
+                comprobantes_count: Number(r.comprobantes_count || (rawUrl ? 1 : 0))
+            };
+        });
+
+        res.json({
+            items,
+            pagination: {
+                total,
+                page: safePage,
+                limit: safeLimit,
+                totalPages: Math.max(1, Math.ceil(total / safeLimit))
+            },
+            totals: {
+                total_registros: total,
+                total_cargos: round2(Number(aggRow?.total_cargos || 0)),
+                total_abonos: round2(Number(aggRow?.total_abonos || 0)),
+                total_monto: round2(Number(aggRow?.total_monto || 0))
+            }
+        });
+    } catch (error) {
+        sendSafeError(res, error, 'Error en búsqueda general de movimientos bancarios');
     }
 });
 

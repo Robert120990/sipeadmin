@@ -15,12 +15,14 @@ import {
     RotateCcw,
     ArrowUp,
     ArrowDown,
-    ArrowUpDown
+    ArrowUpDown,
+    Pencil
 } from 'lucide-react';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
 import Modal from '../components/Modal';
 import { formatDateDMY } from '../utils/date';
+import { getStoredUser } from '../utils/auth';
 import {
     EMPTY_COLUMN_FILTERS,
     filterAndSortOrders,
@@ -29,6 +31,7 @@ import {
 } from '../utils/consultaPedidosFilters';
 import ConsultaPedidoDetailModal, { OrderStatusBadge } from '../components/pedidos/ConsultaPedidoDetailModal';
 import ConsultaPedidoReceiveModal from '../components/pedidos/ConsultaPedidoReceiveModal';
+import ConsultaPedidoEditModal from '../components/pedidos/ConsultaPedidoEditModal';
 
 const formatNumber = (val, dec = 0) => {
     const num = parseFloat(val) || 0;
@@ -54,6 +57,8 @@ export default function ConsultaPedidos() {
     const { addToast } = useToast();
 
     const [stations, setStations] = useState([]);
+    const [carriers, setCarriers] = useState([]);
+    const [fletes, setFletes] = useState([]);
     const [stationFilter, setStationFilter] = useState('TODAS');
     const [statusFilter, setStatusFilter] = useState('PENDIENTE');
     const [searchTerm, setSearchTerm] = useState('');
@@ -79,10 +84,25 @@ export default function ConsultaPedidos() {
 
     // Modals state
     const [selectedOrder, setSelectedOrder] = useState(null);
+    const [editingOrder, setEditingOrder] = useState(null);
     const [confirmSeenOrder, setConfirmSeenOrder] = useState(null);
     const [selectMethodOrder, setSelectMethodOrder] = useState(null);
     const [receivingOrder, setReceivingOrder] = useState(null);
     const [receiveMethod, setReceiveMethod] = useState('CHEQUE');
+
+    const canEditOrders = useMemo(() => {
+        const user = getStoredUser();
+        if (!user) return false;
+        const roleLabel = String(user.role || user.role_name || '').trim().toLowerCase();
+        if (
+            Number(user.role_id) === 1 ||
+            ['administrator', 'administrador', 'admin', 'super admin', 'super administrador', 'superadmin'].includes(roleLabel)
+        ) {
+            return true;
+        }
+        const perms = Array.isArray(user.permissions) ? user.permissions : [];
+        return perms.includes('edit_consulta_pedidos') || perms.includes('manage_pedidos');
+    }, []);
 
     // Load station list
     useEffect(() => {
@@ -96,6 +116,26 @@ export default function ConsultaPedidos() {
             });
         return () => { cancelled = true; };
     }, []);
+
+    // Load carriers & fletes catalog when user can edit orders (ADM-0034)
+    useEffect(() => {
+        if (!canEditOrders) return undefined;
+        let cancelled = false;
+        api.get('/operaciones/consulta-pedidos/carriers')
+            .then((res) => {
+                if (!cancelled) {
+                    setCarriers(res.data?.carriers || res.data?.data || []);
+                    setFletes(res.data?.fletes || []);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setCarriers([]);
+                    setFletes([]);
+                }
+            });
+        return () => { cancelled = true; };
+    }, [canEditOrders]);
 
     // Fetch orders
     const fetchOrders = useCallback(async (isManual = false) => {
@@ -731,7 +771,12 @@ export default function ConsultaPedidos() {
                                 const est = String(order.estado || '').toUpperCase();
 
                                 return (
-                                    <tr key={order.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                                    <tr
+                                        key={order.id}
+                                        onDoubleClick={() => canEditOrders && setEditingOrder(order)}
+                                        title={canEditOrders ? 'Doble clic para editar este pedido' : undefined}
+                                        style={{ borderBottom: '1px solid var(--border)', cursor: canEditOrders ? 'pointer' : 'default' }}
+                                    >
                                         <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', fontWeight: 'bold', color: 'var(--primary)', whiteSpace: 'nowrap' }}>
                                             {order.numero || `#${order.id}`}
                                         </td>
@@ -790,6 +835,21 @@ export default function ConsultaPedidos() {
                                                     >
                                                         <PackageCheck size={13} />
                                                         <span>Recibir</span>
+                                                    </button>
+                                                )}
+
+                                                {canEditOrders && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            setEditingOrder(order);
+                                                        }}
+                                                        className="icon-btn"
+                                                        style={{ color: 'var(--primary)' }}
+                                                        title={est === 'RECIBIDO' ? 'Editar forma de pago / observación' : 'Editar pedido ingresado'}
+                                                    >
+                                                        <Pencil size={14} />
                                                     </button>
                                                 )}
 
@@ -966,6 +1026,25 @@ export default function ConsultaPedidos() {
                 onReceive={(ord) => {
                     setSelectedOrder(null);
                     handleInitiateReceive(ord);
+                }}
+                onEdit={canEditOrders ? (ord) => {
+                    setSelectedOrder(null);
+                    setEditingOrder(ord);
+                } : undefined}
+            />
+
+            {/* Modal: Editar Pedido Ingresado (ADM-0034) */}
+            <ConsultaPedidoEditModal
+                open={!!editingOrder}
+                order={editingOrder}
+                stations={stations}
+                carriers={carriers}
+                fletes={fletes}
+                onClose={() => setEditingOrder(null)}
+                onSuccess={() => {
+                    setEditingOrder(null);
+                    setSelectedOrder(null);
+                    fetchOrders(false);
                 }}
             />
         </div>

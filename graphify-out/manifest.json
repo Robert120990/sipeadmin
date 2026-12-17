@@ -18,9 +18,9 @@
     "semantic_hash": "7beccc830c416d1a5d5a99d5fa6988b0"
   },
   "backend/db.js": {
-    "mtime": 1797242330.8134093,
-    "seen": 1797242494.3379776,
-    "ast_hash": "2142115fdc1267c11c04f51b63ad7cc2",
+    "mtime": 1797549366.1934378,
+    "seen": 1797549441.710658,
+    "ast_hash": "dd9c0246dc54f915b5499d2aafd5d05a",
     "semantic_hash": ""
   },
   "backend/middleware/auth.js": {
@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "backend/routes/bancos.js": {
-    "mtime": 1796944909.393,
-    "seen": 1797082712.4970803,
-    "ast_hash": "20d229f91064ff0bce1ef0861e9fdbe2",
+    "mtime": 1797549026.3492057,
+    "seen": 1797549441.710658,
+    "ast_hash": "9b4f875f3b117fec97ad2e09fbfdbf71",
     "semantic_hash": ""
   },
   "backend/routes/bitacora.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797547741.628651,
-    "seen": 1797548034.1721995,
-    "ast_hash": "39e081b43c2bae8376953db023eb1a27",
+    "mtime": 1797548042.5840466,
+    "seen": 1797549441.710658,
+    "ast_hash": "c3a294741669965e322d95bc20f7c8bd",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -534,9 +534,9 @@
     "semantic_hash": "0247c08dcb575d8cf94859c79a8a3e3e"
   },
   "frontend/src/config/navigation.js": {
-    "mtime": 1797542696.3568387,
-    "seen": 1797545336.1437008,
-    "ast_hash": "a1ca7902668b3fe9f3a652918e36a982",
+    "mtime": 1797549096.2555168,
+    "seen": 1797549441.710658,
+    "ast_hash": "327129a19b88973e100dc185e8806014",
     "semantic_hash": ""
   },
   "frontend/src/context/NotificationContext.jsx": {
@@ -936,9 +936,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/lazyPages.js": {
-    "mtime": 1797542696.2409194,
-    "seen": 1797545336.1437008,
-    "ast_hash": "fe74f1fe153d15527e6e50eaecac62e6",
+    "mtime": 1797549096.1263087,
+    "seen": 1797549441.710658,
+    "ast_hash": "05e04441feb91e94016981155b77f360",
     "semantic_hash": ""
   },
   "frontend/src/services/api.js": {
@@ -1692,9 +1692,9 @@
     "semantic_hash": ""
   },
   "backend/routes/consultaPedidos.js": {
-    "mtime": 1795578748.5093925,
-    "seen": 1795698614.2091265,
-    "ast_hash": "53b7c8f1b5360b78105c53ab936d54d0",
+    "mtime": 1797549260.96768,
+    "seen": 1797549441.710658,
+    "ast_hash": "8a218870a56d681e5d77674173246f7c",
     "semantic_hash": ""
   },
   "backend/routes/nasBackup.js": {
@@ -1716,9 +1716,9 @@
     "semantic_hash": ""
   },
   "backend/test/consultaPedidos.test.js": {
-    "mtime": 1796703601.935066,
-    "seen": 1796771221.8301573,
-    "ast_hash": "fbfc6a5654b0525a12e8c5339ae63026",
+    "mtime": 1797549413.1022818,
+    "seen": 1797549441.710658,
+    "ast_hash": "f5623e2ff91bccfc3b9cc5e7b6f7405c",
     "semantic_hash": ""
   },
   "backend/test/localLlmFallback.test.js": {
@@ -1758,9 +1758,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/ConsultaPedidoDetailModal.jsx": {
-    "mtime": 1795578748.530053,
-    "seen": 1795698614.210545,
-    "ast_hash": "77b8490089f84223bb23876b0817e801",
+    "mtime": 1797549334.8225203,
+    "seen": 1797549441.710658,
+    "ast_hash": "e98b914c82f1a10105e59a0ef2e5e0b6",
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/ConsultaPedidoReceiveModal.jsx": {
@@ -1770,15 +1770,15 @@
     "semantic_hash": ""
   },
   "frontend/src/config/routeRegistry.jsx": {
-    "mtime": 1797542696.478406,
-    "seen": 1797545336.1437008,
-    "ast_hash": "ecf535b6e4167445a63ffcd6e01c4708",
+    "mtime": 1797549096.3907764,
+    "seen": 1797549441.710658,
+    "ast_hash": "cd371d6fa1f4665390d1c0a31988011c",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConsultaPedidos.jsx": {
-    "mtime": 1796703601.9434123,
-    "seen": 1796771221.8301573,
-    "ast_hash": "f1e1b8cfaf5196250840d601cb625ee0",
+    "mtime": 1797549334.9656477,
+    "seen": 1797549441.710658,
+    "ast_hash": "386e86acf6c3ad8e8c22d5b2eeb9a06c",
     "semantic_hash": ""
   },
   "frontend/src/pages/ControlNAS.jsx": {
@@ -2721,6 +2721,24 @@
     "mtime": 1797547107.7499895,
     "seen": 1797547359.1274755,
     "ast_hash": "6d86595bdebe941dcb1eb7517001af3c",
+    "semantic_hash": ""
+  },
+  "backend/test/adm0031Adm0034.test.js": {
+    "mtime": 1797549413.2252555,
+    "seen": 1797549441.710658,
+    "ast_hash": "33122dbd3abf28cb4203cbc2de468ab0",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/pedidos/ConsultaPedidoEditModal.jsx": {
+    "mtime": 1797549312.9434648,
+    "seen": 1797549441.710658,
+    "ast_hash": "9462cb4934d7f91972aafa727b3830f8",
+    "semantic_hash": ""
+  },
+  "frontend/src/pages/BusquedaMovimientosGeneral.jsx": {
+    "mtime": 1797549163.5643537,
+    "seen": 1797549441.710658,
+    "ast_hash": "11dae76e08336ea98f58f2f1fec848de",
     "semantic_hash": ""
   }
 }

@@ -94,6 +94,12 @@ export const operacionesMenu = [
 export const bancosMenu = [
     { name: 'Cuentas Bancarias', path: '/dashboard/bancos/cuentas', icon: createColorIcon('fluent-emoji-flat:bank') },
     { name: 'Movimientos Bancarios', path: '/dashboard/bancos/movimientos', icon: createColorIcon('flat-color-icons:view-details') },
+    {
+        name: 'Búsqueda General de Movimientos',
+        path: '/dashboard/bancos/busqueda-movimientos',
+        icon: createColorIcon('flat-color-icons:search'),
+        keywords: ['busqueda', 'movimientos', 'general', 'todas las cuentas', 'remesas', 'remesa cliente', 'formas de pago', 'monto', 'referencia', 'bancos']
+    },
     { name: 'Transferencias Internas', path: '/dashboard/bancos/transferencias', icon: createColorIcon('flat-color-icons:money-transfer') },
     { name: 'Conciliación Bancaria', path: '/dashboard/bancos/conciliacion', icon: createColorIcon('fluent-emoji-flat:balance-scale') },
     { name: 'Cheques', path: '/dashboard/bancos/cheques', icon: createColorIcon('flat-color-icons:currency-exchange') },
@@ -178,6 +184,7 @@ export const specialActionPermissions = [
     { name: 'Consultar Bitácora de Auditoría', path: 'view_bitacora', icon: createColorIcon('flat-color-icons:timeline') },
     { name: 'Gestionar y Ver Tareas de Todo el Equipo', path: 'manage_tasks', icon: createColorIcon('flat-color-icons:todo-list') },
     { name: 'Gestionar Pedidos de Combustible', path: 'manage_pedidos', icon: createColorIcon('fluent-emoji-flat:delivery-truck') },
+    { name: 'Editar Pedidos Ingresados (Consulta de Pedidos)', path: 'edit_consulta_pedidos', icon: createColorIcon('flat-color-icons:edit-image') },
     { name: 'Gestionar Recordatorios y Control de Pagos', path: 'manage_recordatorios', icon: createColorIcon('fluent-emoji-flat:bell') },
     { name: 'Gestionar Préstamos Bancarios', path: 'manage_finanzas_prestamos', icon: createColorIcon('flat-color-icons:debt') },
     { name: 'Gestionar Proyectos de Inversión', path: 'manage_finanzas_inversiones', icon: createColorIcon('flat-color-icons:bullish') },

@@ -1,12 +1,17 @@
 const express = require('express');
 const router = express.Router();
-const { getExternalDb } = require('../db');
+const { getDb, getExternalDb } = require('../db');
 const { authenticateToken, requirePermission } = require('../middleware/auth');
 const { sendSafeError } = require('../utils/errorHandler');
 
 const consultaPedidosPerms = [
     '/dashboard/operaciones/consulta-pedidos',
     '/dashboard/operaciones/pedidos',
+    'manage_pedidos'
+];
+
+const editConsultaPedidosPerms = [
+    'edit_consulta_pedidos',
     'manage_pedidos'
 ];
 
@@ -223,6 +228,215 @@ function validateReceivePayload(body = {}, order = {}) {
 }
 
 /**
+ * Parses a numeric field safely for order editing.
+ */
+function parseOrderFloat(raw, fallback = 0) {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : NaN;
+}
+
+/**
+ * Validates and normalizes the payload for editing an entered fuel order in web_pedidos (ADM-0034).
+ * - For PENDIENTE / VISTO: allows editing date, order number, station, carrier, pipa, freight, payment method,
+ *   observations, fuel quantities (cuts/adjustments), and unit costs.
+ * - For RECIBIDO: restricts editing strictly to forma_pago and observacion to protect stock/cost accounting.
+ * @param {Object} body
+ * @param {Object} existingOrder
+ * @returns {{ valid: boolean, error?: string, restrictedToPaymentMeta?: boolean, parsed?: Object }}
+ */
+function validateEditOrderPayload(body = {}, existingOrder = {}) {
+    const estadoActual = String(existingOrder.estado || '').trim().toUpperCase();
+    const isReceived = estadoActual === 'RECIBIDO';
+
+    const formaPagoRaw = body.forma_pago !== undefined ? body.forma_pago : existingOrder.forma_pago;
+    const observacionRaw = body.observacion !== undefined ? body.observacion : existingOrder.observacion;
+    const formaPago = String(formaPagoRaw || '').trim();
+    const observacion = String(observacionRaw || '').trim();
+
+    if (formaPago.length > 200) {
+        return { valid: false, error: 'La forma de pago no puede superar los 200 caracteres.' };
+    }
+    if (observacion.length > 200) {
+        return { valid: false, error: 'La observación no puede superar los 200 caracteres.' };
+    }
+
+    if (isReceived) {
+        const existingFecha = formatOrderDateYMD(existingOrder.fecha);
+        const attemptedChanges = [];
+
+        if (body.fecha !== undefined && String(body.fecha).trim() !== '' && formatOrderDateYMD(body.fecha) !== existingFecha) {
+            attemptedChanges.push('fecha');
+        }
+        if (body.numero !== undefined && String(body.numero).trim() !== String(existingOrder.numero || '').trim()) {
+            attemptedChanges.push('número de orden');
+        }
+        if (body.id_estacion !== undefined && String(body.id_estacion).trim() !== String(existingOrder.id_estacion || '').trim()) {
+            attemptedChanges.push('estación');
+        }
+        const immutableNumericFields = [
+            ['p_diesel', 'Diésel'],
+            ['p_regular', 'Regular'],
+            ['p_super', 'Súper'],
+            ['p_ion', 'Ion Diésel'],
+            ['costo_d', 'costo Diésel'],
+            ['costo_r', 'costo Regular'],
+            ['costo_s', 'costo Súper'],
+            ['costo_i', 'costo Ion'],
+            ['flete', 'flete'],
+            ['pipa', 'pipa']
+        ];
+        for (const [field, label] of immutableNumericFields) {
+            if (body[field] !== undefined && body[field] !== '') {
+                const nextVal = Number(body[field]);
+                const prevVal = Number(existingOrder[field] || 0);
+                if (!Number.isFinite(nextVal) || Math.abs(nextVal - prevVal) > 0.00001) {
+                    attemptedChanges.push(label);
+                }
+            }
+        }
+        if (attemptedChanges.length > 0) {
+            return {
+                valid: false,
+                restrictedToPaymentMeta: true,
+                error: `Este pedido ya está RECIBIDO; solo se permite actualizar Forma de Pago y Observación (no se puede modificar: ${attemptedChanges.join(', ')}).`
+            };
+        }
+
+        return {
+            valid: true,
+            restrictedToPaymentMeta: true,
+            parsed: {
+                forma_pago: formaPago,
+                observacion
+            }
+        };
+    }
+
+    const fechaRaw = body.fecha !== undefined && String(body.fecha).trim() !== ''
+        ? String(body.fecha).trim()
+        : formatOrderDateYMD(existingOrder.fecha);
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(fechaRaw)
+        ? fechaRaw
+        : (/^\d{2}\/\d{2}\/\d{4}$/.test(fechaRaw) ? formatOrderDateYMD(fechaRaw) : '');
+    if (!fecha || isNaN(Date.parse(`${fecha}T00:00:00Z`))) {
+        return { valid: false, error: 'La fecha del pedido es inválida (use formato YYYY-MM-DD).' };
+    }
+
+    const numero = String(body.numero !== undefined ? body.numero : (existingOrder.numero || '')).trim();
+    if (!numero) {
+        return { valid: false, error: 'El número de orden del pedido es obligatorio.' };
+    }
+    if (numero.length > 15) {
+        return { valid: false, error: 'El número de orden no puede superar los 15 caracteres.' };
+    }
+
+    const idEstacion = String(body.id_estacion !== undefined ? body.id_estacion : (existingOrder.id_estacion || '')).trim();
+    if (!idEstacion) {
+        return { valid: false, error: 'Debe seleccionar una estación válida.' };
+    }
+    if (idEstacion.length > 3) {
+        return { valid: false, error: 'El código de estación es inválido.' };
+    }
+
+    const pDiesel = parseOrderFloat(body.p_diesel, parseFloat(existingOrder.p_diesel) || 0);
+    const pRegular = parseOrderFloat(body.p_regular, parseFloat(existingOrder.p_regular) || 0);
+    const pSuper = parseOrderFloat(body.p_super, parseFloat(existingOrder.p_super) || 0);
+    const pIon = parseOrderFloat(body.p_ion, parseFloat(existingOrder.p_ion) || 0);
+
+    if ([pDiesel, pRegular, pSuper, pIon].some((v) => Number.isNaN(v) || v < 0)) {
+        return { valid: false, error: 'Las cantidades de combustible deben ser números mayores o iguales a 0.' };
+    }
+
+    const totalGalones = pDiesel + pRegular + pSuper + pIon;
+    if (totalGalones <= 0) {
+        return { valid: false, error: 'El pedido debe incluir al menos un combustible con galones mayores a 0.' };
+    }
+
+    const costoD = parseOrderFloat(body.costo_d, parseFloat(existingOrder.costo_d) || 0);
+    const costoR = parseOrderFloat(body.costo_r, parseFloat(existingOrder.costo_r) || 0);
+    const costoS = parseOrderFloat(body.costo_s, parseFloat(existingOrder.costo_s) || 0);
+    const costoI = parseOrderFloat(body.costo_i, parseFloat(existingOrder.costo_i) || 0);
+    const flete = parseOrderFloat(body.flete, parseFloat(existingOrder.flete) || 0);
+    const compartido = parseOrderFloat(body.compartido, parseFloat(existingOrder.compartido) || 0);
+
+    if ([costoD, costoR, costoS, costoI, flete, compartido].some((v) => Number.isNaN(v) || v < 0)) {
+        return { valid: false, error: 'Los costos, flete y compartido deben ser valores numéricos mayores o iguales a 0.' };
+    }
+
+    const rawPipa = body.pipa !== undefined && body.pipa !== ''
+        ? parseInt(body.pipa, 10)
+        : (parseInt(existingOrder.pipa, 10) || (totalGalones >= 8000 ? 8000 : 4000));
+    if (!Number.isFinite(rawPipa) || rawPipa < 0) {
+        return { valid: false, error: 'La capacidad de pipa es inválida.' };
+    }
+
+    let idCarrierLocal = existingOrder.id_carrier_local !== undefined ? existingOrder.id_carrier_local : null;
+    if (body.id_carrier_local !== undefined) {
+        if (body.id_carrier_local === null || body.id_carrier_local === '' || Number(body.id_carrier_local) === 0) {
+            idCarrierLocal = null;
+        } else {
+            const parsedCarrier = parseInt(body.id_carrier_local, 10);
+            if (!Number.isFinite(parsedCarrier) || parsedCarrier < 0) {
+                return { valid: false, error: 'El transportista seleccionado es inválido.' };
+            }
+            idCarrierLocal = parsedCarrier;
+        }
+    }
+
+    let idTransportista = parseInt(existingOrder.id_transportista, 10) || 0;
+    if (body.id_transportista !== undefined && body.id_transportista !== '' && body.id_transportista !== null) {
+        const parsedTrans = parseInt(body.id_transportista, 10);
+        if (!Number.isFinite(parsedTrans) || parsedTrans < 0) {
+            return { valid: false, error: 'El identificador de transportista es inválido.' };
+        }
+        idTransportista = parsedTrans;
+    } else if (idCarrierLocal) {
+        idTransportista = idCarrierLocal;
+    }
+
+    return {
+        valid: true,
+        restrictedToPaymentMeta: false,
+        parsed: {
+            fecha,
+            numero,
+            id_estacion: idEstacion,
+            forma_pago: formaPago,
+            observacion,
+            p_diesel: Math.round(pDiesel * 100) / 100,
+            p_regular: Math.round(pRegular * 100) / 100,
+            p_super: Math.round(pSuper * 100) / 100,
+            p_ion: Math.round(pIon * 100) / 100,
+            costo_d: Math.round(costoD * 100000) / 100000,
+            costo_r: Math.round(costoR * 100000) / 100000,
+            costo_s: Math.round(costoS * 100000) / 100000,
+            costo_i: Math.round(costoI * 100000) / 100000,
+            flete: Math.round(flete * 100000) / 100000,
+            pipa: rawPipa,
+            id_carrier_local: idCarrierLocal,
+            id_transportista: idTransportista,
+            compartido: Math.round(compartido * 100) / 100,
+            total_galones: Math.round(totalGalones * 100) / 100
+        }
+    };
+}
+
+/**
+ * Helper to fetch local carriers catalog safely (graceful fallback if unavailable in isolated tests).
+ */
+async function loadCarriersList() {
+    try {
+        const db = getDb();
+        if (!db) return [];
+        const [rows] = await db.query('SELECT id, code, description FROM carriers ORDER BY id ASC');
+        return rows || [];
+    } catch (_) {
+        return [];
+    }
+}
+
+/**
  * Helper to fetch clean station dictionary from externalDb merged with OFFICIAL_STATIONS.
  */
 async function loadStationsList(externalDb) {
@@ -261,12 +475,39 @@ router.get('/stations', authenticateToken, requirePermission(consultaPedidosPerm
     }
 });
 
+// 1b. GET /carriers — Catálogo de transportistas locales y tarifas de fletes RRS (ADM-0034)
+router.get('/carriers', authenticateToken, requirePermission(consultaPedidosPerms), async (req, res) => {
+    try {
+        const [carriers, fletes] = await Promise.all([
+            loadCarriersList(),
+            (async () => {
+                try {
+                    const externalDb = await getExternalDb();
+                    const [rows] = await externalDb.query(
+                        'SELECT id_estacion, id_transportista, pipa4000, pipa8000 FROM web_fletes'
+                    );
+                    return rows || [];
+                } catch (_) {
+                    return [];
+                }
+            })()
+        ]);
+        res.json({ data: carriers, carriers, fletes });
+    } catch (error) {
+        sendSafeError(res, error, 'Error al consultar transportistas y fletes');
+    }
+});
+
 // 2. GET /orders
 router.get('/orders', authenticateToken, requirePermission(consultaPedidosPerms), async (req, res) => {
     try {
         const externalDb = await getExternalDb();
-        const stations = await loadStationsList(externalDb);
+        const [stations, carriers] = await Promise.all([
+            loadStationsList(externalDb),
+            loadCarriersList()
+        ]);
         const stationNameMap = Object.fromEntries(stations.map((s) => [String(s.id_empresa), s.titulo]));
+        const carrierNameMap = Object.fromEntries(carriers.map((c) => [Number(c.id), c.description]));
 
         const stationId = String(req.query.station_id || '').trim();
         const status = String(req.query.status || 'PENDIENTE').trim().toUpperCase();
@@ -300,6 +541,12 @@ router.get('/orders', authenticateToken, requirePermission(consultaPedidosPerms)
                 costo_r,
                 costo_i,
                 flete,
+                id_transportista,
+                id_carrier_local,
+                id_tanker_local,
+                pipa,
+                id_origen,
+                compartido,
                 ncr_numero,
                 ncr_monto
             FROM web_pedidos
@@ -346,10 +593,14 @@ router.get('/orders', authenticateToken, requirePermission(consultaPedidosPerms)
 
         const [rows] = await externalDb.query(query, params);
         const { formattedRows, summary } = buildOrdersSummary(rows || []);
-        const enrichedRows = formattedRows.map((r) => ({
-            ...r,
-            estacion_nombre: stationNameMap[String(r.id_estacion)] || resolveStationName(r.id_estacion)
-        }));
+        const enrichedRows = formattedRows.map((r) => {
+            const carrierId = Number(r.id_carrier_local || r.id_transportista || 0);
+            return {
+                ...r,
+                estacion_nombre: stationNameMap[String(r.id_estacion)] || resolveStationName(r.id_estacion),
+                carrier_nombre: carrierNameMap[carrierId] || null
+            };
+        });
 
         res.json({
             data: enrichedRows,
@@ -358,6 +609,161 @@ router.get('/orders', authenticateToken, requirePermission(consultaPedidosPerms)
         });
     } catch (error) {
         sendSafeError(res, error, 'Error al consultar pedidos en RRS');
+    }
+});
+
+// 2b. PUT /orders/:id — Edición de pedidos ingresados en web_pedidos (ADM-0034)
+router.put('/orders/:id', authenticateToken, requirePermission(editConsultaPedidosPerms), async (req, res) => {
+    let conn = null;
+    try {
+        const orderId = parseInt(req.params.id, 10);
+        if (!Number.isFinite(orderId) || orderId <= 0) {
+            return res.status(400).json({ error: 'Identificador de pedido inválido.' });
+        }
+
+        const externalDb = await getExternalDb();
+        conn = await externalDb.getConnection();
+        await conn.beginTransaction();
+
+        const [rows] = await conn.query('SELECT * FROM web_pedidos WHERE id = ? FOR UPDATE', [orderId]);
+        if (!rows.length) {
+            await conn.rollback();
+            return res.status(404).json({ error: 'Pedido no encontrado en RRS.' });
+        }
+
+        const existingOrder = rows[0];
+        const validation = validateEditOrderPayload(req.body, existingOrder);
+        if (!validation.valid) {
+            await conn.rollback();
+            return res.status(400).json({ error: validation.error });
+        }
+
+        const { parsed, restrictedToPaymentMeta } = validation;
+
+        if (restrictedToPaymentMeta) {
+            await conn.query(
+                `UPDATE web_pedidos
+                 SET forma_pago = ?, observacion = ?
+                 WHERE id = ?`,
+                [parsed.forma_pago, parsed.observacion, orderId]
+            );
+        } else {
+            await conn.query(
+                `UPDATE web_pedidos
+                 SET fecha = ?,
+                     numero = ?,
+                     id_estacion = ?,
+                     forma_pago = ?,
+                     observacion = ?,
+                     p_diesel = ?,
+                     p_regular = ?,
+                     p_super = ?,
+                     p_ion = ?,
+                     costo_d = ?,
+                     costo_r = ?,
+                     costo_s = ?,
+                     costo_i = ?,
+                     flete = ?,
+                     pipa = ?,
+                     id_carrier_local = ?,
+                     id_transportista = ?,
+                     compartido = ?
+                 WHERE id = ?`,
+                [
+                    parsed.fecha,
+                    parsed.numero,
+                    parsed.id_estacion,
+                    parsed.forma_pago,
+                    parsed.observacion,
+                    parsed.p_diesel,
+                    parsed.p_regular,
+                    parsed.p_super,
+                    parsed.p_ion,
+                    parsed.costo_d,
+                    parsed.costo_r,
+                    parsed.costo_s,
+                    parsed.costo_i,
+                    parsed.flete,
+                    parsed.pipa,
+                    parsed.id_carrier_local,
+                    parsed.id_transportista,
+                    parsed.compartido,
+                    orderId
+                ]
+            );
+
+            // Sincronizar pedido temporal origen si aún existe en web_pedidos_temp
+            const origenId = parseInt(existingOrder.id_origen, 10) || 0;
+            if (origenId > 0) {
+                try {
+                    await conn.query(
+                        `UPDATE web_pedidos_temp
+                         SET fecha = ?,
+                             numero = ?,
+                             id_estacion = ?,
+                             diesel = ?,
+                             regular = ?,
+                             super = ?,
+                             iondiesel = ?,
+                             id_carrier_local = ?
+                         WHERE id = ?`,
+                        [
+                            parsed.fecha,
+                            parsed.numero,
+                            parsed.id_estacion,
+                            parsed.p_diesel,
+                            parsed.p_regular,
+                            parsed.p_super,
+                            parsed.p_ion,
+                            parsed.id_carrier_local,
+                            origenId
+                        ]
+                    );
+                } catch (_) {
+                    // web_pedidos_temp sync is best-effort
+                }
+            }
+        }
+
+        const [updatedRows] = await conn.query('SELECT * FROM web_pedidos WHERE id = ?', [orderId]);
+        await conn.commit();
+
+        const updated = updatedRows[0] || { ...existingOrder, ...parsed };
+        const [stations, carriers] = await Promise.all([
+            loadStationsList(externalDb),
+            loadCarriersList()
+        ]);
+        const stationNameMap = Object.fromEntries(stations.map((s) => [String(s.id_empresa), s.titulo]));
+        const carrierNameMap = Object.fromEntries(carriers.map((c) => [Number(c.id), c.description]));
+        const carrierId = Number(updated.id_carrier_local || updated.id_transportista || 0);
+        const totalGalones =
+            (parseFloat(updated.p_diesel) || 0) +
+            (parseFloat(updated.p_regular) || 0) +
+            (parseFloat(updated.p_super) || 0) +
+            (parseFloat(updated.p_ion) || 0);
+
+        res.json({
+            success: true,
+            restrictedToPaymentMeta: Boolean(restrictedToPaymentMeta),
+            message: restrictedToPaymentMeta
+                ? `Forma de pago y observación del pedido #${updated.numero || orderId} actualizadas exitosamente.`
+                : `Pedido #${updated.numero || orderId} actualizado exitosamente.`,
+            data: {
+                ...updated,
+                total_galones: totalGalones,
+                estacion_nombre: stationNameMap[String(updated.id_estacion)] || resolveStationName(updated.id_estacion),
+                carrier_nombre: carrierNameMap[carrierId] || null
+            }
+        });
+    } catch (error) {
+        if (conn) {
+            try { await conn.rollback(); } catch (_) { /* ignore */ }
+        }
+        sendSafeError(res, error, 'Error al actualizar el pedido');
+    } finally {
+        if (conn) {
+            conn.release();
+        }
     }
 });
 
@@ -798,6 +1204,7 @@ router.formatDateToDDMMYYYY = formatDateToDDMMYYYY;
 router.formatOrderDateYMD = formatOrderDateYMD;
 router.buildOrdersSummary = buildOrdersSummary;
 router.validateReceivePayload = validateReceivePayload;
+router.validateEditOrderPayload = validateEditOrderPayload;
 router.resolveStationName = resolveStationName;
 
 module.exports = router;

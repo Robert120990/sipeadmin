@@ -23,6 +23,7 @@ import {
     ConfiguracionTema,
     ConsultasCumpleanos,
     MovimientosBancarios,
+    BusquedaMovimientosGeneral,
     TransferenciasBancarias,
     ConciliacionBancaria,
     Cheques,
@@ -157,6 +158,9 @@ export function hasRoutePermission(user, path) {
     if (path === '/dashboard/bancos/movimientos' && perms.includes('manage_movimientos')) {
         return true;
     }
+    if (path === '/dashboard/bancos/busqueda-movimientos' && perms.includes('manage_movimientos')) {
+        return true;
+    }
     if (path === '/dashboard/bancos/transferencias' && (perms.includes('manage_movimientos') || perms.includes('/dashboard/bancos/movimientos'))) {
         return true;
     }
@@ -224,6 +228,7 @@ export const DASHBOARD_ROUTES = [
     defineRoute('consultas/otras/backup-db-check', () => <BackupDBCheck />),
     defineRoute('bancos/cuentas', () => <CuentasBancarias />),
     defineRoute('bancos/movimientos', () => <MovimientosBancarios />),
+    defineRoute('bancos/busqueda-movimientos', () => <BusquedaMovimientosGeneral />),
     defineRoute('bancos/transferencias', () => <TransferenciasBancarias />),
     defineRoute('bancos/conciliacion', () => <ConciliacionBancaria />),
     defineRoute('bancos/cheques', () => <Cheques />),

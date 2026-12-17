@@ -499,6 +499,8 @@ const initDB = async () => {
                 ['manage_finanzas_crecimiento', 'Gestionar base de conocimientos empresariales y ejecutar planes AGY en servidor'],
                 ['/dashboard/configuracion/agentes-ia', 'Centro de Control de Agentes IA, OpenClaw, n8n y Graphify'],
                 ['/dashboard/operaciones/consulta-pedidos', 'Consulta de Pedidos (Confirmación y Recepción RRS)'],
+                ['edit_consulta_pedidos', 'Editar pedidos de combustible ingresados en Consulta de Pedidos'],
+                ['/dashboard/bancos/busqueda-movimientos', 'Búsqueda General de Movimientos Bancarios en Todas las Cuentas'],
                 ['manage_chequeras', 'Gestionar chequeras y talonarios por cuenta bancaria'],
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
@@ -531,6 +533,7 @@ const initDB = async () => {
                 ['/dashboard/operaciones/tareas', 'Gestión de Tareas'],
                 ['/dashboard/bancos/cuentas', 'Cuentas Bancarias'],
                 ['/dashboard/bancos/movimientos', 'Movimientos Bancarios'],
+                ['/dashboard/bancos/busqueda-movimientos', 'Búsqueda General de Movimientos Bancarios en Todas las Cuentas'],
                 ['/dashboard/bancos/conciliacion', 'Conciliación Bancaria'],
                 ['/dashboard/bancos/cheques', 'Gestión de Cheques'],
                 ['/dashboard/bancos/cheques-contado', 'Cheques al Contado'],
@@ -572,6 +575,7 @@ const initDB = async () => {
                 ['view_conciliacion_bancaria', 'Consultar conciliaciones bancarias'],
                 ['manage_conciliacion_bancaria', 'Conciliar y desconciliar movimientos bancarios'],
                 ['manage_pedidos', 'Gestionar pedidos de combustible y sincronización'],
+                ['edit_consulta_pedidos', 'Editar pedidos de combustible ingresados en Consulta de Pedidos'],
                 ['manage_recordatorios', 'Gestionar recordatorios y control de pagos'],
                 ['manage_tasks', 'Gestionar tareas y asignaciones'],
                 ['manage_finanzas_prestamos', 'Gestionar préstamos financieros'],
@@ -1090,6 +1094,8 @@ const initDB = async () => {
                 ['manage_finanzas_crecimiento', 'Gestionar base de conocimientos empresariales y ejecutar planes AGY en servidor'],
                 ['/dashboard/configuracion/agentes-ia', 'Centro de Control de Agentes IA, OpenClaw, n8n y Graphify'],
                 ['/dashboard/operaciones/consulta-pedidos', 'Consulta de Pedidos (Confirmación y Recepción RRS)'],
+                ['edit_consulta_pedidos', 'Editar pedidos de combustible ingresados en Consulta de Pedidos'],
+                ['/dashboard/bancos/busqueda-movimientos', 'Búsqueda General de Movimientos Bancarios en Todas las Cuentas'],
                 ['manage_chequeras', 'Gestionar chequeras y talonarios por cuenta bancaria'],
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
@@ -1520,6 +1526,8 @@ const initDB = async () => {
                 ['manage_finanzas_crecimiento', 'Gestionar base de conocimientos empresariales y ejecutar planes AGY en servidor'],
                 ['/dashboard/configuracion/agentes-ia', 'Centro de Control de Agentes IA, OpenClaw, n8n y Graphify'],
                 ['/dashboard/operaciones/consulta-pedidos', 'Consulta de Pedidos (Confirmación y Recepción RRS)'],
+                ['edit_consulta_pedidos', 'Editar pedidos de combustible ingresados en Consulta de Pedidos'],
+                ['/dashboard/bancos/busqueda-movimientos', 'Búsqueda General de Movimientos Bancarios en Todas las Cuentas'],
                 ['manage_chequeras', 'Gestionar chequeras y talonarios por cuenta bancaria'],
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
@@ -1627,6 +1635,8 @@ const initDB = async () => {
                 ['manage_finanzas_crecimiento', 'Gestionar base de conocimientos empresariales y ejecutar planes AGY en servidor'],
                 ['/dashboard/configuracion/agentes-ia', 'Centro de Control de Agentes IA, OpenClaw, n8n y Graphify'],
                 ['/dashboard/operaciones/consulta-pedidos', 'Consulta de Pedidos (Confirmación y Recepción RRS)'],
+                ['edit_consulta_pedidos', 'Editar pedidos de combustible ingresados en Consulta de Pedidos'],
+                ['/dashboard/bancos/busqueda-movimientos', 'Búsqueda General de Movimientos Bancarios en Todas las Cuentas'],
                 ['manage_chequeras', 'Gestionar chequeras y talonarios por cuenta bancaria'],
                 ['manage_conciliacion_reglas', 'Gestionar reglas de autoclasificación de conciliación'],
                 ['manage_cheques_contado', 'Gestionar emisión y sincronización de cheques al contado'],
@@ -1643,7 +1653,9 @@ const initDB = async () => {
             }
 
             const [allRolesCrec] = await pool.query('SELECT id, name FROM roles');
-            const [crecPermRows] = await pool.query("SELECT id FROM permissions WHERE name IN ('/dashboard/finanzas/crecimiento', 'manage_finanzas_crecimiento')");
+            const [crecPermRows] = await pool.query(
+                "SELECT id FROM permissions WHERE name IN ('/dashboard/finanzas/crecimiento', 'manage_finanzas_crecimiento', '/dashboard/bancos/busqueda-movimientos', 'edit_consulta_pedidos')"
+            );
             for (const r of allRolesCrec) {
                 const isAdminRole = ['admin', 'administrator', 'administrador', 'super admin', 'superadmin', 'super administrador'].includes(String(r.name || '').toLowerCase()) || r.id === 1;
                 if (isAdminRole) {

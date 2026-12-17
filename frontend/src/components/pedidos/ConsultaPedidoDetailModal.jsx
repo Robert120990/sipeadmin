@@ -8,7 +8,8 @@ import {
     PackageCheck,
     Clock,
     CheckCircle2,
-    Info
+    Info,
+    Pencil
 } from 'lucide-react';
 import Modal from '../Modal';
 import { formatDateDMY } from '../../utils/date';
@@ -80,7 +81,8 @@ export default function ConsultaPedidoDetailModal({
     order,
     onClose,
     onMarkSeen,
-    onReceive
+    onReceive,
+    onEdit
 }) {
     if (!open || !order) return null;
 
@@ -124,6 +126,17 @@ export default function ConsultaPedidoDetailModal({
                     >
                         <PackageCheck size={14} />
                         <span>Recibir Pedido</span>
+                    </button>
+                )}
+                {onEdit && (
+                    <button
+                        type="button"
+                        onClick={() => onEdit(order)}
+                        className="btn-secondary"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--primary)', borderColor: 'rgba(59, 130, 246, 0.4)' }}
+                    >
+                        <Pencil size={14} />
+                        <span>{isReceived ? 'Editar Forma de Pago' : 'Editar Pedido'}</span>
                     </button>
                 )}
             </div>
