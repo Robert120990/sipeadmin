@@ -51,3 +51,47 @@ export const extractDirectUrlCandidate = (raw = '') => {
     }
     return null;
 };
+
+/**
+ * Formatea tamaño en bytes legible para UI (B, KB, MB).
+ * @param {number} bytes
+ */
+export const formatBytesHuman = (bytes = 0) => {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0 B';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+/**
+ * Clasifica cómo previsualizar en pantalla un archivo capturado.
+ * @param {string} filename
+ * @param {string} mimeType
+ * @returns {'pdf'|'image'|'spreadsheet'|'text'|'binary'}
+ */
+export const getCapturePreviewKind = (filename = '', mimeType = '') => {
+    const lowerName = String(filename || '').toLowerCase();
+    const cleanMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+
+    if (cleanMime === 'application/pdf' || lowerName.endsWith('.pdf')) return 'pdf';
+    if (cleanMime.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/.test(lowerName)) return 'image';
+    if (
+        cleanMime === 'text/csv'
+        || cleanMime === 'application/csv'
+        || cleanMime === 'application/vnd.ms-excel'
+        || cleanMime.includes('spreadsheetml')
+        || /\.(xlsx|xls|csv)$/.test(lowerName)
+    ) {
+        return 'spreadsheet';
+    }
+    if (
+        cleanMime.startsWith('text/')
+        || cleanMime === 'application/json'
+        || cleanMime === 'application/xml'
+        || /\.(txt|json|xml|log)$/.test(lowerName)
+    ) {
+        return 'text';
+    }
+    return 'binary';
+};

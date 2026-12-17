@@ -1,23 +1,26 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
     Globe, ArrowLeft, ArrowRight, RotateCw, Home, ExternalLink, PanelRightOpen,
-    Star, Plus, X, Lock, AlertTriangle, ShieldAlert, Trash2, Copy, Check, ZoomIn, Clock
+    Star, Plus, X, Lock, AlertTriangle, ShieldAlert, Trash2, Copy, Check, ZoomIn, Clock,
+    Download, Upload, Monitor, Server, Eye, FileSpreadsheet, FileText, File
 } from 'lucide-react';
 import api from '../services/api';
 import Modal from '../components/Modal';
 import ColorIcon from '../components/ColorIcon';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
+import { getStoredUser } from '../utils/auth';
 import {
     WEB_EXPLORER_PENDING_URL_KEY,
     WEB_EXPLORER_EVENT_OPEN_URL,
-    normalizeBrowserUrl
+    normalizeBrowserUrl,
+    formatBytesHuman,
+    getCapturePreviewKind
 } from '../utils/webExplorerUtils';
-
-import { getStoredUser } from '../utils/auth';
 
 const MAX_INNER_TABS = 6;
 const MAX_HISTORY_ENTRIES = 16;
+const MAX_SCREEN_CAPTURES = 12;
 
 const PRESET_BOOKMARKS = [
     { id: 'preset-sipe-saas', title: 'SIPE SaaS (Facturación)', url: 'https://sys.sipesv.com', category: 'Interno' },
@@ -47,6 +50,22 @@ const getDomainLabel = (url) => {
     } catch {
         return url.slice(0, 26);
     }
+};
+
+const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
+    reader.readAsDataURL(blob);
+});
+
+const triggerBrowserSave = (blobUrl, filename) => {
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename || 'descarga';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
 };
 
 export default function ExploradorWeb() {
@@ -116,11 +135,54 @@ export default function ExploradorWeb() {
     const [reloadSeedMap, setReloadSeedMap] = useState({});
     const [copiedUrl, setCopiedUrl] = useState(false);
 
+    // Captura de descargas (Pantalla y Servidor)
+    const [showDownloadsPanel, setShowDownloadsPanel] = useState(false);
+    const [downloadsTab, setDownloadsTab] = useState('screen'); // 'screen' | 'server'
+    const [captureMode, setCaptureMode] = useState('both'); // 'screen' | 'server' | 'both'
+    const [captureUrlInput, setCaptureUrlInput] = useState('');
+    const [isCapturing, setIsCapturing] = useState(false);
+    const [isDraggingFile, setIsDraggingFile] = useState(false);
+    const [screenCaptures, setScreenCaptures] = useState([]);
+    const [serverDownloads, setServerDownloads] = useState([]);
+    const [loadingServerDownloads, setLoadingServerDownloads] = useState(false);
+
+    // Visor en pantalla
+    const [viewerItem, setViewerItem] = useState(null);
+    const [viewerState, setViewerState] = useState({ loading: false, kind: 'binary', text: '', sheets: [], activeSheet: 0, error: null });
+
     // Modal para guardar marcador
     const [bookmarkModalOpen, setBookmarkModalOpen] = useState(false);
     const [bookmarkForm, setBookmarkForm] = useState({ title: '', url: '', category: 'Mis sitios' });
 
     const mountedProbeUrlsRef = useRef(new Set());
+    const createdObjectUrlsRef = useRef(new Set());
+    const fileInputRef = useRef(null);
+
+    useEffect(() => {
+        const urlsRef = createdObjectUrlsRef.current;
+        return () => {
+            for (const u of urlsRef) {
+                try { URL.revokeObjectURL(u); } catch { /* noop */ }
+            }
+            urlsRef.clear();
+        };
+    }, []);
+
+    const fetchServerDownloads = useCallback(async () => {
+        setLoadingServerDownloads(true);
+        try {
+            const res = await api.get('/web-explorer/downloads');
+            setServerDownloads(Array.isArray(res?.data?.items) ? res.data.items : []);
+        } catch {
+            /* fallo silencioso en carga inicial */
+        } finally {
+            setLoadingServerDownloads(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        fetchServerDownloads();
+    }, [fetchServerDownloads]);
 
     useEffect(() => {
         setAddressInput(activeTab?.url || '');
@@ -154,6 +216,10 @@ export default function ExploradorWeb() {
                 [url]: {
                     status: 'ready',
                     embeddable: Boolean(data.embeddable),
+                    isDownloadable: Boolean(data.isDownloadable),
+                    suggestedFileName: data.suggestedFileName || null,
+                    contentLength: data.contentLength || null,
+                    contentType: data.contentType || null,
                     finalUrl: data.finalUrl || url,
                     blockReason: data.blockReason || null,
                     probeWarning: data.probeWarning || null,
@@ -162,7 +228,7 @@ export default function ExploradorWeb() {
                     forceIframe: forceIframe || Boolean(prev[url]?.forceIframe)
                 }
             }));
-            if (data.embeddable || forceIframe) {
+            if (!data.isDownloadable && (data.embeddable || forceIframe)) {
                 setIframeLoadingMap((prev) => ({ ...prev, [url]: true }));
                 setTimeout(() => {
                     setIframeLoadingMap((prev) => ({ ...prev, [url]: false }));
@@ -177,6 +243,7 @@ export default function ExploradorWeb() {
                     [url]: {
                         status: 'blocked_policy',
                         embeddable: false,
+                        isDownloadable: false,
                         finalUrl: url,
                         blockReason: msg,
                         forceIframe: false
@@ -189,6 +256,7 @@ export default function ExploradorWeb() {
                 [url]: {
                     status: 'ready',
                     embeddable: true,
+                    isDownloadable: false,
                     finalUrl: url,
                     probeWarning: 'Verificación previa omitida; intentando carga directa en navegador.',
                     forceIframe: true
@@ -197,13 +265,278 @@ export default function ExploradorWeb() {
         }
     }, []);
 
-    // Verificar URLs restauradas al montar
     useEffect(() => {
         if (activeTab?.url && !mountedProbeUrlsRef.current.has(activeTab.url)) {
             mountedProbeUrlsRef.current.add(activeTab.url);
             probeUrl(activeTab.url);
         }
     }, [activeTab?.url, probeUrl]);
+
+    const registerObjectUrl = useCallback((blob) => {
+        const objUrl = URL.createObjectURL(blob);
+        createdObjectUrlsRef.current.add(objUrl);
+        return objUrl;
+    }, []);
+
+    const openBlobInViewer = useCallback(async ({ filename, mimeType, sizeBytes, blob, objectUrl, sourceUrl = '', serverItem = null }) => {
+        const kind = getCapturePreviewKind(filename, mimeType);
+        const resolvedUrl = objectUrl || registerObjectUrl(blob);
+
+        setViewerItem({
+            filename,
+            mimeType,
+            sizeBytes: sizeBytes || blob?.size || 0,
+            objectUrl: resolvedUrl,
+            blob,
+            sourceUrl,
+            serverId: serverItem?.id || null
+        });
+        setViewerState({ loading: true, kind, text: '', sheets: [], activeSheet: 0, error: null });
+
+        try {
+            if (kind === 'text') {
+                const rawText = await blob.text();
+                let formatted = rawText;
+                if (filename.toLowerCase().endsWith('.json') || mimeType.includes('json')) {
+                    try {
+                        formatted = JSON.stringify(JSON.parse(rawText), null, 2);
+                    } catch {
+                        /* dejar texto plano */
+                    }
+                }
+                setViewerState({ loading: false, kind, text: formatted.slice(0, 200000), sheets: [], activeSheet: 0, error: null });
+            } else if (kind === 'spreadsheet') {
+                const XLSX = await import('xlsx');
+                const arrBuf = await blob.arrayBuffer();
+                const wb = XLSX.read(arrBuf, { type: 'array' });
+                const sheets = wb.SheetNames.map((name) => {
+                    const sheet = wb.Sheets[name];
+                    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false }).slice(0, 250);
+                    return { name, rows };
+                });
+                setViewerState({ loading: false, kind, text: '', sheets, activeSheet: 0, error: null });
+            } else {
+                setViewerState({ loading: false, kind, text: '', sheets: [], activeSheet: 0, error: null });
+            }
+        } catch (err) {
+            setViewerState({ loading: false, kind: 'binary', text: '', sheets: [], activeSheet: 0, error: err?.message || 'No se pudo previsualizar este archivo.' });
+        }
+    }, [registerObjectUrl]);
+
+    const addScreenCaptureEntry = useCallback(({ filename, mimeType, sizeBytes, blob, sourceUrl = '', serverId = null }) => {
+        const objectUrl = registerObjectUrl(blob);
+        const entry = {
+            id: `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            filename,
+            mimeType,
+            sizeBytes: sizeBytes || blob.size,
+            blob,
+            objectUrl,
+            sourceUrl,
+            serverId,
+            capturedAt: new Date().toISOString()
+        };
+        setScreenCaptures((prev) => [entry, ...prev].slice(0, MAX_SCREEN_CAPTURES));
+        return entry;
+    }, [registerObjectUrl]);
+
+    const handleCaptureFromUrl = async (rawTargetUrl, mode = captureMode) => {
+        const parsed = normalizeBrowserUrl(rawTargetUrl || captureUrlInput || activeTab?.url);
+        if (!parsed.ok) {
+            addToast(parsed.error, 'warning');
+            return;
+        }
+        const targetUrl = parsed.url;
+        setIsCapturing(true);
+
+        try {
+            if (mode === 'screen') {
+                const res = await api.post(
+                    '/web-explorer/downloads/capture-url',
+                    { url: targetUrl, mode: 'screen' },
+                    { responseType: 'blob' }
+                );
+                const hdrName = res.headers?.['x-captured-filename'];
+                const filename = hdrName ? decodeURIComponent(hdrName) : getDomainLabel(targetUrl);
+                const mimeType = res.headers?.['x-captured-mime'] || res.data?.type || 'application/octet-stream';
+                const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: mimeType });
+                const entry = addScreenCaptureEntry({ filename, mimeType, sizeBytes: blob.size, blob, sourceUrl: targetUrl });
+                setDownloadsTab('screen');
+                setShowDownloadsPanel(true);
+                addToast(`Capturado en pantalla: ${entry.filename}`, 'success');
+                openBlobInViewer(entry);
+            } else {
+                const res = await api.post('/web-explorer/downloads/capture-url', { url: targetUrl, mode });
+                const item = res?.data?.item;
+                await fetchServerDownloads();
+                setShowDownloadsPanel(true);
+                setDownloadsTab(mode === 'both' ? 'screen' : 'server');
+
+                if (mode === 'both' && item) {
+                    const fileRes = await api.get(`/web-explorer/downloads/${item.id}/file`, { responseType: 'blob' });
+                    const blob = fileRes.data instanceof Blob ? fileRes.data : new Blob([fileRes.data], { type: item.mime_type });
+                    const entry = addScreenCaptureEntry({
+                        filename: item.original_filename,
+                        mimeType: item.mime_type,
+                        sizeBytes: item.size_bytes,
+                        blob,
+                        sourceUrl: item.source_url,
+                        serverId: item.id
+                    });
+                    addToast(`Guardado en servidor y pantalla: ${item.original_filename}`, 'success');
+                    openBlobInViewer({ ...entry, serverItem: item });
+                } else if (item) {
+                    addToast(`Guardado en el servidor: ${item.original_filename}`, 'success');
+                }
+            }
+            setCaptureUrlInput('');
+        } catch (err) {
+            let errMsg = err?.response?.data?.message || 'Error al capturar la descarga.';
+            if (err?.response?.data instanceof Blob) {
+                try {
+                    const txt = await err.response.data.text();
+                    const parsedErr = JSON.parse(txt);
+                    if (parsedErr?.message) errMsg = parsedErr.message;
+                } catch {
+                    /* ignore */
+                }
+            }
+            addToast(errMsg, 'error');
+        } finally {
+            setIsCapturing(false);
+        }
+    };
+
+    const handleCaptureLocalFiles = useCallback(async (fileList, mode = captureMode) => {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        setIsCapturing(true);
+        try {
+            for (const file of files) {
+                if (file.size > 15 * 1024 * 1024) {
+                    addToast(`"${file.name}" supera el máximo de 15 MB.`, 'warning');
+                    continue;
+                }
+
+                let serverItem = null;
+                if (mode === 'server' || mode === 'both') {
+                    const base64Data = await blobToBase64(file);
+                    const uploadRes = await api.post('/web-explorer/downloads/upload', {
+                        filename: file.name,
+                        mimeType: file.type || 'application/octet-stream',
+                        base64Data,
+                        sourceUrl: activeTab?.url || null
+                    });
+                    serverItem = uploadRes?.data?.item || null;
+                }
+
+                if (mode === 'screen' || mode === 'both') {
+                    const entry = addScreenCaptureEntry({
+                        filename: serverItem?.original_filename || file.name,
+                        mimeType: serverItem?.mime_type || file.type || 'application/octet-stream',
+                        sizeBytes: file.size,
+                        blob: file,
+                        sourceUrl: activeTab?.url || '',
+                        serverId: serverItem?.id || null
+                    });
+                    setDownloadsTab('screen');
+                    if (files.length === 1) {
+                        openBlobInViewer({ ...entry, serverItem });
+                    }
+                } else {
+                    setDownloadsTab('server');
+                }
+            }
+
+            if (mode === 'server' || mode === 'both') {
+                await fetchServerDownloads();
+            }
+            setShowDownloadsPanel(true);
+            addToast(
+                mode === 'screen'
+                    ? `${files.length} archivo(s) capturado(s) en pantalla`
+                    : mode === 'server'
+                        ? `${files.length} archivo(s) guardado(s) en el servidor`
+                        : `${files.length} archivo(s) capturado(s) en pantalla y servidor`,
+                'success'
+            );
+        } catch (err) {
+            addToast(err?.response?.data?.message || err?.message || 'Error al procesar archivo.', 'error');
+        } finally {
+            setIsCapturing(false);
+        }
+    }, [activeTab?.url, addScreenCaptureEntry, addToast, captureMode, fetchServerDownloads, openBlobInViewer]);
+
+    const handlePromoteScreenToServer = async (entry) => {
+        if (!entry?.blob) return;
+        setIsCapturing(true);
+        try {
+            const base64Data = await blobToBase64(entry.blob);
+            const res = await api.post('/web-explorer/downloads/upload', {
+                filename: entry.filename,
+                mimeType: entry.mimeType,
+                base64Data,
+                sourceUrl: entry.sourceUrl || null
+            });
+            const saved = res?.data?.item;
+            setScreenCaptures((prev) => prev.map((sc) => (
+                (sc.id === entry.id || sc.objectUrl === entry.objectUrl) ? { ...sc, serverId: saved?.id || true } : sc
+            )));
+            setViewerItem((prev) => (prev && prev.objectUrl === entry.objectUrl ? { ...prev, serverId: saved?.id || true } : prev));
+            await fetchServerDownloads();
+            addToast(`"${entry.filename}" guardado en el servidor`, 'success');
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudo guardar en el servidor.', 'error');
+        } finally {
+            setIsCapturing(false);
+        }
+    };
+
+    const handleOpenServerItemInScreen = async (item, { forceDownload = false } = {}) => {
+        try {
+            const res = await api.get(`/web-explorer/downloads/${item.id}/file`, {
+                params: forceDownload ? { download: '1' } : undefined,
+                responseType: 'blob'
+            });
+            const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: item.mime_type });
+            const objUrl = registerObjectUrl(blob);
+            if (forceDownload) {
+                triggerBrowserSave(objUrl, item.original_filename);
+                return;
+            }
+            openBlobInViewer({
+                filename: item.original_filename,
+                mimeType: item.mime_type,
+                sizeBytes: item.size_bytes,
+                blob,
+                objectUrl: objUrl,
+                sourceUrl: item.source_url,
+                serverItem: item
+            });
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudo abrir el archivo del servidor.', 'error');
+        }
+    };
+
+    const handleDeleteServerDownload = async (item) => {
+        const ok = await confirm(`¿Eliminar "${item.original_filename}" del servidor?`, { variant: 'danger' });
+        if (!ok) return;
+        try {
+            await api.delete(`/web-explorer/downloads/${item.id}`);
+            setServerDownloads((prev) => prev.filter((d) => d.id !== item.id));
+            addToast('Archivo eliminado del servidor', 'info');
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudo eliminar el archivo.', 'error');
+        }
+    };
+
+    const handleRemoveScreenCapture = (entry) => {
+        if (entry?.objectUrl) {
+            try { URL.revokeObjectURL(entry.objectUrl); } catch { /* noop */ }
+            createdObjectUrlsRef.current.delete(entry.objectUrl);
+        }
+        setScreenCaptures((prev) => prev.filter((sc) => sc.id !== entry.id));
+    };
 
     const navigateTabTo = useCallback((rawInput, { titleHint = '', newInnerTab = false } = {}) => {
         const parsed = normalizeBrowserUrl(rawInput);
@@ -244,7 +577,6 @@ export default function ExploradorWeb() {
         probeUrl(targetUrl);
     }, [activeTab?.id, addToast, innerTabs.length, probeUrl]);
 
-    // Soportar apertura directa desde SplitScreenPicker (sessionStorage o CustomEvent)
     useEffect(() => {
         try {
             const pendingUrl = sessionStorage.getItem(WEB_EXPLORER_PENDING_URL_KEY);
@@ -425,10 +757,29 @@ export default function ExploradorWeb() {
     const canGoForward = Boolean(activeTab && activeTab.historyIndex < (activeTab.history?.length || 1) - 1);
     const zoomPct = activeTab?.zoom || 100;
     const zoomScale = zoomPct / 100;
-    const showIframe = Boolean(currentUrl && probe && (probe.embeddable || probe.forceIframe) && probe.status !== 'blocked_policy');
+    const showDownloadPrompt = Boolean(currentUrl && probe && probe.isDownloadable && !probe.forceIframe && probe.status !== 'blocked_policy');
+    const showIframe = Boolean(currentUrl && probe && !showDownloadPrompt && (probe.embeddable || probe.forceIframe) && probe.status !== 'blocked_policy');
+    const totalCapturedCount = screenCaptures.length + serverDownloads.length;
+
+    const renderFileKindIcon = (filename, mimeType) => {
+        const kind = getCapturePreviewKind(filename, mimeType);
+        if (kind === 'spreadsheet') return <FileSpreadsheet size={15} color="#10b981" />;
+        if (kind === 'pdf' || kind === 'text') return <FileText size={15} color="#3b82f6" />;
+        return <File size={15} color="var(--text-muted)" />;
+    };
 
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', height: 'calc(100vh - 142px)', minHeight: '500px' }}>
+        <div
+            onPaste={(e) => {
+                if (!showDownloadsPanel) return;
+                const pastedFiles = e.clipboardData?.files;
+                if (pastedFiles && pastedFiles.length > 0) {
+                    e.preventDefault();
+                    handleCaptureLocalFiles(pastedFiles, captureMode);
+                }
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', height: 'calc(100vh - 142px)', minHeight: '500px' }}
+        >
             {/* Header compacto */}
             <div className="page-header" style={{ marginBottom: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -436,11 +787,21 @@ export default function ExploradorWeb() {
                     <div>
                         <h1 style={{ fontSize: '1.15rem', margin: 0, lineHeight: 1.2 }}>Explorador Web Externo</h1>
                         <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                            Consulta sitios y portales externos junto a tu trabajo sin salir de SIPE Admin
+                            Navega portales externos y captura descargas directo a la pantalla o al servidor
                         </span>
                     </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <button
+                        type="button"
+                        onClick={() => setShowDownloadsPanel((prev) => !prev)}
+                        className={showDownloadsPanel ? 'btn-primary' : 'btn-secondary'}
+                        style={{ height: '34px', padding: '0 0.75rem', fontSize: '0.78rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                        title="Capturar descargas por URL o archivo local hacia la pantalla o el servidor"
+                    >
+                        <Download size={14} />
+                        <span>Descargas ({totalCapturedCount})</span>
+                    </button>
                     <button
                         type="button"
                         onClick={openSaveBookmarkModal}
@@ -565,7 +926,7 @@ export default function ExploradorWeb() {
                             type="text"
                             value={addressInput}
                             onChange={(e) => setAddressInput(e.target.value)}
-                            placeholder="Escribe una dirección web (ej. dgehm.gob.sv o https://...)"
+                            placeholder="Escribe una dirección web o link de descarga (ej. dgehm.gob.sv)"
                             style={{
                                 width: '100%',
                                 height: '34px',
@@ -617,6 +978,17 @@ export default function ExploradorWeb() {
                         <>
                             <button
                                 type="button"
+                                disabled={isCapturing}
+                                onClick={() => handleCaptureFromUrl(currentUrl, captureMode)}
+                                className="btn-secondary"
+                                style={{ height: '34px', padding: '0 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                title="Capturar esta URL/archivo para la pantalla o el servidor"
+                            >
+                                <Download size={14} />
+                                <span>Capturar URL</span>
+                            </button>
+                            <button
+                                type="button"
                                 onClick={() => openInDockedWindow(currentUrl)}
                                 className="btn-secondary"
                                 style={{ height: '34px', padding: '0 0.65rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
@@ -639,12 +1011,321 @@ export default function ExploradorWeb() {
                 </div>
             </div>
 
+            {/* Panel de Captura de Descargas (Para Pantalla o Servidor) */}
+            {showDownloadsPanel && (
+                <div
+                    className="card glass"
+                    onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(true);
+                    }}
+                    onDragLeave={() => setIsDraggingFile(false)}
+                    onDrop={(e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(false);
+                        if (e.dataTransfer?.files?.length) {
+                            handleCaptureLocalFiles(e.dataTransfer.files, captureMode);
+                        }
+                    }}
+                    style={{
+                        padding: '0.65rem 0.85rem',
+                        border: isDraggingFile ? '2px dashed var(--primary)' : '1px solid rgba(59,130,246,0.35)',
+                        background: isDraggingFile ? 'rgba(59,130,246,0.08)' : undefined,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.55rem',
+                        maxHeight: '295px',
+                        overflowY: 'auto'
+                    }}
+                >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase' }}>
+                                Capturar hacia:
+                            </span>
+                            {[
+                                { id: 'screen', label: 'Solo Pantalla', icon: Monitor },
+                                { id: 'server', label: 'Servidor', icon: Server },
+                                { id: 'both', label: 'Pantalla + Servidor', icon: Download }
+                            ].map((opt) => {
+                                const IconOpt = opt.icon;
+                                const active = captureMode === opt.id;
+                                return (
+                                    <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => setCaptureMode(opt.id)}
+                                        style={{
+                                            height: '28px',
+                                            padding: '0 0.55rem',
+                                            borderRadius: '5px',
+                                            border: `1px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
+                                            background: active ? 'var(--primary)' : 'var(--bg-color)',
+                                            color: active ? '#fff' : 'var(--text-color)',
+                                            fontSize: '0.72rem',
+                                            fontWeight: 600,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '0.3rem',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        <IconOpt size={12} />
+                                        <span>{opt.label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                            <button
+                                type="button"
+                                onClick={() => setDownloadsTab('screen')}
+                                className={downloadsTab === 'screen' ? 'btn-primary' : 'btn-secondary'}
+                                style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem' }}
+                            >
+                                En Pantalla ({screenCaptures.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setDownloadsTab('server');
+                                    fetchServerDownloads();
+                                }}
+                                className={downloadsTab === 'server' ? 'btn-primary' : 'btn-secondary'}
+                                style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem' }}
+                            >
+                                Guardadas en Servidor ({serverDownloads.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setShowDownloadsPanel(false)}
+                                className="btn-secondary"
+                                style={{ height: '28px', width: '28px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                                title="Ocultar panel de descargas"
+                            >
+                                <X size={13} />
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Captura por URL o Archivo (drag & drop / Ctrl+V / file picker) */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                handleCaptureFromUrl(captureUrlInput, captureMode);
+                            }}
+                            style={{ flex: '1 1 240px', display: 'flex', gap: '0.35rem' }}
+                        >
+                            <input
+                                type="text"
+                                value={captureUrlInput}
+                                onChange={(e) => setCaptureUrlInput(e.target.value)}
+                                placeholder="Pega enlace directo de descarga (PDF, Excel, CSV, XML, ZIP)..."
+                                style={{
+                                    flex: 1,
+                                    height: '32px',
+                                    padding: '0 0.6rem',
+                                    fontSize: '0.78rem',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--border)',
+                                    background: 'var(--bg-color)',
+                                    color: 'var(--text-color)'
+                                }}
+                            />
+                            <button
+                                type="submit"
+                                disabled={isCapturing}
+                                className="btn-primary"
+                                style={{ height: '32px', padding: '0 0.75rem', fontSize: '0.76rem', fontWeight: 600 }}
+                            >
+                                {isCapturing ? 'Capturando...' : 'Capturar enlace'}
+                            </button>
+                        </form>
+
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            multiple
+                            style={{ display: 'none' }}
+                            onChange={(e) => {
+                                if (e.target.files?.length) {
+                                    handleCaptureLocalFiles(e.target.files, captureMode);
+                                    e.target.value = '';
+                                }
+                            }}
+                        />
+                        <button
+                            type="button"
+                            disabled={isCapturing}
+                            onClick={() => fileInputRef.current?.click()}
+                            className="btn-secondary"
+                            style={{ height: '32px', padding: '0 0.7rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                            title="También puedes arrastrar aquí un archivo descargado o presionar Ctrl+V"
+                        >
+                            <Upload size={13} />
+                            <span>Subir / Arrastrar descarga</span>
+                        </button>
+                    </div>
+
+                    {/* Lista según pestaña activa */}
+                    {downloadsTab === 'screen' ? (
+                        screenCaptures.length === 0 ? (
+                            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.35rem 0' }}>
+                                No hay archivos capturados en pantalla todavía. Captura un enlace o arrastra aquí un PDF/Excel/CSV descargado (máx. 15 MB).
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                {screenCaptures.map((sc) => (
+                                    <div
+                                        key={sc.id}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '0.5rem',
+                                            flexWrap: 'wrap',
+                                            padding: '0.35rem 0.55rem',
+                                            borderRadius: '6px',
+                                            border: '1px solid var(--border)',
+                                            background: 'var(--bg-color)'
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0, flex: '1 1 200px' }}>
+                                            {renderFileKindIcon(sc.filename, sc.mimeType)}
+                                            <div style={{ minWidth: 0 }}>
+                                                <div style={{ fontSize: '0.78rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    {sc.filename}
+                                                </div>
+                                                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                                    {formatBytesHuman(sc.sizeBytes)} · {sc.serverId ? 'En pantalla y servidor' : 'Temporal en pantalla'}
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => openBlobInViewer(sc)}
+                                                className="btn-primary"
+                                                style={{ height: '28px', padding: '0 0.55rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                            >
+                                                <Eye size={12} />
+                                                <span>Ver en pantalla</span>
+                                            </button>
+                                            {!sc.serverId && (
+                                                <button
+                                                    type="button"
+                                                    disabled={isCapturing}
+                                                    onClick={() => handlePromoteScreenToServer(sc)}
+                                                    className="btn-secondary"
+                                                    style={{ height: '28px', padding: '0 0.55rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                                >
+                                                    <Server size={12} />
+                                                    <span>Guardar en servidor</span>
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => triggerBrowserSave(sc.objectUrl, sc.filename)}
+                                                className="btn-secondary"
+                                                style={{ height: '28px', padding: '0 0.5rem', fontSize: '0.72rem' }}
+                                                title="Descargar copia a tu computadora"
+                                            >
+                                                <Download size={12} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRemoveScreenCapture(sc)}
+                                                className="btn-secondary"
+                                                style={{ height: '28px', padding: '0 0.45rem', color: 'var(--danger, #ef4444)' }}
+                                                title="Quitar de la pantalla"
+                                            >
+                                                <X size={12} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )
+                    ) : loadingServerDownloads ? (
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.35rem 0' }}>
+                            Cargando descargas guardadas en el servidor...
+                        </div>
+                    ) : serverDownloads.length === 0 ? (
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.35rem 0' }}>
+                            No tienes descargas almacenadas en el servidor aún.
+                        </div>
+                    ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                            {serverDownloads.map((item) => (
+                                <div
+                                    key={item.id}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '0.5rem',
+                                        flexWrap: 'wrap',
+                                        padding: '0.35rem 0.55rem',
+                                        borderRadius: '6px',
+                                        border: '1px solid var(--border)',
+                                        background: 'var(--bg-color)'
+                                    }}
+                                >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0, flex: '1 1 200px' }}>
+                                        {renderFileKindIcon(item.original_filename, item.mime_type)}
+                                        <div style={{ minWidth: 0 }}>
+                                            <div style={{ fontSize: '0.78rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                {item.original_filename}
+                                            </div>
+                                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                                {formatBytesHuman(item.size_bytes)} · {item.source_url ? getDomainLabel(item.source_url) : 'Subido local'} · {new Date(item.created_at).toLocaleString()}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenServerItemInScreen(item)}
+                                            className="btn-primary"
+                                            style={{ height: '28px', padding: '0 0.55rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                        >
+                                            <Eye size={12} />
+                                            <span>Ver en pantalla</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenServerItemInScreen(item, { forceDownload: true })}
+                                            className="btn-secondary"
+                                            style={{ height: '28px', padding: '0 0.5rem', fontSize: '0.72rem' }}
+                                            title="Descargar copia desde el servidor"
+                                        >
+                                            <Download size={12} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteServerDownload(item)}
+                                            className="btn-secondary"
+                                            style={{ height: '28px', padding: '0 0.45rem', color: 'var(--danger, #ef4444)' }}
+                                            title="Eliminar archivo del servidor"
+                                        >
+                                            <Trash2 size={12} />
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+
             {/* Área principal de contenido */}
             <div
                 className="card glass"
                 style={{
                     flex: 1,
-                    minHeight: '360px',
+                    minHeight: '320px',
                     padding: 0,
                     overflow: 'hidden',
                     display: 'flex',
@@ -774,6 +1455,56 @@ export default function ExploradorWeb() {
                         <RotateCw size={22} className="spin" />
                         <span style={{ fontSize: '0.85rem' }}>Verificando compatibilidad de {getDomainLabel(currentUrl)}...</span>
                     </div>
+                ) : showDownloadPrompt ? (
+                    <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem' }}>
+                        <div style={{ maxWidth: '540px', width: '100%', padding: '1.25rem', borderRadius: '10px', border: '1px solid rgba(16,185,129,0.35)', background: 'var(--bg-active, rgba(16,185,129,0.06))', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                                <Download size={24} color="#10b981" />
+                                <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>Archivo / Descarga Detectada</div>
+                                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                                        {probe.suggestedFileName || getDomainLabel(currentUrl)}
+                                        {probe.contentLength ? ` · ${formatBytesHuman(probe.contentLength)}` : ''}
+                                    </div>
+                                </div>
+                            </div>
+                            <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.45 }}>
+                                Elige si deseas capturar este archivo para verlo directamente en la pantalla de SIPE Admin o almacenarlo en el servidor para acceso futuro.
+                            </p>
+                            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                <button
+                                    type="button"
+                                    disabled={isCapturing}
+                                    onClick={() => handleCaptureFromUrl(probe.finalUrl || currentUrl, 'screen')}
+                                    className="btn-primary"
+                                    style={{ height: '36px', padding: '0 0.85rem', fontSize: '0.8rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                                >
+                                    <Monitor size={14} />
+                                    <span>Ver en Pantalla</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isCapturing}
+                                    onClick={() => handleCaptureFromUrl(probe.finalUrl || currentUrl, 'server')}
+                                    className="btn-secondary"
+                                    style={{ height: '36px', padding: '0 0.85rem', fontSize: '0.8rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                                >
+                                    <Server size={14} />
+                                    <span>Guardar en Servidor</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isCapturing}
+                                    onClick={() => handleCaptureFromUrl(probe.finalUrl || currentUrl, 'both')}
+                                    className="btn-secondary"
+                                    style={{ height: '36px', padding: '0 0.85rem', fontSize: '0.8rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                                >
+                                    <Download size={14} />
+                                    <span>Ambos (Pantalla + Servidor)</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 ) : showIframe ? (
                     <>
                         {(iframeLoadingMap[currentUrl] || probe.probeWarning) && (
@@ -854,6 +1585,15 @@ export default function ExploradorWeb() {
                                     <ExternalLink size={14} />
                                     <span>Nueva Pestaña</span>
                                 </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowDownloadsPanel(true)}
+                                    className="btn-secondary"
+                                    style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                                >
+                                    <Upload size={14} />
+                                    <span>Capturar descarga</span>
+                                </button>
                                 {probe.status !== 'blocked_policy' && (
                                     <button
                                         type="button"
@@ -872,6 +1612,114 @@ export default function ExploradorWeb() {
                     </div>
                 )}
             </div>
+
+            {/* Visor en pantalla para descargas capturadas */}
+            <Modal
+                isOpen={Boolean(viewerItem)}
+                onClose={() => setViewerItem(null)}
+                title={viewerItem ? `Vista Previa: ${viewerItem.filename}` : 'Vista Previa'}
+                size="xl"
+            >
+                {viewerItem && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                            <span>
+                                {viewerItem.mimeType} · {formatBytesHuman(viewerItem.sizeBytes)}
+                                {viewerItem.serverId ? ' · Guardado en servidor' : ' · Solo en pantalla'}
+                            </span>
+                            <div style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                {!viewerItem.serverId && viewerItem.blob && (
+                                    <button
+                                        type="button"
+                                        disabled={isCapturing}
+                                        onClick={() => handlePromoteScreenToServer(viewerItem)}
+                                        className="btn-secondary"
+                                        style={{ height: '32px', padding: '0 0.75rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                    >
+                                        <Server size={13} />
+                                        <span>Guardar en Servidor</span>
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => triggerBrowserSave(viewerItem.objectUrl, viewerItem.filename)}
+                                    className="btn-primary"
+                                    style={{ height: '32px', padding: '0 0.8rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                >
+                                    <Download size={13} />
+                                    <span>Descargar copia</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {viewerState.loading ? (
+                            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>Cargando vista previa...</div>
+                        ) : viewerState.kind === 'pdf' ? (
+                            <iframe
+                                title={viewerItem.filename}
+                                src={viewerItem.objectUrl}
+                                style={{ width: '100%', height: '68vh', border: '1px solid var(--border)', borderRadius: '6px', background: '#fff' }}
+                            />
+                        ) : viewerState.kind === 'image' ? (
+                            <div style={{ display: 'flex', justifyContent: 'center', background: 'rgba(0,0,0,0.2)', borderRadius: '6px', padding: '0.5rem' }}>
+                                <img src={viewerItem.objectUrl} alt={viewerItem.filename} style={{ maxWidth: '100%', maxHeight: '68vh', objectFit: 'contain' }} />
+                            </div>
+                        ) : viewerState.kind === 'spreadsheet' && viewerState.sheets.length > 0 ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                {viewerState.sheets.length > 1 && (
+                                    <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                        {viewerState.sheets.map((sh, idx) => (
+                                            <button
+                                                key={sh.name}
+                                                type="button"
+                                                onClick={() => setViewerState((prev) => ({ ...prev, activeSheet: idx }))}
+                                                className={viewerState.activeSheet === idx ? 'btn-primary' : 'btn-secondary'}
+                                                style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.74rem' }}
+                                            >
+                                                {sh.name}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                <div className="table-responsive" style={{ maxHeight: '62vh' }}>
+                                    <table style={{ width: '100%', minWidth: '800px', borderCollapse: 'collapse' }}>
+                                        <tbody>
+                                            {(viewerState.sheets[viewerState.activeSheet]?.rows || []).map((row, rIdx) => (
+                                                <tr key={rIdx} style={{ borderBottom: '1px solid var(--border)', fontWeight: rIdx === 0 ? 700 : 400, background: rIdx === 0 ? 'var(--bg-active)' : undefined }}>
+                                                    {row.map((cell, cIdx) => (
+                                                        <td key={cIdx} style={{ padding: '0.4rem 0.5rem', fontSize: '0.78rem' }}>
+                                                            {cell ?? ''}
+                                                        </td>
+                                                    ))}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        ) : viewerState.kind === 'text' ? (
+                            <pre style={{
+                                maxHeight: '66vh',
+                                overflow: 'auto',
+                                padding: '0.85rem',
+                                margin: 0,
+                                borderRadius: '6px',
+                                border: '1px solid var(--border)',
+                                background: 'var(--bg-color)',
+                                fontSize: '0.78rem',
+                                whiteSpace: 'pre-wrap',
+                                wordBreak: 'break-word'
+                            }}>
+                                {viewerState.text}
+                            </pre>
+                        ) : (
+                            <div style={{ padding: '1.5rem', textAlign: 'center', border: '1px dashed var(--border)', borderRadius: '8px', fontSize: '0.85rem' }}>
+                                {viewerState.error || 'Este formato binario no tiene visor directo; puedes almacenarlo en el servidor o descargar una copia a tu computadora.'}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </Modal>
 
             <Modal
                 isOpen={bookmarkModalOpen}

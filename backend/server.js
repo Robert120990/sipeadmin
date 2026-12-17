@@ -97,6 +97,7 @@ const largePayloadPrefixes = [
     '/api/conciliacion/parse-extracto',
     '/api/conciliacion/crear-masivo-y-aplicar',
     '/api/tickets',
+    '/api/web-explorer',
     '/api/operaciones/recordatorios',
     '/api/tasks'
 ];

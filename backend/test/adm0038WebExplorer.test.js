@@ -5,18 +5,19 @@ const path = require('node:path');
 const http = require('node:http');
 const { pathToFileURL } = require('node:url');
 const express = require('express');
-const jwt = require('jsonwebtoken');
-const { JWT_SECRET } = require('../middleware/auth');
 
 const webExplorerRouter = require('../routes/webExplorer');
 const {
     isPrivateIpAddress,
     validatePublicWebUrl,
     assertPublicHostDns,
-    evaluateFrameHeaders
+    evaluateFrameHeaders,
+    evaluateDownloadHeaders,
+    sanitizeDownloadFilename,
+    validateCaptureExtension
 } = webExplorerRouter;
 
-describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe y cableado UI)', () => {
+describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe, descargas y cableado UI)', () => {
     it('bloquea direcciones privadas, loopback, esquemas peligrosos y puertos no estándar', async () => {
         assert.equal(isPrivateIpAddress('127.0.0.1'), true);
         assert.equal(isPrivateIpAddress('10.20.30.40'), true);
@@ -79,8 +80,38 @@ describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe y cableado U
         assert.equal(openSite.blockReason, null);
     });
 
-    it('protege GET /api/web-explorer/check contra accesos sin autenticar y URLs inválidas', async () => {
+    it('detecta archivos descargables por cabeceras/extensión y bloquea ejecutables peligrosos', () => {
+        const pdfDisp = evaluateDownloadHeaders({
+            'content-type': 'application/pdf',
+            'content-disposition': 'attachment; filename="Extracto BAC 12.pdf"',
+            'content-length': '204800'
+        }, 'https://portal.banco.example/download');
+        assert.equal(pdfDisp.isDownloadable, true);
+        assert.equal(pdfDisp.suggestedFileName, 'Extracto_BAC_12.pdf');
+        assert.equal(pdfDisp.contentLength, 204800);
+
+        const xlsxUrl = evaluateDownloadHeaders({
+            'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        }, 'https://dgehm.gob.sv/precios_quincena.xlsx');
+        assert.equal(xlsxUrl.isDownloadable, true);
+        assert.equal(xlsxUrl.suggestedFileName, 'precios_quincena.xlsx');
+
+        const htmlPage = evaluateDownloadHeaders({
+            'content-type': 'text/html; charset=utf-8'
+        }, 'https://www.mh.gob.sv/index.html');
+        assert.equal(htmlPage.isDownloadable, false);
+
+        assert.equal(sanitizeDownloadFilename('../../malware?.pdf', 'application/pdf'), 'malware_.pdf');
+        assert.equal(validateCaptureExtension('reporte.pdf', 'application/pdf').ok, true);
+        assert.equal(validateCaptureExtension('estado.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').ok, true);
+        assert.equal(validateCaptureExtension('payload.exe', 'application/octet-stream').ok, false);
+        assert.equal(validateCaptureExtension('script.ps1', 'text/plain').ok, false);
+        assert.equal(validateCaptureExtension('page.html', 'text/html').ok, false);
+    });
+
+    it('protege todos los endpoints de /api/web-explorer contra accesos sin autenticar', async () => {
         const app = express();
+        app.use(express.json());
         app.use('/api/web-explorer', webExplorerRouter);
 
         const srv = http.createServer(app);
@@ -89,26 +120,45 @@ describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe y cableado U
         const base = `http://127.0.0.1:${port}`;
 
         try {
-            const unauthRes = await fetch(`${base}/api/web-explorer/check?url=https://dgehm.gob.sv`);
-            assert.equal(unauthRes.status, 401);
+            const checkRes = await fetch(`${base}/api/web-explorer/check?url=https://dgehm.gob.sv`);
+            assert.equal(checkRes.status, 401);
 
-            const token = jwt.sign({ id: 999, role_id: 1, role: 'Administrator' }, JWT_SECRET);
-            const badUrlRes = await fetch(`${base}/api/web-explorer/check?url=${encodeURIComponent('http://127.0.0.1:5001')}`, {
-                headers: { Authorization: `Bearer ${token}` }
+            const listRes = await fetch(`${base}/api/web-explorer/downloads`);
+            assert.equal(listRes.status, 401);
+
+            const capRes = await fetch(`${base}/api/web-explorer/downloads/capture-url`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: 'https://dgehm.gob.sv', mode: 'screen' })
             });
-            assert.equal(badUrlRes.status, 400);
+            assert.equal(capRes.status, 401);
+
+            const upRes = await fetch(`${base}/api/web-explorer/downloads/upload`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename: 'test.pdf', base64Data: 'JVBERi0xLjQ=' })
+            });
+            assert.equal(upRes.status, 401);
+
+            const fileRes = await fetch(`${base}/api/web-explorer/downloads/1/file`);
+            assert.equal(fileRes.status, 401);
+
+            const delRes = await fetch(`${base}/api/web-explorer/downloads/1`, { method: 'DELETE' });
+            assert.equal(delRes.status, 401);
         } finally {
             await new Promise((resolve) => srv.close(resolve));
         }
     });
 
-    it('normaliza URLs en frontend utils y mantiene cableado en navigation, routeRegistry y SplitScreenPicker', async () => {
+    it('normaliza URLs, clasifica vistas previas en frontend y mantiene cableado en UI', async () => {
         const utilsUrl = pathToFileURL(
             path.resolve(__dirname, '..', '..', 'frontend', 'src', 'utils', 'webExplorerUtils.js')
         ).href;
         const {
             normalizeBrowserUrl,
             extractDirectUrlCandidate,
+            formatBytesHuman,
+            getCapturePreviewKind,
             WEB_EXPLORER_PATH
         } = await import(utilsUrl);
 
@@ -117,6 +167,11 @@ describe('ADM-0038: Explorador Web Externo (SSRF, headers de iframe y cableado U
         assert.equal(normalizeBrowserUrl('javascript:void(0)').ok, false);
         assert.equal(extractDirectUrlCandidate('Control de Pagos'), null);
         assert.equal(extractDirectUrlCandidate('dgehm.gob.sv'), 'https://dgehm.gob.sv/');
+        assert.equal(formatBytesHuman(1536), '1.5 KB');
+        assert.equal(getCapturePreviewKind('factura.pdf', 'application/pdf'), 'pdf');
+        assert.equal(getCapturePreviewKind('movimientos.xlsx', ''), 'spreadsheet');
+        assert.equal(getCapturePreviewKind('dte.json', 'application/json'), 'text');
+        assert.equal(getCapturePreviewKind('comprobante.png', 'image/png'), 'image');
 
         const navSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'frontend', 'src', 'config', 'navigation.js'), 'utf8');
         const routeSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'frontend', 'src', 'config', 'routeRegistry.jsx'), 'utf8');

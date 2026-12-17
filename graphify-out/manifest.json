@@ -216,9 +216,9 @@
     "semantic_hash": "95bc5f979ecea73b9feb01f8bf87ee87"
   },
   "backend/server.js": {
-    "mtime": 1797542628.4702969,
-    "seen": 1797545336.1437008,
-    "ast_hash": "57e37a6aa56b6e1a4a7f4b026fe81ef1",
+    "mtime": 1797545551.6449327,
+    "seen": 1797545682.7073512,
+    "ast_hash": "63851a492acedeed1fffa6d6e3310721",
     "semantic_hash": ""
   },
   "backend/services/birthdayNotifier.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797541384.7922585,
-    "seen": 1797545336.1437008,
-    "ast_hash": "4a0bc7c7348c00c46c24e1e261899e3b",
+    "mtime": 1797545348.7192254,
+    "seen": 1797545682.7073512,
+    "ast_hash": "e73b97d6cc29fb2916e7ed31689d5c89",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -2676,27 +2676,27 @@
     "semantic_hash": ""
   },
   "backend/routes/webExplorer.js": {
-    "mtime": 1797545289.032103,
-    "seen": 1797545336.1437008,
-    "ast_hash": "0880bf9e5827995bcdd1d24457918a79",
+    "mtime": 1797545696.8835227,
+    "seen": 1797545730.6508737,
+    "ast_hash": "d29fb4fd48b5511856964a7f1b52a2d4",
     "semantic_hash": ""
   },
   "backend/test/adm0038WebExplorer.test.js": {
-    "mtime": 1797545253.2056277,
-    "seen": 1797545336.1437008,
-    "ast_hash": "46f08b7aa649cfa3d750a0d5062cdb53",
+    "mtime": 1797545645.4422555,
+    "seen": 1797545682.7073512,
+    "ast_hash": "b96cc1034554771754dac1a0997f7bdc",
     "semantic_hash": ""
   },
   "frontend/src/pages/ExploradorWeb.jsx": {
-    "mtime": 1797545293.2111814,
-    "seen": 1797545336.1437008,
-    "ast_hash": "77f06d5323c310c09f669271207de7e2",
+    "mtime": 1797545645.3039365,
+    "seen": 1797545682.7073512,
+    "ast_hash": "f17a30771aa7eee1424911f297a9cd6e",
     "semantic_hash": ""
   },
   "frontend/src/utils/webExplorerUtils.js": {
-    "mtime": 1797542707.215844,
-    "seen": 1797545336.1437008,
-    "ast_hash": "84232baaafcfdc81b25f0f8ea6fa8a36",
+    "mtime": 1797545563.1077719,
+    "seen": 1797545682.7073512,
+    "ast_hash": "70f80680a63d3902734213a9ca073836",
     "semantic_hash": ""
   }
 }
