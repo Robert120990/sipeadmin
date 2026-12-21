@@ -20,6 +20,7 @@ import {
     suggestOptimalTanker,
     calculateCompartmentSuggestion
 } from '../utils/pedidoSuggestionUtils';
+import PlanificadorPipasPanel from '../components/pedidos/PlanificadorPipasPanel';
 
 export default function PedidosCombustible() {
     const { addToast } = useToast();
@@ -1895,6 +1896,45 @@ export default function PedidosCombustible() {
         runSuggestionForTanker(pipaObj, { showToast: false });
     }, [selectedPipa, suggestActive, pipasWithCap, selectedEstacion, esCompartido, selectedEstacion2]);
 
+    const handleLoadPlannedTripIntoForm = (trip) => {
+        if (!trip) return;
+        setSuggestActive(false);
+        setEsCompartido(false);
+        setSelectedEstacion2('');
+        setComp2({ D: { val: '' }, R: { val: '' }, S: { val: '' }, I: { val: '' } });
+        setPedidoTemp({ id: null });
+        setSelectedEstacion(String(trip.stationId));
+        setFechaPedido(trip.deliveryDate || fechaServidor || todayStr());
+        if (trip.tanker?.carrier_id) {
+            setSelectedTransporte(String(trip.tanker.carrier_id));
+        }
+        if (trip.tanker?.id) {
+            setSelectedPipa(String(trip.tanker.id));
+        }
+        setComp({
+            D: { val: trip.alloc?.D || '' },
+            R: { val: trip.alloc?.R || '' },
+            S: { val: trip.alloc?.S || '' },
+            I: { val: trip.alloc?.I || '' }
+        });
+        setLastSuggestionPlan({
+            ok: true,
+            tanker: trip.tanker,
+            tankerCapacity: trip.tanker?.totalCapacity || trip.totalGallons,
+            totalGallons: trip.totalGallons,
+            totalCost: trip.estimatedCost,
+            allocE1: trip.alloc,
+            allocE2: { D: 0, R: 0, S: 0, I: 0 },
+            compartmentPlan: trip.compartmentPlan || []
+        });
+        setPrevisualizar(true);
+        setActiveTab('programados');
+        addToast(
+            `Viaje cargado: ${trip.stationName} (${trip.deliveryLabelDM} · ${numFmt(trip.totalGallons)} gln · Pipa ${trip.tanker?.code || ''})`,
+            'success'
+        );
+    };
+
     const parseNum = (val) => {
         const n = Number(val);
         return isNaN(n) ? 0 : n;
@@ -2134,6 +2174,20 @@ export default function PedidosCombustible() {
                     }}
                 >
                     <ColorIcon icon="tanker" size={17} /> Pedidos Programados & Despacho
+                </button>
+
+                <button
+                    onClick={() => setActiveTab('planificador')}
+                    className="pedidos-tab-btn"
+                    style={{
+                        background: activeTab === 'planificador' ? 'var(--primary)' : 'transparent',
+                        color: activeTab === 'planificador' ? '#fff' : 'var(--text-muted)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.45rem'
+                    }}
+                >
+                    <ColorIcon icon="sparkles" size={17} /> Planificador IA (Semana / Mes)
                 </button>
 
                 <button
@@ -2581,6 +2635,23 @@ export default function PedidosCombustible() {
                 </div>
             )}
 
+            {/* TAB 2B: PLANIFICADOR IA SEMANAL / MENSUAL DE PIPAS */}
+            {activeTab === 'planificador' && (
+                <PlanificadorPipasPanel
+                    pipasWithCap={pipasWithCap}
+                    transportistas={transportistas}
+                    portalOrders={portalOrders}
+                    preciosCombustible={preciosCombustible}
+                    initialStation={selectedEstacion || 'TODAS'}
+                    onLoadTripIntoForm={handleLoadPlannedTripIntoForm}
+                    onTripScheduled={(trip) => {
+                        if (selectedEstacion && String(selectedEstacion) === String(trip?.stationId)) {
+                            fetchOperationalData(selectedEstacion);
+                        }
+                    }}
+                />
+            )}
+
             {/* TAB 2: PEDIDOS PROGRAMADOS & DESPACHO (MATRIZ EXISTENTE) */}
             {activeTab === 'programados' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -2702,6 +2773,26 @@ export default function PedidosCombustible() {
                                 >
                                     <Sliders size={14} />
                                     <span>Precios / Tope $</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('planificador')}
+                                    className="btn-secondary"
+                                    title="Proyectar cronograma completo de pipas para 1 semana, quincena o 1 mes"
+                                    style={{
+                                        height: '36px',
+                                        padding: '0 0.65rem',
+                                        fontSize: '0.76rem',
+                                        fontWeight: 600,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.35rem',
+                                        borderColor: 'rgba(16, 185, 129, 0.45)',
+                                        color: '#059669'
+                                    }}
+                                >
+                                    <Calendar size={14} />
+                                    <span>Plan 7d / 30d</span>
                                 </button>
                             </div>
 
