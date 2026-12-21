@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "backend/routes/bancos.js": {
-    "mtime": 1797869984.4293132,
-    "seen": 1797870249.245012,
-    "ast_hash": "089147bb33278d4f19c295f40c3a12b4",
+    "mtime": 1797893465.8971446,
+    "seen": 1797893610.248637,
+    "ast_hash": "05c10b56d936ec6a4c2153843e4a08ff",
     "semantic_hash": ""
   },
   "backend/routes/bitacora.js": {
@@ -114,9 +114,9 @@
     "semantic_hash": ""
   },
   "backend/routes/conciliacion.js": {
-    "mtime": 1797868481.6383224,
-    "seen": 1797868580.164525,
-    "ast_hash": "b1ac5e6d60728a2f54f864f2cb8be9e7",
+    "mtime": 1797894551.5672686,
+    "seen": 1797894750.396572,
+    "ast_hash": "c134edbeb685a98bdb4dca158cde4af3",
     "semantic_hash": ""
   },
   "backend/routes/config.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797870267.84101,
-    "seen": 1797871933.018839,
-    "ast_hash": "e9d8d008d72f92d46c42f4d0b66af784",
+    "mtime": 1797872006.9087603,
+    "seen": 1797891748.0750847,
+    "ast_hash": "b530d7c1c8ef22835a745db64bc21a20",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -678,9 +678,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConciliacionBancaria.jsx": {
-    "mtime": 1797871875.0191448,
-    "seen": 1797871933.018839,
-    "ast_hash": "eef932ed73a8f4f058edef368b717ada",
+    "mtime": 1797894552.1523426,
+    "seen": 1797894750.396572,
+    "ast_hash": "bf118b8897ae8e95afb90e5c03828522",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionContabilidad.jsx": {
@@ -858,9 +858,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/PedidosCombustible.jsx": {
-    "mtime": 1797828385.7407866,
-    "seen": 1797828417.9256845,
-    "ast_hash": "1f5706d6b81dff859ea5140ce4524315",
+    "mtime": 1797884417.7229757,
+    "seen": 1797891748.0750847,
+    "ast_hash": "af358f151dd6e20d19b71639776e3732",
     "semantic_hash": ""
   },
   "frontend/src/pages/PedidosProgramadosConsulta.jsx": {
@@ -1860,15 +1860,15 @@
     "semantic_hash": ""
   },
   "backend/services/bankStatementParserService.js": {
-    "mtime": 1796944907.5368283,
-    "seen": 1796944973.3557527,
-    "ast_hash": "c126077ddeea76500edfe5bc79cb6166",
+    "mtime": 1797893465.7498252,
+    "seen": 1797893610.248637,
+    "ast_hash": "875c31a66d9d5b274aeeee45173cd87d",
     "semantic_hash": ""
   },
   "backend/test/admTicketsValidation.test.js": {
-    "mtime": 1797082647.542169,
-    "seen": 1797082712.4983766,
-    "ast_hash": "9fe1d991b269da3a57aaa0d83d08c0f4",
+    "mtime": 1797891699.2991273,
+    "seen": 1797891748.0750847,
+    "ast_hash": "3fb07cf84225ad3530bd65e632c1ce42",
     "semantic_hash": ""
   },
   "backend/test/bancosBloquesABC.test.js": {
@@ -1896,9 +1896,9 @@
     "semantic_hash": ""
   },
   "backend/test/bancosM2Frontend.test.js": {
-    "mtime": 1796789734.3956835,
-    "seen": 1796789782.1875355,
-    "ast_hash": "7b7c94d4d0ca564e81da43ee968f803e",
+    "mtime": 1797893587.2610114,
+    "seen": 1797893610.248637,
+    "ast_hash": "cdb6457feef407da74cba4d49673858a",
     "semantic_hash": ""
   },
   "backend/test/bancosMysqlSmoke.test.js": {
@@ -1950,9 +1950,9 @@
     "semantic_hash": ""
   },
   "backend/test/transferenciasInternas.test.js": {
-    "mtime": 1797871875.166687,
-    "seen": 1797871933.018839,
-    "ast_hash": "9adc5d0db106ea0fbe142ccdeb9a36da",
+    "mtime": 1797894561.1311884,
+    "seen": 1797894750.396572,
+    "ast_hash": "87f13b7f2abf40d79bea27f2c648db2e",
     "semantic_hash": ""
   },
   "backend/utils/fuelMarginCosts.js": {
@@ -2370,15 +2370,15 @@
     "semantic_hash": ""
   },
   "backend/routes/conciliacion/conciliacionShared.js": {
-    "mtime": 1797868481.503912,
-    "seen": 1797868580.164525,
-    "ast_hash": "eff9e5950200fd7b165624ed900e4014",
+    "mtime": 1797894551.4133017,
+    "seen": 1797894750.396572,
+    "ast_hash": "8eda7a9af22003b96f2fdf457bef857a",
     "semantic_hash": ""
   },
   "backend/routes/conciliacion/conciliacionTransferenciasRoutes.js": {
-    "mtime": 1797868481.7659886,
-    "seen": 1797868580.164525,
-    "ast_hash": "75413ee5f006b53627316b10da6968b7",
+    "mtime": 1797894551.718704,
+    "seen": 1797894750.396572,
+    "ast_hash": "cc75f52ae346d90feb7201486a890c9b",
     "semantic_hash": ""
   },
   "backend/services/cierreContableService.js": {
@@ -2490,15 +2490,15 @@
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/AssignMovementModal.jsx": {
-    "mtime": 1797868512.173874,
-    "seen": 1797868580.164525,
-    "ast_hash": "2236b9f499989a270b60952139bb28fd",
+    "mtime": 1797894551.863497,
+    "seen": 1797894750.396572,
+    "ast_hash": "90472e0903d0a7aadaa32247d821804d",
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/ConciliacionSecondaryTabs.jsx": {
-    "mtime": 1797868512.3064284,
-    "seen": 1797868580.164525,
-    "ast_hash": "786ddf1aa569d02752e665c73bed738d",
+    "mtime": 1797894552.0011714,
+    "seen": 1797894750.396572,
+    "ast_hash": "eac442aa424c1a3aaf8edfbeb1ab84a4",
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/CruceAgrupadoModal.jsx": {
