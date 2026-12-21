@@ -103,7 +103,7 @@ async function loadTransferCounterpartsByGroups(dbOrConn, groupIds = [], exclude
             `SELECT mb.id, mb.transfer_group_id, mb.cuenta_bancaria_id, mb.empresa_id,
                     mb.fecha, mb.fecha_aplicado, mb.documento, mb.concepto,
                     mb.monto, mb.cargo, mb.abono,
-                    cb.numero AS numero_cuenta, cb.nombre AS cuenta_nombre,
+                    cb.numero AS numero_cuenta, cb.nombre AS cuenta_nombre, cb.banco_id,
                     b.descripcion AS banco_nombre,
                     e.codigo AS empresa_codigo, e.nombre AS empresa_nombre
              FROM movimientos_bancarios mb
@@ -124,6 +124,7 @@ async function loadTransferCounterpartsByGroups(dbOrConn, groupIds = [], exclude
                 empresa_id: Number(r.empresa_id || 0),
                 empresa_codigo: r.empresa_codigo || '',
                 empresa_nombre: r.empresa_nombre || '',
+                banco_id: r.banco_id ? Number(r.banco_id) : null,
                 banco_nombre: r.banco_nombre || '',
                 numero_cuenta: r.numero_cuenta || '',
                 cuenta_nombre: r.cuenta_nombre || '',
@@ -251,6 +252,16 @@ function findMirrorTransferSuggestions({ cuentaId, cuentaEmpresaId, localMovs = 
 
     return suggestions;
 }
+
+const canManageConciliacion = (user) => {
+    if (!user) return false;
+    const roleLower = String(user.role || '').toLowerCase();
+    if (Number(user.role_id) === 1 || ['admin', 'administrator', 'administrador', 'super admin', 'superadmin', 'super administrador'].includes(roleLower)) {
+        return true;
+    }
+    const perms = Array.isArray(user.permissions) ? user.permissions : [];
+    return conciliacionManagePerms.some(p => perms.includes(p));
+};
 
 const canManageConciliacionReglas = (user) => {
     if (!user) return false;
@@ -406,7 +417,7 @@ async function loadStatementMatchingContext(db, cuentaId, options = {}) {
         const [otherMovRows] = await withRetry(() => db.query(
             `SELECT mb.id, mb.empresa_id, mb.cuenta_bancaria_id, mb.fecha, mb.fecha_aplicado,
                     mb.documento, mb.concepto, mb.monto, mb.cargo, mb.abono, mb.transfer_group_id,
-                    cb.numero AS numero_cuenta, cb.nombre AS cuenta_nombre,
+                    cb.numero AS numero_cuenta, cb.nombre AS cuenta_nombre, cb.banco_id,
                     b.descripcion AS banco_nombre, e.codigo AS empresa_codigo, e.nombre AS empresa_nombre
              FROM movimientos_bancarios mb
              LEFT JOIN cuentas_bancarias cb ON mb.cuenta_bancaria_id = cb.id
@@ -490,6 +501,7 @@ module.exports = {
     getYmdDayDiffLocal,
     loadTransferCounterpartsByGroups,
     findMirrorTransferSuggestions,
+    canManageConciliacion,
     canManageConciliacionReglas,
     canDeleteMovimientoConciliacion,
     getIdempotencyKey,

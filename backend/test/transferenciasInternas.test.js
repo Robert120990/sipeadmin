@@ -320,6 +320,7 @@ function createTransferenciasMockDb() {
                         ...m,
                         numero_cuenta: c.numero,
                         cuenta_nombre: c.nombre,
+                        banco_id: c.banco_id,
                         banco_nombre: c.banco_nombre,
                         empresa_codigo: c.empresa_codigo,
                         empresa_nombre: c.empresa_nombre
@@ -337,6 +338,7 @@ function createTransferenciasMockDb() {
                         ...m,
                         numero_cuenta: c.numero,
                         cuenta_nombre: c.nombre,
+                        banco_id: c.banco_id,
                         banco_nombre: c.banco_nombre,
                         empresa_codigo: c.empresa_codigo,
                         empresa_nombre: c.empresa_nombre
@@ -394,6 +396,27 @@ function createTransferenciasMockDb() {
                 deleted_at: null
             });
             return [{ insertId: id, affectedRows: 1 }];
+        }
+        if (sl.includes('from movimientos_bancarios') && sl.includes('where cuenta_bancaria_id = ?') && sl.includes('and deleted_at is null') && sl.includes('fingerprint = ?')) {
+            if (sl.includes('upper(trim(documento))')) {
+                const [ctaId, fpVal, hasExplicit, fechaVal, docVal, dirVal, montoVal] = params;
+                const match = state.movimientos_bancarios.find(m => {
+                    if (m.deleted_at || Number(m.cuenta_bancaria_id) !== Number(ctaId)) return false;
+                    if (m.fingerprint && fpVal && m.fingerprint === fpVal) return true;
+                    if (Number(hasExplicit) === 1 && m.fecha === fechaVal) {
+                        const docMatch = String(m.documento || '').trim().toUpperCase() === String(docVal || '').trim().toUpperCase();
+                        const amt = String(dirVal).toUpperCase() === 'CARGO' ? Number(m.cargo || 0) : Number(m.abono || 0);
+                        return docMatch && Math.abs(amt - Number(montoVal)) < 0.01;
+                    }
+                    return false;
+                });
+                return [match ? [match] : []];
+            }
+            const [ctaId, fpVal] = params;
+            const match = state.movimientos_bancarios.find(m =>
+                !m.deleted_at && Number(m.cuenta_bancaria_id) === Number(ctaId) && m.fingerprint === fpVal
+            );
+            return [match ? [match] : []];
         }
         if (sl.startsWith('select * from movimientos_bancarios where id in')) {
             const ids = params.map(Number);
@@ -817,6 +840,40 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
             assert.equal(mov10.es_transferencia_interna, true);
             assert.equal(mov10.transfer_contraparte.cuenta_bancaria_id, 2);
             assert.equal(mov10.transfer_contraparte.conciliado, true);
+            assert.equal(mov10.transfer_contraparte.interbank, true);
+            assert.equal(afterLink.data.transferencias_internas.total_pendientes_con_contraparte_aplicada, 1);
+            assert.equal(afterLink.data.transferencias_internas.monto_pendientes_con_contraparte_aplicada, 1250);
+            assert.ok(afterLink.data.resumen.posfechados_resumen);
+            assert.equal(afterLink.data.resumen.posfechados_resumen.corte_futuro, false);
+            assert.equal(afterLink.data.resumen.posfechados_resumen.total_count, 0);
+
+            // Verificar posfechados_resumen cuando hasta > hoy
+            mockDb.getState().movimientos_bancarios.push({
+                id: 99,
+                empresa_id: 1,
+                cuenta_bancaria_id: 1,
+                fecha: '2098-12-31',
+                fecha_aplicado: null,
+                documento: 'FUT-99',
+                concepto: 'MOVIMIENTO POSFECHADO TEST',
+                monto: 450,
+                cargo: 0,
+                abono: 450,
+                tipo_remesa_id: 1,
+                es_contabilizado: 0,
+                transfer_group_id: null,
+                version: 1,
+                deleted_at: null
+            });
+            const futureData = await reqJson('GET', '/api/bancos/conciliacion/data?cuenta_id=1&desde=2026-10-01&hasta=2099-01-31');
+            assert.equal(futureData.status, 200);
+            assert.equal(futureData.data.resumen.posfechados_resumen.corte_futuro, true);
+            assert.ok(futureData.data.resumen.posfechados_resumen.movimientos_count >= 1);
+            assert.ok(futureData.data.resumen.posfechados_resumen.total_count >= 1);
+            assert.ok(futureData.data.resumen.posfechados_resumen.movimientos_monto >= 450);
+            assert.ok(futureData.data.resumen.posfechados_resumen.movimientos_abono_monto >= 450);
+            assert.equal(typeof futureData.data.resumen.posfechados_resumen.movimientos_cargo_monto, 'number');
+            assert.equal(typeof futureData.data.resumen.posfechados_resumen.impacto_neto_chequera, 'number');
 
             // Modo 2: CREAR_Y_VINCULAR_ESPEJO
             mockDb.getState().movimientos_bancarios.push({
@@ -867,6 +924,8 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
                 }
             });
             assert.equal(pairRes.status, 201);
+            assert.ok(pairRes.data.message.includes('pendiente en contraparte'));
+            assert.equal(pairRes.data.fecha_aplicado_contraparte, null);
             const debLeg = mockDb.getState().movimientos_bancarios.find(m => m.id === pairRes.data.debit_id);
             const credLeg = mockDb.getState().movimientos_bancarios.find(m => m.id === pairRes.data.credit_id);
             assert.equal(debLeg.fecha_aplicado, '2026-10-26');
@@ -894,6 +953,8 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
                 }
             });
             assert.equal(customPairRes.status, 201);
+            assert.ok(customPairRes.data.message.includes('ambas cuentas'));
+            assert.equal(customPairRes.data.fecha_aplicado_contraparte, '2026-10-28');
             assert.equal(customPairRes.data.transfer_group_id, 'TFB000000000888');
             assert.equal(customPairRes.data.documento_debito, '602129979');
             assert.equal(customPairRes.data.documento_credito, 'CP-998877');
@@ -907,6 +968,150 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
             assert.equal(customCred.documento, 'CP-998877');
             assert.equal(customCred.concepto, 'TRASLADO RECIBIDO DE #2375');
             assert.equal(customCred.fecha_aplicado, '2026-10-28');
+
+            // Rollback atómico (423) si la contraparte tiene período cerrado al aplicar_contraparte: true
+            const prevCount = mockDb.getState().movimientos_bancarios.length;
+            mockDb.getState().conciliacion_periodos.push({
+                id: 901,
+                cuenta_bancaria_id: 3,
+                fecha_corte: '2026-10-28',
+                estado: 'CERRADO'
+            });
+            const lockedCpRes = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-27',
+                    fecha_aplicado: '2026-10-29',
+                    fecha_aplicado_contraparte: '2026-10-28',
+                    monto: 300,
+                    aplicar_inmediatamente: true,
+                    aplicar_contraparte: true
+                }
+            });
+            assert.equal(lockedCpRes.status, 423);
+            assert.equal(mockDb.getState().movimientos_bancarios.length, prevCount);
+        });
+
+        it('Hardening: anti-duplicado tipo #1897 (409), validación temporal (400) y RBAC fail-closed (403)', async () => {
+            // 1. Insertar movimiento previo con misma fecha, documento y monto pero distinto concepto (caso real #1897 id=1725543)
+            mockDb.getState().movimientos_bancarios.push({
+                id: 1725543,
+                empresa_id: 1,
+                cuenta_bancaria_id: 1,
+                fecha: '2026-10-27',
+                fecha_aplicado: null,
+                documento: '610620612',
+                concepto: 'TRASLADO DE FONDOS',
+                monto: 2000,
+                cargo: 2000,
+                abono: 0,
+                tipo_remesa_id: 1,
+                es_contabilizado: 0,
+                transfer_group_id: null,
+                fingerprint: 'fp_1725543_distinct',
+                version: 1,
+                deleted_at: null
+            });
+
+            const countBeforeDup = mockDb.getState().movimientos_bancarios.length;
+            const dupRes = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-27',
+                    fecha_aplicado: '2026-10-27',
+                    documento: '610620612',
+                    concepto: '1897 A 7147',
+                    monto: 2000,
+                    aplicar_inmediatamente: true,
+                    aplicar_contraparte: false
+                }
+            });
+            assert.equal(dupRes.status, 409);
+            assert.equal(dupRes.data.duplicate_of?.id, 1725543);
+            assert.equal(mockDb.getState().movimientos_bancarios.length, countBeforeDup);
+
+            // Permitir solo si el usuario confirma explícitamente permitir_duplicado: true
+            const allowDupRes = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-27',
+                    fecha_aplicado: '2026-10-27',
+                    documento: '610620612',
+                    concepto: '1897 A 7147',
+                    monto: 2000,
+                    aplicar_inmediatamente: true,
+                    aplicar_contraparte: false,
+                    permitir_duplicado: true
+                }
+            });
+            assert.equal(allowDupRes.status, 201);
+
+            // 2. Validación temporal: fecha_aplicado < fecha (400) y fecha_aplicado_contraparte < fecha (400)
+            const countBeforeDates = mockDb.getState().movimientos_bancarios.length;
+            const badLocalDate = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-28',
+                    fecha_aplicado: '2026-10-27',
+                    monto: 500,
+                    aplicar_inmediatamente: true,
+                    aplicar_contraparte: false
+                }
+            });
+            assert.equal(badLocalDate.status, 400);
+
+            const badCpDate = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-28',
+                    fecha_aplicado: '2026-10-28',
+                    fecha_aplicado_contraparte: '2026-10-27',
+                    monto: 500,
+                    aplicar_inmediatamente: true,
+                    aplicar_contraparte: true
+                }
+            });
+            assert.equal(badCpDate.status, 400);
+            assert.equal(mockDb.getState().movimientos_bancarios.length, countBeforeDates);
+
+            // 3. Seguridad RBAC fail-closed (403) para usuario sin permiso (viewer_tf id=3)
+            const forbidTransfer = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                userId: 3,
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-28',
+                    monto: 100
+                }
+            });
+            assert.equal(forbidTransfer.status, 403);
+
+            const forbidAplicar = await reqJson('POST', '/api/bancos/conciliacion/aplicar', {
+                userId: 3,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    items: [{ id: 10, origen_tipo: 'MOV' }],
+                    accion: 'CONCILIAR'
+                }
+            });
+            assert.equal(forbidAplicar.status, 403);
         });
 
         it('parseAndMatchBankStatement detecta patrones abreviados de 4 dígitos como "2375 A 0613" y "1900 A 2375"', () => {
@@ -974,6 +1179,34 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
             assert.ok(concSrc.includes('codigo_transferencia'));
             assert.ok(concSrc.includes('aplicar_contraparte'));
             assert.ok(concSrc.includes('isTransferRemesaCode'));
+
+            // Mitigaciones Punto B: flujo rápido contraparte, transferencias con contraparte aplicada y fecha de corte futura
+            const assignSrc = fs.readFileSync(path.join(root, 'frontend/src/components/conciliacion/AssignMovementModal.jsx'), 'utf8');
+            const secTabsSrc = fs.readFileSync(path.join(root, 'frontend/src/components/conciliacion/ConciliacionSecondaryTabs.jsx'), 'utf8');
+
+            assert.ok(concSrc.includes('quickTransferModal'));
+            assert.ok(concSrc.includes('handleConfirmQuickTransfer'));
+            assert.ok(concSrc.includes('pendingTransfersCpApplied'));
+            assert.ok(concSrc.includes('handleConciliarTransferenciaPendiente'));
+            assert.ok(concSrc.includes('isFutureHasta'));
+            assert.ok(concSrc.includes('handleAdjustHastaToToday'));
+            assert.ok(concSrc.includes('posfechados_resumen'));
+            assert.equal(concSrc.includes('aplicar_contraparte: false\n            }, {'), false);
+
+            assert.ok(assignSrc.includes('isInterbank'));
+            assert.ok(assignSrc.includes('Transferencia interbancaria'));
+
+            assert.ok(secTabsSrc.includes('fecha_aplicado_display'));
+            assert.ok(secTabsSrc.includes('Contraparte apl:'));
+            assert.ok(secTabsSrc.includes('canManageConciliacion'));
+
+            // Hardening: concurrencia, RBAC, corte histórico y limpieza de estado
+            assert.ok(concSrc.includes('actionLockRef'));
+            assert.ok(concSrc.includes('can_manage_conciliacion'));
+            assert.ok(concSrc.includes('isAppliedAfterCutoff'));
+            assert.ok(concSrc.includes('Apl. posterior'));
+            assert.ok(concSrc.includes('setOnlyInternalTransfers(false)'));
+            assert.ok(concSrc.includes('setQuickTransferModal(null)'));
         });
     });
 });

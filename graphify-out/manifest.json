@@ -114,9 +114,9 @@
     "semantic_hash": ""
   },
   "backend/routes/conciliacion.js": {
-    "mtime": 1796944909.5858376,
-    "seen": 1796944973.3557527,
-    "ast_hash": "e5642c1eec0a9843b299b5daeaefbaec",
+    "mtime": 1797868481.6383224,
+    "seen": 1797868580.164525,
+    "ast_hash": "b1ac5e6d60728a2f54f864f2cb8be9e7",
     "semantic_hash": ""
   },
   "backend/routes/config.js": {
@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "backend/routes/operaciones.js": {
-    "mtime": 1797541089.8304238,
-    "seen": 1797541375.2218912,
-    "ast_hash": "b8e0396b37a7eb1dae15e0add8c48b74",
+    "mtime": 1797868557.417636,
+    "seen": 1797868580.164525,
+    "ast_hash": "e20b82e9e20b35d8594986a34d7dfb57",
     "semantic_hash": ""
   },
   "backend/routes/rrhh.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797828145.1549253,
-    "seen": 1797828417.9256845,
-    "ast_hash": "5ee21ff4393867cdf7ec7bd2ff891e46",
+    "mtime": 1797828438.7898955,
+    "seen": 1797868211.1714857,
+    "ast_hash": "cc048b959e7f17429e440cb61364fb0d",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -678,9 +678,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConciliacionBancaria.jsx": {
-    "mtime": 1796944909.6024292,
-    "seen": 1796944973.3557527,
-    "ast_hash": "36bbc89f600a3201c885ae316e27b346",
+    "mtime": 1797868512.4436946,
+    "seen": 1797868580.164525,
+    "ast_hash": "d4faafe1f194b6f8c685c334f839bcce",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionContabilidad.jsx": {
@@ -1950,9 +1950,9 @@
     "semantic_hash": ""
   },
   "backend/test/transferenciasInternas.test.js": {
-    "mtime": 1796257257.864026,
-    "seen": 1796771221.8301573,
-    "ast_hash": "d4f1f7e16c02d258558df208d7d47643",
+    "mtime": 1797868534.344683,
+    "seen": 1797868580.164525,
+    "ast_hash": "47580b4128cbf08057a3b3cbe7b45ac4",
     "semantic_hash": ""
   },
   "backend/utils/fuelMarginCosts.js": {
@@ -2370,15 +2370,15 @@
     "semantic_hash": ""
   },
   "backend/routes/conciliacion/conciliacionShared.js": {
-    "mtime": 1796944909.5979009,
-    "seen": 1796944973.3557527,
-    "ast_hash": "43e7653a4c74ab9f483c9d0097750595",
+    "mtime": 1797868481.503912,
+    "seen": 1797868580.164525,
+    "ast_hash": "eff9e5950200fd7b165624ed900e4014",
     "semantic_hash": ""
   },
   "backend/routes/conciliacion/conciliacionTransferenciasRoutes.js": {
-    "mtime": 1796944909.5979009,
-    "seen": 1796944973.3557527,
-    "ast_hash": "711a280edf94208689656c43d40352b1",
+    "mtime": 1797868481.7659886,
+    "seen": 1797868580.164525,
+    "ast_hash": "75413ee5f006b53627316b10da6968b7",
     "semantic_hash": ""
   },
   "backend/services/cierreContableService.js": {
@@ -2490,15 +2490,15 @@
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/AssignMovementModal.jsx": {
-    "mtime": 1796944909.6024292,
-    "seen": 1796944973.3557527,
-    "ast_hash": "be44e20f24252e2e35d5328668a5b2f3",
+    "mtime": 1797868512.173874,
+    "seen": 1797868580.164525,
+    "ast_hash": "2236b9f499989a270b60952139bb28fd",
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/ConciliacionSecondaryTabs.jsx": {
-    "mtime": 1796944909.6024292,
-    "seen": 1796944973.3557527,
-    "ast_hash": "486df1f8fbeecf6e96a03abd74d16551",
+    "mtime": 1797868512.3064284,
+    "seen": 1797868580.164525,
+    "ast_hash": "786ddf1aa569d02752e665c73bed738d",
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/CruceAgrupadoModal.jsx": {
@@ -2763,6 +2763,18 @@
     "mtime": 1797828344.7747087,
     "seen": 1797828417.9256845,
     "ast_hash": "d576cd00012dd2c287cbe50a2ff192e3",
+    "semantic_hash": ""
+  },
+  "graphify-out/converted/Pendientes_RRS_Davivienda_CDS_15510057147_0e79cf52.md": {
+    "mtime": 1797868199.2121923,
+    "seen": 1797868211.1714857,
+    "ast_hash": "29d104138cdae04811d4c916adad39b7",
+    "semantic_hash": ""
+  },
+  "graphify-out/converted/comparativo_saldos_chequera_2026-12-21_390c4d8a.md": {
+    "mtime": 1797868199.011527,
+    "seen": 1797868211.1714857,
+    "ast_hash": "69ee22c0eba4173bcf6d95c3f8bceba0",
     "semantic_hash": ""
   }
 }

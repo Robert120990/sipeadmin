@@ -48,7 +48,8 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
         num_partida,
         num_partida_contraparte,
         aplicar_inmediatamente = true,
-        aplicar_contraparte = false
+        aplicar_contraparte = false,
+        permitir_duplicado = false
     } = req.body || {};
 
     const cleanModo = String(modo || 'VINCULAR_EXISTENTES').trim().toUpperCase();
@@ -82,6 +83,11 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                         fecha_aplicado,
                         documento,
                         monto,
+                        aplicar_inmediatamente: aplicar_inmediatamente !== false,
+                        aplicar_contraparte: Boolean(aplicar_contraparte),
+                        ...(fecha_aplicado_contraparte ? { fecha_aplicado_contraparte } : {}),
+                        ...(concepto_contraparte ? { concepto_contraparte } : {}),
+                        ...(permitir_duplicado ? { permitir_duplicado: true } : {}),
                         ...(documento_contraparte ? { documento_contraparte } : {}),
                         ...(codigo_transferencia ? { codigo_transferencia } : {})
                     }
@@ -90,9 +96,10 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 if (idem.conflict) return { conflict: true };
             }
 
-            const abortTx = async (errorStatus, message) => {
+            const abortTx = async (errorStatus, messageOrBody) => {
                 await cleanupPendingIdempotency(conn, idempotencyKey, idempotencyScope);
-                return { errorStatus, errorBody: { message } };
+                const errorBody = typeof messageOrBody === 'string' ? { message: messageOrBody } : messageOrBody;
+                return { errorStatus, errorBody };
             };
 
             const resolveTrId = async (empId, dir) => {
@@ -237,6 +244,9 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 if (aplicarNow && !dbFechaAplicado) {
                     return abortTx(400, 'La fecha de aplicación no es válida.');
                 }
+                if (dbFechaAplicado && dbFechaAplicado < dbFecha) {
+                    return abortTx(400, 'La fecha de aplicación no puede ser anterior a la fecha del movimiento.');
+                }
 
                 const lockLocal = await isDateInClosedPeriod(conn, cuentaId, [dbFecha, dbFechaAplicado]);
                 if (lockLocal.closed) {
@@ -254,6 +264,22 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 const abono = localDir === 'ABONO' ? montoExacto : 0;
                 const trId = await resolveTrId(ctaActual.empresa_id, localDir);
                 const fp = computeMovementFingerprint({ cuentaBancariaId: cuentaId, fecha: dbFecha, documento: cleanDoc, cargo, abono, concepto: cleanConcepto });
+
+                if (!permitir_duplicado) {
+                    const [dupRows] = await conn.query(
+                        `SELECT id, fecha, documento, monto, concepto
+                         FROM movimientos_bancarios
+                         WHERE cuenta_bancaria_id = ? AND deleted_at IS NULL AND fingerprint = ?
+                         LIMIT 1 FOR UPDATE`,
+                        [cuentaId, fp]
+                    );
+                    if (dupRows && dupRows.length > 0) {
+                        return abortTx(409, {
+                            message: `Ya existe un movimiento idéntico registrado (#${dupRows[0].id} · ${toDisplayDate(dupRows[0].fecha)} · $${Number(dupRows[0].monto || 0).toFixed(2)}).`,
+                            duplicate_of: dupRows[0]
+                        });
+                    }
+                }
 
                 const debVal = localDir === 'CARGO' ? montoExacto : 0;
                 const credVal = localDir === 'ABONO' ? montoExacto : 0;
@@ -335,11 +361,17 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
             if (aplicarNow && !dbFechaAplActual) {
                 return abortTx(400, 'La fecha de aplicación no es válida.');
             }
+            if (dbFechaAplActual && dbFechaAplActual < dbFecha) {
+                return abortTx(400, 'La fecha de aplicación no puede ser anterior a la fecha de la transferencia.');
+            }
             let dbFechaAplCp = null;
             if (aplicar_contraparte) {
                 dbFechaAplCp = parseStrictDBDate(fecha_aplicado_contraparte || dbFechaAplActual || dbFecha);
                 if (!dbFechaAplCp) {
                     return abortTx(400, 'La fecha de aplicación de la cuenta contraparte no es válida.');
+                }
+                if (dbFechaAplCp < dbFecha) {
+                    return abortTx(400, 'La fecha de aplicación en la cuenta contraparte no puede ser anterior a la fecha de la transferencia.');
                 }
             }
 
@@ -416,6 +448,39 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
             const fpDeb = computeMovementFingerprint({ cuentaBancariaId: ctaDeb.id, fecha: dbFecha, documento: docDeb, cargo: parsedMonto, abono: 0, concepto: conceptoDeb });
             const fpCred = computeMovementFingerprint({ cuentaBancariaId: ctaCred.id, fecha: dbFecha, documento: docCred, cargo: 0, abono: parsedMonto, concepto: conceptoCred });
 
+            if (!permitir_duplicado) {
+                const hasExplicitDocDeb = Boolean(String(dirActual === 'CARGO' ? (documento || '') : (documento_contraparte || documento || '')).trim());
+                const hasExplicitDocCred = Boolean(String(dirActual === 'ABONO' ? (documento || '') : (documento_contraparte || documento || '')).trim());
+                const findDuplicateLeg = async (targetCta, dir, docVal, hasExplicitDoc, fpVal) => {
+                    const [dupRows] = await conn.query(
+                        `SELECT id, cuenta_bancaria_id, fecha, documento, monto, cargo, abono, concepto, transfer_group_id, fingerprint
+                         FROM movimientos_bancarios
+                         WHERE cuenta_bancaria_id = ?
+                           AND deleted_at IS NULL
+                           AND (
+                               fingerprint = ?
+                               OR (? = 1 AND fecha = ? AND UPPER(TRIM(documento)) = UPPER(TRIM(?)) AND ABS((CASE WHEN ? = 'CARGO' THEN cargo ELSE abono END) - ?) < 0.01)
+                           )
+                         LIMIT 1 FOR UPDATE`,
+                        [targetCta.id, fpVal, hasExplicitDoc ? 1 : 0, dbFecha, docVal, dir, parsedMonto]
+                    );
+                    if (dupRows && dupRows.length > 0) {
+                        const dup = dupRows[0];
+                        return abortTx(409, {
+                            message: `Ya existe un movimiento activo similar (#${dup.id} · Ref ${dup.documento || 'N/A'} · ${toDisplayDate(dup.fecha)} · $${Number(dup.monto || 0).toFixed(2)}) en ${targetCta.banco_nombre || ''} #${targetCta.numero}. Use "Vincular con espejo existente" o elimine el duplicado antes de crear la transferencia.`,
+                            duplicate_of: dup,
+                            account_role: dir === 'CARGO' ? 'ORIGEN' : 'DESTINO'
+                        });
+                    }
+                    return null;
+                };
+
+                const dupDeb = await findDuplicateLeg(ctaDeb, 'CARGO', docDeb, hasExplicitDocDeb, fpDeb);
+                if (dupDeb) return dupDeb;
+                const dupCred = await findDuplicateLeg(ctaCred, 'ABONO', docCred, hasExplicitDocCred, fpCred);
+                if (dupCred) return dupCred;
+            }
+
             const [resDeb] = await conn.query(
                 `INSERT INTO movimientos_bancarios
                     (empresa_id, cuenta_bancaria_id, fecha, fecha_aplicado, documento, concepto,
@@ -440,7 +505,7 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 accion: 'CREATE_TRANSFER_DEBIT',
                 user: req.user,
                 ipAddress: req.ip,
-                after: { id: resDeb.insertId, transfer_group_id: transferGroupId, intercompany, cargo: parsedMonto, fecha: dbFecha, documento: docDeb }
+                after: { id: resDeb.insertId, transfer_group_id: transferGroupId, intercompany, cargo: parsedMonto, fecha: dbFecha, fecha_aplicado: fechaAplDeb, documento: docDeb }
             });
             await recordBankAudit(conn, {
                 cuentaBancariaId: ctaCred.id,
@@ -449,13 +514,15 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 accion: 'CREATE_TRANSFER_CREDIT',
                 user: req.user,
                 ipAddress: req.ip,
-                after: { id: resCred.insertId, transfer_group_id: transferGroupId, intercompany, abono: parsedMonto, fecha: dbFecha, documento: docCred }
+                after: { id: resCred.insertId, transfer_group_id: transferGroupId, intercompany, abono: parsedMonto, fecha: dbFecha, fecha_aplicado: fechaAplCred, documento: docCred }
             });
 
             const body = {
-                message: dbFechaAplActual
-                    ? `Transferencia interna ${transferGroupId} creada y aplicada en cuenta actual.`
-                    : `Transferencia interna ${transferGroupId} registrada en ambas cuentas.`,
+                message: dbFechaAplActual && dbFechaAplCp
+                    ? `Transferencia interna ${transferGroupId} creada y aplicada en ambas cuentas.`
+                    : (dbFechaAplActual
+                        ? `Transferencia interna ${transferGroupId} creada y aplicada en cuenta actual (pendiente en contraparte).`
+                        : `Transferencia interna ${transferGroupId} registrada en ambas cuentas.`),
                 modo: cleanModo,
                 transfer_group_id: transferGroupId,
                 debit_id: resDeb.insertId,
@@ -463,6 +530,7 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
                 documento_debito: docDeb,
                 documento_credito: docCred,
                 aplicado_contraparte: Boolean(dbFechaAplCp),
+                fecha_aplicado_contraparte: dbFechaAplCp || null,
                 intercompany
             };
             if (idempotencyKey) {

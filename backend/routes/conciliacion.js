@@ -40,6 +40,7 @@ const {
     resolveTipoRemesaDescripcion,
     loadTransferCounterpartsByGroups,
     findMirrorTransferSuggestions,
+    canManageConciliacion,
     canManageConciliacionReglas,
     canDeleteMovimientoConciliacion,
     getIdempotencyKey,
@@ -78,6 +79,7 @@ router.get('/catalogos', authenticateToken, requirePermission(conciliacionViewPe
             cuentas,
             tipos_remesas: tiposRemesas,
             permissions: {
+                can_manage_conciliacion: canManageConciliacion(req.user),
                 can_close_periodo: canCloseConciliacion(req.user),
                 can_approve_reapertura: canApproveReapertura(req.user),
                 can_edit_monto: canEditMontoConciliacion(req.user),
@@ -365,12 +367,20 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
             }
             const gid = String(r.transfer_group_id).trim();
             const cp = transferCounterpartsMap.get(gid) || null;
+            const isInterbank = Boolean(
+                cp && (
+                    (cp.banco_id && cuenta.banco_id && Number(cp.banco_id) !== Number(cuenta.banco_id)) ||
+                    (!cp.banco_id && cp.banco_nombre && cuenta.banco_nombre &&
+                        String(cp.banco_nombre).trim().toUpperCase() !== String(cuenta.banco_nombre).trim().toUpperCase())
+                )
+            );
             return {
                 transfer_group_id: gid,
                 es_transferencia_interna: true,
                 transfer_contraparte: cp ? {
                     ...cp,
-                    intercompany: Boolean(cp.empresa_id && cuenta.empresa_id && Number(cp.empresa_id) !== Number(cuenta.empresa_id))
+                    intercompany: Boolean(cp.empresa_id && cuenta.empresa_id && Number(cp.empresa_id) !== Number(cuenta.empresa_id)),
+                    interbank: isInterbank
                 } : null
             };
         };
@@ -662,12 +672,42 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
                 };
             });
 
+        const pendientesConContraparteAplicada = vinculadasInternas.filter(v => v.estado_simetria === 'FALTA_ACTUAL');
         const transferenciasInternas = {
             vinculadas: vinculadasInternas,
             sugerencias_espejo: sugerenciasEspejo,
             total_vinculadas: vinculadasInternas.length,
             total_asimetricas: vinculadasInternas.filter(v => v.estado_simetria === 'FALTA_ACTUAL' || v.estado_simetria === 'FALTA_CONTRAPARTE').length,
-            total_sugerencias_espejo: sugerenciasEspejo.length
+            total_sugerencias_espejo: sugerenciasEspejo.length,
+            total_pendientes_con_contraparte_aplicada: pendientesConContraparteAplicada.length,
+            monto_pendientes_con_contraparte_aplicada: round2(
+                pendientesConContraparteAplicada.reduce((acc, v) => acc + Number(v.monto || 0), 0)
+            )
+        };
+
+        const todayYmd = getElSalvadorTodayYMD();
+        const corteFuturo = Boolean(hasta && dbHasta > todayYmd);
+        const posfechadosPendientes = corteFuturo
+            ? pendientes.filter((p) => p.fecha_ymd && p.fecha_ymd > todayYmd)
+            : [];
+        const posfechadosCheques = posfechadosPendientes.filter((p) => p.origen_tipo === 'CK');
+        const posfechadosMovs = posfechadosPendientes.filter((p) => p.origen_tipo === 'MOV');
+        const posfechadosMovAbono = round2(posfechadosMovs.reduce((acc, m) => acc + Number(m.abono || 0), 0));
+        const posfechadosMovCargo = round2(posfechadosMovs.reduce((acc, m) => acc + Number(m.cargo || 0), 0));
+        const posfechadosChqMonto = round2(posfechadosCheques.reduce((acc, c) => acc + Number(c.monto_display || c.monto || 0), 0));
+        const posfechadosResumen = {
+            corte_futuro: corteFuturo,
+            fecha_hoy: todayYmd,
+            fecha_hasta: dbHasta,
+            total_count: posfechadosPendientes.length,
+            cheques_count: posfechadosCheques.length,
+            cheques_monto: posfechadosChqMonto,
+            movimientos_count: posfechadosMovs.length,
+            movimientos_monto: round2(posfechadosMovs.reduce((acc, m) => acc + Number(m.monto_display || m.monto || 0), 0)),
+            movimientos_abono_monto: posfechadosMovAbono,
+            movimientos_cargo_monto: posfechadosMovCargo,
+            impacto_neto_chequera: round2(posfechadosMovAbono - posfechadosMovCargo - posfechadosChqMonto),
+            total_monto: round2(posfechadosPendientes.reduce((acc, p) => acc + Number(p.monto_display || p.monto || 0), 0))
         };
 
         res.json({
@@ -696,6 +736,7 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
                 diferencia,
                 diferencia_vs_chequera: diferenciaVsChequera,
                 periodo_cerrado_hasta: periodoCerradoHasta,
+                posfechados_resumen: posfechadosResumen,
                 aging_resumen: agingSummary,
                 ultima_validacion: ultimaValidacion ? {
                     id: ultimaValidacion.id,

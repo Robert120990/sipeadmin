@@ -105,6 +105,13 @@ const formatSvDateTime = (val) => {
     });
 };
 
+const formatYmdToDisplay = (ymd) => {
+    if (!ymd || typeof ymd !== 'string') return '';
+    const parts = ymd.split('-');
+    if (parts.length !== 3) return ymd;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+};
+
 const getAgingBadgeMeta = (item) => {
     if (item?.caduco || item?.aging_bucket === '>180' || item?.bucket === '>180') {
         return { bg: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: 'rgba(239, 68, 68, 0.4)', text: '>180d CADUCO' };
@@ -212,6 +219,7 @@ export default function ConciliacionBancaria() {
     const user = getStoredUser();
     const isAdmin = Number(user?.role_id) === 1 || /^(admin|administrator|administrador|super\s*admin)/i.test(String(user?.role || user?.role_name || ''));
     const [permFlags, setPermFlags] = useState({
+        can_manage_conciliacion: isAdmin || Boolean(user?.permissions?.includes('manage_conciliacion_bancaria') || user?.permissions?.includes('/dashboard/bancos/conciliacion')),
         can_edit_monto: isAdmin || Boolean(user?.permissions?.includes('edit_monto_conciliacion')),
         can_close_periodo: isAdmin || Boolean(user?.permissions?.includes('close_conciliacion_periodo') || user?.permissions?.includes('manage_conciliacion_bancaria') || user?.permissions?.includes('/dashboard/bancos/conciliacion')),
         can_approve_reapertura: isAdmin || Boolean(user?.permissions?.includes('approve_reapertura_conciliacion')),
@@ -270,6 +278,19 @@ export default function ConciliacionBancaria() {
         }
     };
 
+    const handleAdjustHastaToToday = () => {
+        const svToday = getTodayStr();
+        setHasta(svToday);
+        if (desde && desde > svToday) {
+            setDesde(svToday);
+            setPeriodoPreset('hoy');
+        } else if (desde === `${svToday.slice(0, 7)}-01`) {
+            setPeriodoPreset('este_mes');
+        } else {
+            setPeriodoPreset('custom');
+        }
+    };
+
     // Estado principal
     const [loading, setLoading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -302,6 +323,7 @@ export default function ConciliacionBancaria() {
     const [isSaldoManualDirty, setIsSaldoManualDirty] = useState(false);
     const isSaldoManualDirtyRef = useRef(false);
     const requestSeqRef = useRef(0);
+    const actionLockRef = useRef(false);
     const abortCtrlRef = useRef(null);
     const cuentasRef = useRef([]);
 
@@ -359,6 +381,7 @@ export default function ConciliacionBancaria() {
     const [showReglasModal, setShowReglasModal] = useState(false);
     const [showCatalogoConceptos, setShowCatalogoConceptos] = useState(false);
     const [showCierreContable, setShowCierreContable] = useState(false);
+    const [quickTransferModal, setQuickTransferModal] = useState(null);
 
     // R4.2: Reglas de Autoclasificación
     const [reglasList, setReglasList] = useState([]);
@@ -699,6 +722,8 @@ export default function ConciliacionBancaria() {
         isSaldoManualDirtyRef.current = false;
         setIsSaldoManualDirty(false);
         setAgingFilter('TODOS');
+        setOnlyInternalTransfers(false);
+        setQuickTransferModal(null);
     }, [selectedCuentaId]);
 
     useEffect(() => {
@@ -1068,6 +1093,75 @@ export default function ConciliacionBancaria() {
         } catch (err) {
             addToast(err.response?.data?.message || 'Error al conciliar documento', 'error');
         } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleConciliarTransferenciaPendiente = async (row, { preferCounterpartyDate = false } = {}) => {
+        if (actionLockRef.current || submitting || !row) return;
+        const cp = row.transfer_contraparte || null;
+        let targetDate = preferCounterpartyDate
+            ? (cp?.fecha_aplicado_ymd || fechaAplicadoInput || row.fecha_ymd || todayStr)
+            : (fechaAplicadoInput || cp?.fecha_aplicado_ymd || row.fecha_ymd || todayStr);
+
+        if (row.fecha_ymd && targetDate < row.fecha_ymd) {
+            if (!resumen.periodo_cerrado_hasta || row.fecha_ymd > resumen.periodo_cerrado_hasta) {
+                targetDate = row.fecha_ymd;
+            }
+        }
+
+        if (resumen.periodo_cerrado_hasta && targetDate <= resumen.periodo_cerrado_hasta) {
+            const fallbackDate = fechaAplicadoInput || todayStr;
+            if (preferCounterpartyDate && fallbackDate && fallbackDate > resumen.periodo_cerrado_hasta && (!row.fecha_ymd || fallbackDate >= row.fecha_ymd)) {
+                targetDate = fallbackDate;
+            } else {
+                addToast(
+                    `Período cerrado hasta ${formatYmdToDisplay(resumen.periodo_cerrado_hasta)}. Cambia la Fecha Aplicado o solicita reapertura.`,
+                    'warning'
+                );
+                return;
+            }
+        }
+
+        const dirLabel = (row.direccion === 'CARGO' || Number(row.cargo || 0) > 0) ? 'CARGO (−)' : 'ABONO (+)';
+        const montoVal = Number(row.monto_display ?? row.monto ?? Math.max(Number(row.cargo || 0), Number(row.abono || 0)));
+        const cpInfo = cp
+            ? `${cp.banco_nombre || ''} #${cp.numero_cuenta || ''}${cp.conciliado ? ` (aplicada el ${cp.fecha_aplicado_display || 'sí'})` : ' (pendiente)'}`
+            : 'contraparte';
+        const isInterbank = Boolean(
+            cp && (
+                cp.interbank ||
+                (cp.banco_id && currentCuenta?.banco_id && Number(cp.banco_id) !== Number(currentCuenta.banco_id)) ||
+                (!cp.banco_id && cp.banco_nombre && currentCuenta?.banco_nombre &&
+                    String(cp.banco_nombre).trim().toUpperCase() !== String(currentCuenta.banco_nombre).trim().toUpperCase())
+            )
+        );
+        const interbankNote = isInterbank
+            ? '\n\nNota interbancaria: confirma que este movimiento ya aparece reflejado en el extracto real de esta cuenta.'
+            : '';
+
+        const ok = await confirm(
+            `¿Aplicar la transferencia ${row.transfer_group_id || row.documento || ''} (${dirLabel} $${formatMoney(montoVal)}) con fecha de aplicación ${formatYmdToDisplay(targetDate)}?\nContraparte: ${cpInfo}.${interbankNote}`
+        );
+        if (!ok || actionLockRef.current) return;
+
+        actionLockRef.current = true;
+        setSubmitting(true);
+        try {
+            const res = await api.post('/bancos/conciliacion/aplicar', {
+                cuenta_bancaria_id: selectedCuentaId,
+                items: [{ id: row.id, origen_tipo: 'MOV' }],
+                fecha_aplicado: targetDate,
+                accion: 'CONCILIAR'
+            }, {
+                headers: { 'X-Idempotency-Key': makeIdempotencyKey() }
+            });
+            addToast(res.data?.message || `Transferencia ${row.transfer_group_id || ''} conciliada`, 'success');
+            fetchData({ preserveSelection: true });
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al conciliar transferencia interna', 'error');
+        } finally {
+            actionLockRef.current = false;
             setSubmitting(false);
         }
     };
@@ -1728,15 +1822,56 @@ export default function ConciliacionBancaria() {
         }
     };
 
-    // Crear par de transferencia completo desde extracto bancario cuando detectó cuenta interna
-    const handleCrearParTransferenciaDesdeExtracto = async (t, index) => {
+    // Crear par de transferencia completo desde extracto bancario (permite elegir aplicación en contraparte)
+    const handleCrearParTransferenciaDesdeExtracto = (t, index) => {
         const det = t?.transferencia_interna_detectada;
         if (submitting || !det || !det.cuenta_contraparte_id) return;
-        const ok = await confirm(
-            `Se registrará una transferencia interna por $${formatMoney(t.monto)} entre esta cuenta (ya aplicada) y ${det.banco_nombre} #${det.numero_cuenta} (${det.empresa_nombre || 'Contraparte'}, quedando en tránsito hasta su conciliación). ¿Deseas continuar?`
+        const cpAcc = cuentas.find(c => String(c.id) === String(det.cuenta_contraparte_id)) || null;
+        const isInterbank = Boolean(
+            (cpAcc?.banco_id && currentCuenta?.banco_id && Number(cpAcc.banco_id) !== Number(currentCuenta.banco_id)) ||
+            (!cpAcc?.banco_id && (det.banco_nombre || cpAcc?.banco_nombre) && currentCuenta?.banco_nombre &&
+                String(det.banco_nombre || cpAcc?.banco_nombre).trim().toUpperCase() !== String(currentCuenta.banco_nombre).trim().toUpperCase())
         );
-        if (!ok) return;
+        const baseDate = t.fecha_ymd || fechaAplicadoInput || todayStr;
+        setQuickTransferModal({
+            row: t,
+            index,
+            det,
+            cpAcc,
+            isInterbank,
+            aplicarContraparte: false,
+            fechaAplicadoActual: baseDate,
+            fechaAplicadoContraparte: baseDate
+        });
+    };
 
+    const handleConfirmQuickTransfer = async () => {
+        if (actionLockRef.current || submitting || !quickTransferModal) return;
+        const { row: t, index, det, aplicarContraparte, fechaAplicadoActual, fechaAplicadoContraparte } = quickTransferModal;
+        if (!fechaAplicadoActual) {
+            addToast('Indica la fecha de aplicación para la cuenta actual', 'warning');
+            return;
+        }
+        if (t.fecha_ymd && fechaAplicadoActual < t.fecha_ymd) {
+            addToast(`La fecha de aplicación no puede ser anterior a la fecha del movimiento (${formatYmdToDisplay(t.fecha_ymd)})`, 'warning');
+            return;
+        }
+        if (resumen.periodo_cerrado_hasta && fechaAplicadoActual <= resumen.periodo_cerrado_hasta) {
+            addToast(`Período cerrado hasta ${formatYmdToDisplay(resumen.periodo_cerrado_hasta)}. Elige una fecha abierta o solicita reapertura.`, 'warning');
+            return;
+        }
+        if (aplicarContraparte) {
+            if (!fechaAplicadoContraparte) {
+                addToast('Indica la fecha de aplicación para la cuenta contraparte', 'warning');
+                return;
+            }
+            if (t.fecha_ymd && fechaAplicadoContraparte < t.fecha_ymd) {
+                addToast(`La fecha de aplicación en contraparte no puede ser anterior a la fecha del movimiento (${formatYmdToDisplay(t.fecha_ymd)})`, 'warning');
+                return;
+            }
+        }
+
+        actionLockRef.current = true;
         setSubmitting(true);
         try {
             const res = await api.post('/bancos/conciliacion/vincular-transferencia-interna', {
@@ -1745,14 +1880,15 @@ export default function ConciliacionBancaria() {
                 cuenta_contraparte_id: det.cuenta_contraparte_id,
                 direccion_actual: t.tipo,
                 fecha: t.fecha_ymd || todayStr,
-                fecha_aplicado: t.fecha_ymd || fechaAplicadoInput || todayStr,
+                fecha_aplicado: fechaAplicadoActual,
+                fecha_aplicado_contraparte: aplicarContraparte ? fechaAplicadoContraparte : null,
                 documento: t.documento || '',
                 concepto: t.concepto_limpio || t.descripcion || '',
                 monto: Number(t.monto || 0),
                 cod_cta: t.cod_cta || '',
                 num_partida: t.num_partida || '',
                 aplicar_inmediatamente: true,
-                aplicar_contraparte: false
+                aplicar_contraparte: Boolean(aplicarContraparte)
             }, {
                 headers: { 'X-Idempotency-Key': makeIdempotencyKey() }
             });
@@ -1775,10 +1911,12 @@ export default function ConciliacionBancaria() {
                     return next;
                 });
             }
+            setQuickTransferModal(null);
             fetchData({ preserveSelection: true });
         } catch (err) {
             addToast(err.response?.data?.message || 'Error al crear transferencia interna desde extracto', 'error');
         } finally {
+            actionLockRef.current = false;
             setSubmitting(false);
         }
     };
@@ -2885,6 +3023,43 @@ export default function ConciliacionBancaria() {
     const diferenciaActual = Number((saldoBancoActual - saldoConciliadoLibros).toFixed(2));
     const esDiferenciaCero = Math.abs(diferenciaActual) < 0.009;
     const isRangeClosed = Boolean(resumen.periodo_cerrado_hasta && hasta && hasta <= resumen.periodo_cerrado_hasta);
+    const isFutureHasta = Boolean(hasta && hasta > todayStr);
+
+    const pendingTransfersCpApplied = useMemo(() => (
+        (pendientes || []).filter(p =>
+            Boolean(p.es_transferencia_interna && !p.fecha_aplicado && !p.fecha_aplicado_ymd && p.transfer_contraparte?.conciliado)
+        )
+    ), [pendientes]);
+
+    const pendingTransfersCpAppliedMonto = useMemo(() => (
+        pendingTransfersCpApplied.reduce((acc, p) => acc + Number(p.monto_display || p.monto || 0), 0)
+    ), [pendingTransfersCpApplied]);
+
+    const posfechadosInfo = useMemo(() => {
+        if (!isFutureHasta) {
+            return { totalCount: 0, chequesCount: 0, chequesMonto: 0, movsCount: 0, movsMonto: 0 };
+        }
+        const srv = resumen?.posfechados_resumen;
+        if (srv && srv.corte_futuro && srv.fecha_hasta === hasta) {
+            return {
+                totalCount: Number(srv.total_count || 0),
+                chequesCount: Number(srv.cheques_count || 0),
+                chequesMonto: Number(srv.cheques_monto || 0),
+                movsCount: Number(srv.movimientos_count || 0),
+                movsMonto: Number(srv.movimientos_monto || 0)
+            };
+        }
+        const localPost = (pendientes || []).filter(p => p.fecha_ymd && p.fecha_ymd > todayStr);
+        const localChq = localPost.filter(p => p.origen_tipo === 'CK');
+        const localMov = localPost.filter(p => p.origen_tipo === 'MOV');
+        return {
+            totalCount: localPost.length,
+            chequesCount: localChq.length,
+            chequesMonto: localChq.reduce((acc, c) => acc + Number(c.monto_display || c.monto || 0), 0),
+            movsCount: localMov.length,
+            movsMonto: localMov.reduce((acc, m) => acc + Number(m.monto_display || m.monto || 0), 0)
+        };
+    }, [isFutureHasta, resumen, hasta, pendientes, todayStr]);
 
     const seleccionPendientePreview = useMemo(() => {
         if (!selectedPendingKeys.size) {
@@ -3129,7 +3304,13 @@ export default function ConciliacionBancaria() {
                             type="date"
                             value={hasta}
                             onChange={e => { setHasta(e.target.value); setPeriodoPreset('custom'); }}
-                            style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
+                            title={isFutureHasta ? 'Fecha de corte posterior a hoy (incluye documentos posfechados)' : undefined}
+                            style={{
+                                width: '100%',
+                                height: '36px',
+                                fontSize: '0.825rem',
+                                borderColor: isFutureHasta ? 'rgba(245, 158, 11, 0.75)' : undefined
+                            }}
                         />
                     </div>
 
@@ -3220,6 +3401,61 @@ export default function ConciliacionBancaria() {
                                 </button>
                             )}
                         </div>
+                    </div>
+                )}
+
+                {isFutureHasta && (
+                    <div style={{
+                        background: 'rgba(245, 158, 11, 0.12)',
+                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                        padding: '0.55rem 1rem',
+                        borderRadius: 'var(--border-radius)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.5rem',
+                        fontSize: '0.8rem'
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#fbbf24', flex: '1 1 260px', minWidth: 0 }}>
+                            <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                            <span>
+                                <strong>Fecha de corte futura ({formatYmdToDisplay(hasta)}):</strong>{' '}
+                                {posfechadosInfo.totalCount > 0 ? (
+                                    <>
+                                        incluye{' '}
+                                        {posfechadosInfo.chequesCount > 0 && (
+                                            <strong>{posfechadosInfo.chequesCount} ch. posfechado(s) (${formatMoney(posfechadosInfo.chequesMonto)})</strong>
+                                        )}
+                                        {posfechadosInfo.chequesCount > 0 && posfechadosInfo.movsCount > 0 ? ' y ' : ''}
+                                        {posfechadosInfo.movsCount > 0 && (
+                                            <strong>{posfechadosInfo.movsCount} mov. posfechado(s) (${formatMoney(posfechadosInfo.movsMonto)})</strong>
+                                        )}
+                                        , que inflan <em>Saldo Chequera</em> y <em>Pendientes</em> (se netean en <em>Saldo Banco Sistema</em>).
+                                    </>
+                                ) : (
+                                    <>puede incluir documentos emitidos después de hoy ({formatYmdToDisplay(todayStr)}) en <em>Saldo Chequera</em> y <em>Pendientes</em>.</>
+                                )}
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleAdjustHastaToToday}
+                            className="btn-secondary"
+                            style={{
+                                height: '28px',
+                                padding: '0 0.7rem',
+                                fontSize: '0.75rem',
+                                borderColor: 'rgba(245, 158, 11, 0.6)',
+                                color: '#fbbf24',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                whiteSpace: 'nowrap'
+                            }}
+                        >
+                            <Calendar size={13} /> Ajustar a hoy ({formatYmdToDisplay(todayStr)})
+                        </button>
                     </div>
                 )}
             </div>
@@ -3482,7 +3718,126 @@ export default function ConciliacionBancaria() {
                         </span>
                     </div>
                 )}
+
+                {isFutureHasta && (
+                    <div style={{
+                        background: 'rgba(245, 158, 11, 0.12)',
+                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                        padding: '0.55rem 1rem',
+                        borderRadius: 'var(--border-radius)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.5rem',
+                        fontSize: '0.8rem'
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#fbbf24', flex: '1 1 260px', minWidth: 0 }}>
+                            <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                            <span>
+                                <strong>Fecha de corte futura ({formatYmdToDisplay(hasta)}):</strong>{' '}
+                                {posfechadosInfo.totalCount > 0 ? (
+                                    <>
+                                        incluye{' '}
+                                        {posfechadosInfo.chequesCount > 0 && (
+                                            <strong>{posfechadosInfo.chequesCount} ch. posfechado(s) (${formatMoney(posfechadosInfo.chequesMonto)})</strong>
+                                        )}
+                                        {posfechadosInfo.chequesCount > 0 && posfechadosInfo.movsCount > 0 ? ' y ' : ''}
+                                        {posfechadosInfo.movsCount > 0 && (
+                                            <strong>{posfechadosInfo.movsCount} mov. posfechado(s) (${formatMoney(posfechadosInfo.movsMonto)})</strong>
+                                        )}
+                                        , que inflan <em>Saldo Chequera</em> y <em>Pendientes</em> (se netean en <em>Saldo Banco Sistema</em>).
+                                    </>
+                                ) : (
+                                    <>puede incluir documentos emitidos después de hoy ({formatYmdToDisplay(todayStr)}) en <em>Saldo Chequera</em> y <em>Pendientes</em>.</>
+                                )}
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleAdjustHastaToToday}
+                            className="btn-secondary"
+                            style={{
+                                height: '28px',
+                                padding: '0 0.7rem',
+                                fontSize: '0.75rem',
+                                borderColor: 'rgba(245, 158, 11, 0.6)',
+                                color: '#fbbf24',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                whiteSpace: 'nowrap'
+                            }}
+                        >
+                            <Calendar size={13} /> Ajustar a hoy ({formatYmdToDisplay(todayStr)})
+                        </button>
+                    </div>
+                )}
             </div>
+
+            {/* 3.8 Aviso Prioritario: Transferencias Internas con Contraparte ya Aplicada */}
+            {pendingTransfersCpApplied.length > 0 && (
+                <div style={{
+                    background: 'rgba(139, 92, 246, 0.12)',
+                    border: '1px solid rgba(139, 92, 246, 0.45)',
+                    padding: '0.55rem 1rem',
+                    borderRadius: 'var(--border-radius)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '0.6rem',
+                    fontSize: '0.8rem'
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#ddd6fe', flex: '1 1 280px', minWidth: 0 }}>
+                        <ArrowRightLeft size={15} style={{ color: '#c4b5fd', flexShrink: 0 }} />
+                        <span>
+                            <strong>{pendingTransfersCpApplied.length} transferencia(s) interna(s)</strong> por{' '}
+                            <strong>${formatMoney(pendingTransfersCpAppliedMonto)}</strong> ya{' '}
+                            {pendingTransfersCpApplied.length === 1 ? 'está aplicada' : 'están aplicadas'} en la cuenta contraparte, pero{' '}
+                            {pendingTransfersCpApplied.length === 1 ? 'sigue en tránsito' : 'siguen en tránsito'} aquí.
+                            {pendingTransfersCpApplied.length === 1 && pendingTransfersCpApplied[0].transfer_contraparte && (
+                                <span style={{ color: '#c4b5fd', marginLeft: '0.35rem' }}>
+                                    ({pendingTransfersCpApplied[0].transfer_group_id} ·{' '}
+                                    {Number(pendingTransfersCpApplied[0].cargo) > 0 ? 'hacia' : 'desde'}{' '}
+                                    {pendingTransfersCpApplied[0].transfer_contraparte.banco_nombre} #{pendingTransfersCpApplied[0].transfer_contraparte.numero_cuenta}, apl.{' '}
+                                    {pendingTransfersCpApplied[0].transfer_contraparte.fecha_aplicado_display || 'sí'})
+                                </span>
+                            )}
+                        </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                        <button
+                            type="button"
+                            onClick={() => { setActiveTab('PENDIENTES'); setOnlyInternalTransfers(true); }}
+                            className="btn-secondary"
+                            style={{ height: '28px', padding: '0 0.7rem', fontSize: '0.74rem', borderColor: 'rgba(139, 92, 246, 0.55)', color: '#ddd6fe' }}
+                        >
+                            Ver en Pendientes
+                        </button>
+                        {pendingTransfersCpApplied.length === 1 && permFlags.can_manage_conciliacion ? (
+                            <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => handleConciliarTransferenciaPendiente(pendingTransfersCpApplied[0], { preferCounterpartyDate: true })}
+                                className="btn-primary"
+                                style={{ height: '28px', padding: '0 0.75rem', fontSize: '0.74rem', background: '#10b981', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            >
+                                <Check size={13} /> Aplicar aquí (${formatMoney(pendingTransfersCpApplied[0].monto_display || pendingTransfersCpApplied[0].monto)})
+                            </button>
+                        ) : pendingTransfersCpApplied.length > 1 ? (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('TRANSFERENCIAS')}
+                                className="btn-primary"
+                                style={{ height: '28px', padding: '0 0.75rem', fontSize: '0.74rem', background: '#7c3aed' }}
+                            >
+                                Ver en Transferencias
+                            </button>
+                        ) : null}
+                    </div>
+                </div>
+            )}
 
             {/* 4. Selector de Pestañas & Búsqueda */}
             <div className="card glass" style={{ padding: '0.75rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
@@ -3681,10 +4036,11 @@ export default function ConciliacionBancaria() {
                     loadingCruces={loadingCruces}
                     resumen={resumen}
                     submitting={submitting}
+                    canManageConciliacion={permFlags.can_manage_conciliacion}
                     onOpenReceiptLightbox={openReceiptLightbox}
                     onVincularControlPago={handleVincularControlPago}
                     onVincularEspejoExistente={handleVincularEspejoExistente}
-                    onConciliarSingle={handleConciliarSingle}
+                    onConciliarSingle={(t) => handleConciliarTransferenciaPendiente(t, { preferCounterpartyDate: true })}
                     onDesconciliarCruce={handleDesconciliarCruce}
                     onNavigateNuevaTransferencia={() => navigateToBancosTarget(navigate, 'transferencias', currentCuenta ? {
                         empresaId: currentCuenta.empresa_codigo || currentCuenta.empresa_id,
@@ -3758,6 +4114,9 @@ export default function ConciliacionBancaria() {
                                     const agingMeta = activeTab === 'PENDIENTES' && row.origen_tipo === 'CK' && row.dias_circulacion !== undefined && row.dias_circulacion !== null
                                         ? getAgingBadgeMeta(row)
                                         : null;
+                                    const isAppliedAfterCutoff = activeTab === 'PENDIENTES' && Boolean(row.fecha_aplicado || row.fecha_aplicado_ymd);
+                                    const isPendingTransferCpApplied = activeTab === 'PENDIENTES' && !isAppliedAfterCutoff && Boolean(row.es_transferencia_interna && row.transfer_contraparte?.conciliado);
+                                    const isPostDatedRow = activeTab === 'PENDIENTES' && Boolean(row.fecha_ymd && row.fecha_ymd > todayStr);
                                     const hasReceipt = row.origen_tipo === 'MOV' && (row.comprobantes_count > 0 || row.comprobante_url || row.signed_url);
 
                                     return (
@@ -3765,7 +4124,9 @@ export default function ConciliacionBancaria() {
                                             key={row.key || idx}
                                             style={{
                                                 borderBottom: '1px solid rgba(255,255,255,0.05)',
-                                                background: isSelected ? 'rgba(37, 99, 235, 0.1)' : 'transparent',
+                                                background: isSelected
+                                                    ? 'rgba(37, 99, 235, 0.1)'
+                                                    : (isPendingTransferCpApplied ? 'rgba(139, 92, 246, 0.09)' : 'transparent'),
                                                 transition: 'background 0.15s'
                                             }}
                                         >
@@ -3780,13 +4141,44 @@ export default function ConciliacionBancaria() {
                                                 </td>
                                             )}
                                             <td style={{ padding: '0.45rem 0.5rem', fontWeight: '500' }}>
-                                                {row.fecha_display || '-'}
+                                                <div>{row.fecha_display || '-'}</div>
+                                                {isPostDatedRow && (
+                                                    <span style={{
+                                                        display: 'inline-block',
+                                                        marginTop: '2px',
+                                                        fontSize: '0.65rem',
+                                                        fontWeight: 700,
+                                                        padding: '0.08rem 0.35rem',
+                                                        borderRadius: '4px',
+                                                        background: 'rgba(245, 158, 11, 0.16)',
+                                                        color: '#fbbf24',
+                                                        border: '1px solid rgba(245, 158, 11, 0.4)'
+                                                    }}>
+                                                        Posfechado
+                                                    </span>
+                                                )}
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
                                                 {renderTipoBadge(row.tipo, row.tipo_remesa_descripcion)}
                                             </td>
                                             <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: '600' }}>
                                                 <div>{row.documento || '-'}</div>
+                                                {isAppliedAfterCutoff && (
+                                                    <span style={{
+                                                        display: 'inline-block',
+                                                        marginTop: '2px',
+                                                        fontFamily: 'inherit',
+                                                        fontSize: '0.66rem',
+                                                        fontWeight: 700,
+                                                        padding: '0.08rem 0.35rem',
+                                                        borderRadius: '4px',
+                                                        background: 'rgba(59, 130, 246, 0.14)',
+                                                        color: '#93c5fd',
+                                                        border: '1px solid rgba(59, 130, 246, 0.35)'
+                                                    }}>
+                                                        Apl. posterior ({row.fecha_aplicado_display || formatYmdToDisplay(row.fecha_aplicado_ymd)})
+                                                    </span>
+                                                )}
                                                 {row.es_transferencia_interna && (
                                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', marginTop: '2px', fontFamily: 'inherit' }}>
                                                         <span style={{
@@ -3803,13 +4195,21 @@ export default function ConciliacionBancaria() {
                                                         {row.transfer_contraparte && (
                                                             <span style={{
                                                                 fontSize: '0.66rem',
-                                                                fontWeight: 600,
+                                                                fontWeight: isPendingTransferCpApplied ? 700 : 600,
                                                                 padding: '0.1rem 0.35rem',
                                                                 borderRadius: '4px',
-                                                                background: row.transfer_contraparte.conciliado ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.14)',
-                                                                color: row.transfer_contraparte.conciliado ? '#34d399' : '#fbbf24'
+                                                                background: isPendingTransferCpApplied
+                                                                    ? 'rgba(245, 158, 11, 0.18)'
+                                                                    : (row.transfer_contraparte.conciliado ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.14)'),
+                                                                color: isPendingTransferCpApplied
+                                                                    ? '#fbbf24'
+                                                                    : (row.transfer_contraparte.conciliado ? '#34d399' : '#fbbf24'),
+                                                                border: isPendingTransferCpApplied ? '1px solid rgba(245, 158, 11, 0.45)' : 'none'
                                                             }}>
-                                                                {Number(row.cargo) > 0 ? '→' : '←'} {row.transfer_contraparte.banco_nombre} #{row.transfer_contraparte.numero_cuenta} ({row.transfer_contraparte.conciliado ? 'Conc.' : 'Pend.'})
+                                                                {Number(row.cargo) > 0 ? '→' : '←'} {row.transfer_contraparte.banco_nombre} #{row.transfer_contraparte.numero_cuenta}{' '}
+                                                                {isPendingTransferCpApplied
+                                                                    ? `(Apl. ${row.transfer_contraparte.fecha_aplicado_display || 'Sí'} · Pendiente aquí)`
+                                                                    : `(${row.transfer_contraparte.conciliado ? 'Conc.' : 'Pend.'})`}
                                                             </span>
                                                         )}
                                                     </div>
@@ -3911,16 +4311,45 @@ export default function ConciliacionBancaria() {
                                                         )
                                                     ) : (
                                                         <>
-                                                            <button
-                                                                onClick={() => handleConciliarSingle(row)}
-                                                                disabled={submitting}
-                                                                className="icon-btn"
-                                                                title="Conciliar individualmente"
-                                                                style={{ padding: '4px', color: '#10b981' }}
-                                                            >
-                                                                <Check size={15} />
-                                                            </button>
-                                                            {permFlags.can_delete_movimiento && row.origen_tipo === 'MOV' && !row.es_contabilizado && !isRowClosed && !row.es_transferencia_interna && (
+                                                            {isAppliedAfterCutoff ? (
+                                                                <span
+                                                                    title={`Ya conciliado en fecha posterior al corte (${row.fecha_aplicado_display || formatYmdToDisplay(row.fecha_aplicado_ymd)})`}
+                                                                    style={{ fontSize: '0.69rem', color: '#93c5fd', fontWeight: 600, padding: '0 4px' }}
+                                                                >
+                                                                    Post-corte
+                                                                </span>
+                                                            ) : permFlags.can_manage_conciliacion && isPendingTransferCpApplied ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleConciliarTransferenciaPendiente(row, { preferCounterpartyDate: false })}
+                                                                    disabled={submitting}
+                                                                    className="btn-primary"
+                                                                    title="Aplicar esta transferencia en la cuenta actual"
+                                                                    style={{
+                                                                        height: '26px',
+                                                                        padding: '0 0.5rem',
+                                                                        fontSize: '0.7rem',
+                                                                        background: '#10b981',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '3px',
+                                                                        whiteSpace: 'nowrap'
+                                                                    }}
+                                                                >
+                                                                    <Check size={12} /> Aplicar
+                                                                </button>
+                                                            ) : permFlags.can_manage_conciliacion ? (
+                                                                <button
+                                                                    onClick={() => handleConciliarSingle(row)}
+                                                                    disabled={submitting}
+                                                                    className="icon-btn"
+                                                                    title="Conciliar individualmente"
+                                                                    style={{ padding: '4px', color: '#10b981' }}
+                                                                >
+                                                                    <Check size={15} />
+                                                                </button>
+                                                            ) : null}
+                                                            {permFlags.can_delete_movimiento && !isAppliedAfterCutoff && row.origen_tipo === 'MOV' && !row.es_contabilizado && !isRowClosed && !row.es_transferencia_interna && (
                                                                 <button
                                                                     onClick={() => handleDeletePendingMovement(row)}
                                                                     disabled={submitting}
@@ -4544,14 +4973,14 @@ export default function ConciliacionBancaria() {
                                                                         <Link2 size={12} /> Vincular y Conciliar
                                                                     </button>
                                                                 )}
-                                                                {t.transferencia_interna_detectada?.tipo === 'NUMERO_CUENTA_INTERNA' && (
+                                                                {permFlags.can_manage_conciliacion && t.transferencia_interna_detectada?.tipo === 'NUMERO_CUENTA_INTERNA' && (
                                                                     <button
                                                                         type="button"
                                                                         disabled={submitting}
                                                                         onClick={() => handleCrearParTransferenciaDesdeExtracto(t, idx)}
                                                                         className="btn-secondary"
                                                                         style={{ padding: '4px 8px', fontSize: '0.71rem', borderColor: 'rgba(139, 92, 246, 0.5)', color: '#c4b5fd', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
-                                                                        title="Crear transferencia interna en ambas cuentas (aplicada aquí y pendiente en contraparte)"
+                                                                        title="Crear transferencia interna en ambas cuentas (permite elegir si aplicar también en contraparte)"
                                                                     >
                                                                         <ArrowRightLeft size={12} /> Crear Transf.
                                                                     </button>
@@ -4673,8 +5102,34 @@ export default function ConciliacionBancaria() {
                                         ))}
                                     </select>
                                     {isInternalTransfer && (
-                                        <div style={{ fontSize: '0.73rem', color: '#c4b5fd', marginTop: '0.25rem' }}>
-                                            Este registro pertenece a una transferencia interna vinculada; el tipo no puede cambiarse aquí para mantener la simetría contable.
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.25rem' }}>
+                                            <div style={{ fontSize: '0.73rem', color: '#c4b5fd' }}>
+                                                Este registro pertenece a una transferencia interna vinculada; el tipo no puede cambiarse aquí para mantener la simetría contable.
+                                            </div>
+                                            {selectedItem?.transfer_contraparte && !selectedItem.fecha_aplicado && selectedItem.transfer_contraparte.conciliado && (
+                                                <div style={{
+                                                    fontSize: '0.73rem',
+                                                    color: '#fbbf24',
+                                                    background: 'rgba(245, 158, 11, 0.14)',
+                                                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                                                    borderRadius: '6px',
+                                                    padding: '0.4rem 0.6rem'
+                                                }}>
+                                                    La contraparte ({selectedItem.transfer_contraparte.banco_nombre} #{selectedItem.transfer_contraparte.numero_cuenta}) ya fue aplicada el <strong>{selectedItem.transfer_contraparte.fecha_aplicado_display || 'sí'}</strong>, pero este movimiento sigue pendiente de conciliar aquí.
+                                                </div>
+                                            )}
+                                            {selectedItem?.transfer_contraparte && selectedItem.fecha_aplicado && !selectedItem.transfer_contraparte.conciliado && (
+                                                <div style={{
+                                                    fontSize: '0.73rem',
+                                                    color: '#93c5fd',
+                                                    background: 'rgba(59, 130, 246, 0.1)',
+                                                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                                                    borderRadius: '6px',
+                                                    padding: '0.4rem 0.6rem'
+                                                }}>
+                                                    La contraparte ({selectedItem.transfer_contraparte.banco_nombre} #{selectedItem.transfer_contraparte.numero_cuenta}) aún está pendiente de conciliar en su cuenta.
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
@@ -4990,6 +5445,197 @@ export default function ConciliacionBancaria() {
                 renderTipoBadge={renderTipoBadge}
                 formatMoney={formatMoney}
             />
+
+            {/* ── MODAL 5.1: CREAR TRANSFERENCIA RÁPIDA DESDE EXTRACTO (CON OPCIÓN CONTRAPARTE) ── */}
+            <Modal
+                open={Boolean(quickTransferModal)}
+                onClose={() => !submitting && setQuickTransferModal(null)}
+                title="Crear Transferencia Interna desde Extracto"
+                size="md"
+                footer={quickTransferModal ? (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', flexWrap: 'wrap', width: '100%' }}>
+                        <button
+                            type="button"
+                            onClick={() => setQuickTransferModal(null)}
+                            className="btn-secondary"
+                            disabled={submitting}
+                            style={{ height: '36px', fontSize: '0.82rem' }}
+                        >
+                            Cancelar
+                        </button>
+                        <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => {
+                                const { row, index } = quickTransferModal;
+                                setQuickTransferModal(null);
+                                handleOpenAssignModal(row, index, { es_transferencia_interna: true });
+                            }}
+                            className="btn-secondary"
+                            style={{ height: '36px', fontSize: '0.82rem', borderColor: 'rgba(139, 92, 246, 0.5)', color: '#c4b5fd' }}
+                        >
+                            Configurar detalles...
+                        </button>
+                        <button
+                            type="button"
+                            disabled={
+                                submitting ||
+                                Boolean(resumen.periodo_cerrado_hasta && quickTransferModal.fechaAplicadoActual && quickTransferModal.fechaAplicadoActual <= resumen.periodo_cerrado_hasta)
+                            }
+                            onClick={handleConfirmQuickTransfer}
+                            className="btn-primary"
+                            style={{ height: '36px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                        >
+                            <Check size={15} /> {submitting ? 'Creando...' : 'Confirmar y Crear'}
+                        </button>
+                    </div>
+                ) : null}
+            >
+                {quickTransferModal && (() => {
+                    const { row, det, isInterbank, aplicarContraparte, fechaAplicadoActual, fechaAplicadoContraparte } = quickTransferModal;
+                    const cpLabel = det.tipo === 'NUMERO_CUENTA_INTERNA' || det.banco_nombre
+                        ? `${det.banco_nombre || ''} #${det.numero_cuenta || ''} (${det.empresa_nombre || 'Contraparte'})`.trim()
+                        : 'Cuenta contraparte';
+                    const isSalidaActual = row.tipo === 'CARGO';
+                    return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', fontSize: '0.825rem' }}>
+                            <div style={{
+                                padding: '0.7rem 0.9rem',
+                                borderRadius: 'var(--border-radius)',
+                                background: 'rgba(139, 92, 246, 0.1)',
+                                border: '1px solid rgba(139, 92, 246, 0.35)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.35rem'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                    <span style={{ fontWeight: 700, color: '#ddd6fe' }}>
+                                        {isSalidaActual ? 'SALIDA (CARGO) → ENTRADA (ABONO)' : 'ENTRADA (ABONO) ← SALIDA (CARGO)'}
+                                    </span>
+                                    <strong style={{ fontSize: '0.95rem', color: isSalidaActual ? '#fca5a5' : '#6ee7b7' }}>
+                                        ${formatMoney(row.monto)}
+                                    </strong>
+                                </div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                                    <strong>Cuenta actual (se aplicará):</strong> {currentCuenta?.banco_nombre || ''} #{currentCuenta?.numero || ''} · Ref: <strong>{row.documento || 'Auto'}</strong>
+                                </div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                                    <strong>Cuenta contraparte:</strong> {cpLabel}
+                                </div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>
+                                    <strong>Concepto:</strong> {row.concepto_limpio || row.descripcion || '-'}
+                                </div>
+                            </div>
+
+                            <div className="form-grid form-grid-2" style={{ gap: '0.75rem' }}>
+                                <div>
+                                    <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
+                                        Fecha aplicado cuenta actual:
+                                    </label>
+                                    <input
+                                        type="date"
+                                        min={row.fecha_ymd || undefined}
+                                        max={todayStr}
+                                        value={fechaAplicadoActual}
+                                        onChange={e => setQuickTransferModal(prev => prev ? { ...prev, fechaAplicadoActual: e.target.value } : prev)}
+                                        style={{ width: '100%', height: '36px', fontSize: '0.82rem' }}
+                                    />
+                                </div>
+                                {aplicarContraparte && (
+                                    <div>
+                                        <label style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>
+                                            Fecha aplicado contraparte:
+                                        </label>
+                                        <input
+                                            type="date"
+                                            min={row.fecha_ymd || undefined}
+                                            max={todayStr}
+                                            value={fechaAplicadoContraparte}
+                                            onChange={e => setQuickTransferModal(prev => prev ? { ...prev, fechaAplicadoContraparte: e.target.value } : prev)}
+                                            style={{ width: '100%', height: '36px', fontSize: '0.82rem' }}
+                                        />
+                                    </div>
+                                )}
+                            </div>
+                            {resumen.periodo_cerrado_hasta && fechaAplicadoActual && fechaAplicadoActual <= resumen.periodo_cerrado_hasta && (
+                                <div style={{
+                                    display: 'flex',
+                                    alignItems: 'flex-start',
+                                    gap: '0.45rem',
+                                    padding: '0.45rem 0.65rem',
+                                    borderRadius: 'var(--border-radius)',
+                                    background: 'rgba(245, 158, 11, 0.14)',
+                                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                                    color: '#fbbf24',
+                                    fontSize: '0.74rem'
+                                }}>
+                                    <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                                    <span>
+                                        Período cerrado hasta {formatYmdToDisplay(resumen.periodo_cerrado_hasta)} en esta cuenta. Elige una fecha posterior o solicita reapertura.
+                                    </span>
+                                </div>
+                            )}
+
+                            <div style={{
+                                padding: '0.65rem 0.85rem',
+                                borderRadius: 'var(--border-radius)',
+                                background: 'rgba(255,255,255,0.03)',
+                                border: '1px solid var(--border)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.45rem'
+                            }}>
+                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={Boolean(aplicarContraparte)}
+                                        onChange={e => {
+                                            const checked = e.target.checked;
+                                            setQuickTransferModal(prev => prev ? {
+                                                ...prev,
+                                                aplicarContraparte: checked,
+                                                fechaAplicadoContraparte: checked ? (prev.fechaAplicadoActual || prev.row?.fecha_ymd || todayStr) : prev.fechaAplicadoContraparte
+                                            } : prev);
+                                        }}
+                                        style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                                    />
+                                    <span style={{ fontWeight: 600 }}>
+                                        Conciliar también en cuenta {isSalidaActual ? 'destino' : 'origen'}
+                                    </span>
+                                </label>
+                                {isInterbank && aplicarContraparte && (
+                                    <div style={{
+                                        display: 'flex',
+                                        alignItems: 'flex-start',
+                                        gap: '0.45rem',
+                                        padding: '0.45rem 0.65rem',
+                                        borderRadius: 'var(--border-radius)',
+                                        background: 'rgba(245, 158, 11, 0.14)',
+                                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                                        color: '#fbbf24',
+                                        fontSize: '0.74rem'
+                                    }}>
+                                        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                                        <span>
+                                            Transferencia interbancaria ({currentCuenta?.banco_nombre || 'Origen'} ↔ {det.banco_nombre || 'Contraparte'}): confirme que ya aparece en el extracto de la contraparte antes de aplicarla.
+                                        </span>
+                                    </div>
+                                )}
+                                {isInterbank && !aplicarContraparte && (
+                                    <div style={{ fontSize: '0.73rem', color: '#93c5fd' }}>
+                                        Transferencia interbancaria: por defecto quedará en tránsito en la contraparte hasta conciliar su extracto. Marque la casilla solo si ya confirmó que liquidó en banco.
+                                    </div>
+                                )}
+                                {!isInterbank && !aplicarContraparte && (
+                                    <div style={{ fontSize: '0.73rem', color: '#6ee7b7' }}>
+                                        Mismo banco ({currentCuenta?.banco_nombre || ''}): si el movimiento ya refleja en ambas cuentas, puede marcar la casilla para aplicar ambos lados de una vez.
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    );
+                })()}
+            </Modal>
 
             {/* ── MODAL 6 + 7: PERÍODOS CERRADOS, SOLICITUDES DE REAPERTURA Y AUDITORÍA ── */}
             <PeriodosAuditoriaModal

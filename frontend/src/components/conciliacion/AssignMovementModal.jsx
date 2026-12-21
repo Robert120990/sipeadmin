@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Link2, ArrowRightLeft, Check, Search } from 'lucide-react';
+import { Plus, Link2, ArrowRightLeft, Check, Search, AlertTriangle } from 'lucide-react';
 import Modal from '../Modal';
 import ConceptoAutocomplete from '../ConceptoAutocomplete';
 import { formatCuentaLabel, sortCuentas } from '../../utils/cuentaUtils';
@@ -45,6 +45,13 @@ export default function AssignMovementModal({
     const isIntercompany = Boolean(
         selectedCpAcc && currentAccObj &&
         Number(selectedCpAcc.empresa_id) !== Number(currentAccObj.empresa_id)
+    );
+    const isInterbank = Boolean(
+        selectedCpAcc && currentAccObj && (
+            (selectedCpAcc.banco_id && currentAccObj.banco_id && Number(selectedCpAcc.banco_id) !== Number(currentAccObj.banco_id)) ||
+            (!selectedCpAcc.banco_id && selectedCpAcc.banco_nombre && currentAccObj.banco_nombre &&
+                String(selectedCpAcc.banco_nombre).trim().toUpperCase() !== String(currentAccObj.banco_nombre).trim().toUpperCase())
+        )
     );
     const originAcc = assignFormData.tipo === 'CARGO' ? currentAccObj : selectedCpAcc;
     const destAcc = assignFormData.tipo === 'CARGO' ? selectedCpAcc : currentAccObj;
@@ -494,26 +501,103 @@ export default function AssignMovementModal({
                                         </div>
 
                                         {!(assignFormData.usar_espejo_existente && hasValidEspejo) && (
-                                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem', paddingTop: '0.15rem' }}>
-                                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={Boolean(assignFormData.aplicar_contraparte)}
-                                                        onChange={e => setAssignFormData(prev => ({ ...prev, aplicar_contraparte: e.target.checked }))}
-                                                        style={{ width: '16px', height: '16px', cursor: 'pointer' }}
-                                                    />
-                                                    <span>Conciliar también en cuenta {assignFormData.tipo === 'CARGO' ? 'destino' : 'origen'}</span>
-                                                </label>
-                                                {assignFormData.aplicar_contraparte && (
-                                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                                                        <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Fecha aplicado contraparte:</span>
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', paddingTop: '0.15rem' }}>
+                                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
+                                                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
                                                         <input
-                                                            type="date"
-                                                            value={assignFormData.fecha_aplicado_contraparte || assignFormData.fecha_aplicado || assignFormData.fecha || todayStr}
-                                                            onChange={e => setAssignFormData(prev => ({ ...prev, fecha_aplicado_contraparte: e.target.value }))}
-                                                            style={{ width: '145px', height: '34px', fontSize: '0.8rem' }}
-                                                            required
+                                                            type="checkbox"
+                                                            checked={Boolean(assignFormData.aplicar_contraparte)}
+                                                            onChange={e => {
+                                                                const checked = e.target.checked;
+                                                                setAssignFormData(prev => ({
+                                                                    ...prev,
+                                                                    aplicar_contraparte: checked,
+                                                                    fecha_aplicado_contraparte: checked
+                                                                        ? (prev.fecha_aplicado_contraparte || prev.fecha_aplicado || prev.fecha || todayStr)
+                                                                        : prev.fecha_aplicado_contraparte
+                                                                }));
+                                                            }}
+                                                            style={{ width: '16px', height: '16px', cursor: 'pointer' }}
                                                         />
+                                                        <span>Conciliar también en cuenta {assignFormData.tipo === 'CARGO' ? 'destino' : 'origen'}</span>
+                                                    </label>
+                                                    {assignFormData.aplicar_contraparte && (
+                                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                                                            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>Fecha aplicado contraparte:</span>
+                                                            <input
+                                                                type="date"
+                                                                min={assignFormData.fecha || undefined}
+                                                                max={todayStr}
+                                                                value={assignFormData.fecha_aplicado_contraparte || assignFormData.fecha_aplicado || assignFormData.fecha || todayStr}
+                                                                onChange={e => setAssignFormData(prev => ({ ...prev, fecha_aplicado_contraparte: e.target.value }))}
+                                                                style={{ width: '145px', height: '34px', fontSize: '0.8rem' }}
+                                                                required
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                {assignFormData.aplicar_contraparte && assignFormData.fecha_aplicado_contraparte && assignFormData.fecha && assignFormData.fecha_aplicado_contraparte < assignFormData.fecha && (
+                                                    <div style={{
+                                                        display: 'flex',
+                                                        alignItems: 'flex-start',
+                                                        gap: '0.45rem',
+                                                        padding: '0.4rem 0.65rem',
+                                                        borderRadius: 'var(--border-radius)',
+                                                        background: 'rgba(245, 158, 11, 0.14)',
+                                                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                                                        color: '#fbbf24',
+                                                        fontSize: '0.73rem',
+                                                        lineHeight: 1.35
+                                                    }}>
+                                                        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                                                        <span>
+                                                            La fecha de aplicación de la contraparte no puede ser anterior a la fecha de la transferencia ({assignFormData.fecha}).
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                {selectedCpAcc && isInterbank && assignFormData.aplicar_contraparte && (
+                                                    <div style={{
+                                                        display: 'flex',
+                                                        alignItems: 'flex-start',
+                                                        gap: '0.45rem',
+                                                        padding: '0.45rem 0.65rem',
+                                                        borderRadius: 'var(--border-radius)',
+                                                        background: 'rgba(245, 158, 11, 0.14)',
+                                                        border: '1px solid rgba(245, 158, 11, 0.45)',
+                                                        color: '#fbbf24',
+                                                        fontSize: '0.74rem',
+                                                        lineHeight: 1.35
+                                                    }}>
+                                                        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                                                        <span>
+                                                            Transferencia interbancaria ({originAcc?.banco_nombre || 'Origen'} → {destAcc?.banco_nombre || 'Destino'}): confirme que el movimiento ya aparece acreditado/debitado en el extracto de la contraparte (Transfer365/ACH puede liquidar en otra fecha).
+                                                        </span>
+                                                    </div>
+                                                )}
+                                                {selectedCpAcc && isInterbank && !assignFormData.aplicar_contraparte && (
+                                                    <div style={{
+                                                        padding: '0.4rem 0.65rem',
+                                                        borderRadius: 'var(--border-radius)',
+                                                        background: 'rgba(59, 130, 246, 0.08)',
+                                                        border: '1px solid rgba(59, 130, 246, 0.28)',
+                                                        color: '#93c5fd',
+                                                        fontSize: '0.73rem',
+                                                        lineHeight: 1.35
+                                                    }}>
+                                                        Transferencia interbancaria ({originAcc?.banco_nombre || 'Origen'} → {destAcc?.banco_nombre || 'Destino'}): por seguridad contable la contraparte quedará en tránsito hasta conciliar su extracto. Marque la casilla solo si ya confirmó que cayó en banco.
+                                                    </div>
+                                                )}
+                                                {selectedCpAcc && !isInterbank && !assignFormData.aplicar_contraparte && (
+                                                    <div style={{
+                                                        padding: '0.4rem 0.65rem',
+                                                        borderRadius: 'var(--border-radius)',
+                                                        background: 'rgba(16, 185, 129, 0.08)',
+                                                        border: '1px solid rgba(16, 185, 129, 0.28)',
+                                                        color: '#6ee7b7',
+                                                        fontSize: '0.73rem',
+                                                        lineHeight: 1.35
+                                                    }}>
+                                                        Mismo banco ({currentAccObj?.banco_nombre || ''}): si el movimiento ya refleja en ambas cuentas, puede marcar la casilla para conciliar ambos lados de una vez.
                                                     </div>
                                                 )}
                                             </div>

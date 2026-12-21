@@ -10,6 +10,7 @@ export default function ConciliacionSecondaryTabs({
     loadingCruces,
     resumen,
     submitting,
+    canManageConciliacion = true,
     onOpenReceiptLightbox,
     onVincularControlPago,
     onVincularEspejoExistente,
@@ -293,17 +294,27 @@ export default function ConciliacionSecondaryTabs({
                                                     : t.estado_simetria === 'FALTA_CONTRAPARTE' ? '◐ Falta Contraparte'
                                                         : '⏳ Ambas Pendientes'}
                                         </span>
+                                        {t.transfer_contraparte?.conciliado && t.transfer_contraparte?.fecha_aplicado_display && (
+                                            <div style={{ fontSize: '0.68rem', color: '#34d399', marginTop: '2px' }}>
+                                                Contraparte apl: {t.transfer_contraparte.fecha_aplicado_display}
+                                            </div>
+                                        )}
+                                        {t.estado_simetria === 'FALTA_CONTRAPARTE' && t.transfer_contraparte?.numero_cuenta && (
+                                            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                                Pendiente en #{t.transfer_contraparte.numero_cuenta}
+                                            </div>
+                                        )}
                                     </td>
                                     <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 800, color: t.direccion === 'CARGO' ? '#ef4444' : '#10b981' }}>
                                         ${formatMoney(t.monto)}
                                     </td>
                                     <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
                                         <div style={{ display: 'inline-flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-                                            {!t.conciliado && (
+                                            {!t.conciliado && canManageConciliacion && (
                                                 <button
                                                     type="button"
                                                     disabled={submitting}
-                                                    onClick={() => onConciliarSingle({ id: t.id, origen_tipo: 'MOV', documento: t.documento })}
+                                                    onClick={() => onConciliarSingle({ ...t, origen_tipo: 'MOV' })}
                                                     className="btn-primary"
                                                     style={{ height: '26px', padding: '0 0.55rem', fontSize: '0.7rem', background: '#10b981' }}
                                                 >
