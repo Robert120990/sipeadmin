@@ -1230,6 +1230,318 @@ router.get('/operaciones/pedidos-programados/consolidado', authenticateToken, re
     }
 });
 
+// ---------------------------------------------------------------------------
+// Planificador IA: Ajustes de escenario y Pedidos Directos a Cliente (DB local)
+// ---------------------------------------------------------------------------
+let plannerScenarioTableChecked = false;
+async function ensurePlannerScenarioTable(localDb) {
+    if (plannerScenarioTableChecked) return;
+    await localDb.query(`
+        CREATE TABLE IF NOT EXISTS planificador_escenario_items (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            item_type ENUM('station_override', 'direct_client') NOT NULL,
+            action_type ENUM('upsert', 'skip') NOT NULL DEFAULT 'upsert',
+            station_id VARCHAR(50) NULL,
+            client_name VARCHAR(150) NULL,
+            brand VARCHAR(30) NULL DEFAULT 'OTRA',
+            delivery_date DATE NOT NULL,
+            original_date DATE NULL,
+            tanker_id INT NULL,
+            carrier_id INT NULL,
+            diesel DECIMAL(12,2) NOT NULL DEFAULT 0,
+            regular DECIMAL(12,2) NOT NULL DEFAULT 0,
+            super_gln DECIMAL(12,2) NOT NULL DEFAULT 0,
+            iondiesel DECIMAL(12,2) NOT NULL DEFAULT 0,
+            custom_cost DECIMAL(12,2) NULL,
+            compartment_plan_json LONGTEXT NULL,
+            notes VARCHAR(255) NULL,
+            created_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_plan_delivery (delivery_date),
+            INDEX idx_plan_type_station (item_type, station_id)
+        )
+    `);
+    plannerScenarioTableChecked = true;
+}
+
+const VALID_PLANNER_BRANDS = new Set(['PUMA', 'SHELL', 'OTRA']);
+const PLANNER_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function formatPlannerScenarioRow(row) {
+    if (!row) return null;
+    let compartmentPlan = null;
+    if (row.compartment_plan_json) {
+        try {
+            const parsed = JSON.parse(row.compartment_plan_json);
+            if (Array.isArray(parsed)) compartmentPlan = parsed;
+        } catch {
+            compartmentPlan = null;
+        }
+    }
+    const diesel = Number(row.diesel) || 0;
+    const regular = Number(row.regular) || 0;
+    const superGln = Number(row.super_gln) || 0;
+    const iondiesel = Number(row.iondiesel) || 0;
+    return {
+        id: row.id,
+        item_type: row.item_type,
+        action_type: row.action_type || 'upsert',
+        station_id: row.station_id || null,
+        client_name: row.client_name || null,
+        brand: row.brand || 'OTRA',
+        delivery_date: formatDateYMD(row.delivery_date) || '',
+        original_date: formatDateYMD(row.original_date) || null,
+        tanker_id: row.tanker_id !== null && row.tanker_id !== undefined ? Number(row.tanker_id) : null,
+        carrier_id: row.carrier_id !== null && row.carrier_id !== undefined ? Number(row.carrier_id) : null,
+        diesel,
+        regular,
+        super_gln: superGln,
+        iondiesel,
+        total_gallons: diesel + regular + superGln + iondiesel,
+        custom_cost: row.custom_cost !== null && row.custom_cost !== undefined ? Number(row.custom_cost) : null,
+        compartment_plan: compartmentPlan,
+        notes: row.notes || '',
+        created_by: row.created_by || '',
+        created_at: row.created_at || null,
+        updated_at: row.updated_at || null
+    };
+}
+
+function validatePlannerScenarioPayload(body = {}) {
+    const itemType = String(body.item_type || '').trim();
+    if (itemType !== 'station_override' && itemType !== 'direct_client') {
+        return { error: 'Tipo de ajuste inválido (station_override o direct_client).' };
+    }
+
+    let actionType = String(body.action_type || 'upsert').trim();
+    if (itemType === 'direct_client') {
+        actionType = 'upsert';
+    } else if (actionType !== 'upsert' && actionType !== 'skip') {
+        return { error: 'Acción inválida (upsert o skip).' };
+    }
+
+    const deliveryDate = formatDateYMD(body.delivery_date);
+    if (!deliveryDate || !PLANNER_DATE_RE.test(deliveryDate)) {
+        return { error: 'La fecha de descarga debe tener formato YYYY-MM-DD.' };
+    }
+
+    const rawOriginalDate = body.original_date ? formatDateYMD(body.original_date) : null;
+    const originalDate = rawOriginalDate && PLANNER_DATE_RE.test(rawOriginalDate) ? rawOriginalDate : null;
+
+    const toNonNeg = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+    };
+    const diesel = actionType === 'skip' ? 0 : toNonNeg(body.diesel);
+    const regular = actionType === 'skip' ? 0 : toNonNeg(body.regular);
+    const superGln = actionType === 'skip' ? 0 : toNonNeg(body.super_gln ?? body.super);
+    const iondiesel = actionType === 'skip' ? 0 : toNonNeg(body.iondiesel);
+    const totalGallons = diesel + regular + superGln + iondiesel;
+
+    const stationId = itemType === 'station_override' ? String(body.station_id || '').trim().slice(0, 50) : null;
+    const clientName = itemType === 'direct_client' ? String(body.client_name || '').trim().slice(0, 150) : null;
+    const rawBrand = String(body.brand || 'OTRA').trim().toUpperCase();
+    const brand = VALID_PLANNER_BRANDS.has(rawBrand) ? rawBrand : 'OTRA';
+
+    if (itemType === 'station_override' && !stationId) {
+        return { error: 'Debe seleccionar una estación válida.' };
+    }
+    if (itemType === 'direct_client' && !clientName) {
+        return { error: 'Debe ingresar el nombre del cliente o destino.' };
+    }
+    if (actionType === 'upsert' && totalGallons <= 0) {
+        return { error: 'El pedido debe tener al menos un combustible con galones mayores a 0.' };
+    }
+
+    const tankerIdNum = Number(body.tanker_id);
+    const tankerId = Number.isInteger(tankerIdNum) && tankerIdNum > 0 ? tankerIdNum : null;
+    const carrierIdNum = Number(body.carrier_id);
+    const carrierId = Number.isInteger(carrierIdNum) && carrierIdNum > 0 ? carrierIdNum : null;
+
+    const customCostRaw = Number(body.custom_cost);
+    const customCost = (body.custom_cost !== '' && body.custom_cost !== null && body.custom_cost !== undefined && Number.isFinite(customCostRaw) && customCostRaw > 0)
+        ? Math.round(customCostRaw * 100) / 100
+        : null;
+
+    let compartmentPlanJson = null;
+    if (actionType === 'upsert' && Array.isArray(body.compartment_plan) && body.compartment_plan.length > 0) {
+        compartmentPlanJson = JSON.stringify(body.compartment_plan.slice(0, 24));
+    }
+
+    const notes = body.notes ? String(body.notes).trim().slice(0, 255) : null;
+
+    return {
+        data: {
+            item_type: itemType,
+            action_type: actionType,
+            station_id: stationId,
+            client_name: clientName,
+            brand,
+            delivery_date: deliveryDate,
+            original_date: originalDate,
+            tanker_id: tankerId,
+            carrier_id: carrierId,
+            diesel,
+            regular,
+            super_gln: superGln,
+            iondiesel,
+            custom_cost: customCost,
+            compartment_plan_json: compartmentPlanJson,
+            notes
+        }
+    };
+}
+
+router.get('/operaciones/planificador/ajustes', authenticateToken, requirePermission(pedidosViewPerms), async (req, res) => {
+    try {
+        const localDb = getDb();
+        await ensurePlannerScenarioTable(localDb);
+        const minDate = addDaysYMD(getElSalvadorTodayYMD(), -1);
+
+        const [rows] = await localDb.query(`
+            SELECT *
+            FROM planificador_escenario_items
+            WHERE delivery_date >= ?
+            ORDER BY delivery_date ASC, id ASC
+        `, [minDate]);
+
+        const [clientRows] = await localDb.query(`
+            SELECT DISTINCT TRIM(client_name) AS client_name
+            FROM planificador_escenario_items
+            WHERE item_type = 'direct_client'
+              AND client_name IS NOT NULL
+              AND TRIM(client_name) != ''
+            ORDER BY client_name ASC
+            LIMIT 100
+        `);
+
+        res.json({
+            items: (rows || []).map(formatPlannerScenarioRow),
+            clientNames: (clientRows || []).map((r) => r.client_name).filter(Boolean)
+        });
+    } catch (error) {
+        sendSafeError(res, error, 'Error al cargar ajustes del planificador');
+    }
+});
+
+router.post('/operaciones/planificador/ajustes', authenticateToken, requirePermission(['manage_pedidos', '/dashboard/operaciones/pedidos']), async (req, res) => {
+    try {
+        const { error, data } = validatePlannerScenarioPayload(req.body);
+        if (error) return res.status(400).json({ message: error });
+
+        const localDb = getDb();
+        await ensurePlannerScenarioTable(localDb);
+
+        const createdBy = String(req.user?.username || req.user?.email || req.user?.id || '').slice(0, 100);
+        const [result] = await localDb.query(`
+            INSERT INTO planificador_escenario_items (
+                item_type, action_type, station_id, client_name, brand,
+                delivery_date, original_date, tanker_id, carrier_id,
+                diesel, regular, super_gln, iondiesel, custom_cost,
+                compartment_plan_json, notes, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+            data.item_type, data.action_type, data.station_id, data.client_name, data.brand,
+            data.delivery_date, data.original_date, data.tanker_id, data.carrier_id,
+            data.diesel, data.regular, data.super_gln, data.iondiesel, data.custom_cost,
+            data.compartment_plan_json, data.notes, createdBy
+        ]);
+
+        const [savedRows] = await localDb.query('SELECT * FROM planificador_escenario_items WHERE id = ?', [result.insertId]);
+        res.status(201).json({
+            success: true,
+            item: formatPlannerScenarioRow(savedRows[0])
+        });
+    } catch (error) {
+        sendSafeError(res, error, 'Error al guardar ajuste del planificador');
+    }
+});
+
+router.put('/operaciones/planificador/ajustes/:id', authenticateToken, requirePermission(['manage_pedidos', '/dashboard/operaciones/pedidos']), async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ message: 'ID de ajuste inválido.' });
+        }
+
+        const { error, data } = validatePlannerScenarioPayload(req.body);
+        if (error) return res.status(400).json({ message: error });
+
+        const localDb = getDb();
+        await ensurePlannerScenarioTable(localDb);
+
+        const [result] = await localDb.query(`
+            UPDATE planificador_escenario_items
+            SET item_type = ?, action_type = ?, station_id = ?, client_name = ?, brand = ?,
+                delivery_date = ?, original_date = ?, tanker_id = ?, carrier_id = ?,
+                diesel = ?, regular = ?, super_gln = ?, iondiesel = ?, custom_cost = ?,
+                compartment_plan_json = ?, notes = ?
+            WHERE id = ?
+        `, [
+            data.item_type, data.action_type, data.station_id, data.client_name, data.brand,
+            data.delivery_date, data.original_date, data.tanker_id, data.carrier_id,
+            data.diesel, data.regular, data.super_gln, data.iondiesel, data.custom_cost,
+            data.compartment_plan_json, data.notes, id
+        ]);
+
+        if (!result.affectedRows) {
+            return res.status(404).json({ message: 'Ajuste no encontrado.' });
+        }
+
+        const [savedRows] = await localDb.query('SELECT * FROM planificador_escenario_items WHERE id = ?', [id]);
+        res.json({
+            success: true,
+            item: formatPlannerScenarioRow(savedRows[0])
+        });
+    } catch (error) {
+        sendSafeError(res, error, 'Error al actualizar ajuste del planificador');
+    }
+});
+
+router.delete('/operaciones/planificador/ajustes/:id', authenticateToken, requirePermission(['manage_pedidos', '/dashboard/operaciones/pedidos']), async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({ message: 'ID de ajuste inválido.' });
+        }
+
+        const localDb = getDb();
+        await ensurePlannerScenarioTable(localDb);
+
+        await localDb.query('DELETE FROM planificador_escenario_items WHERE id = ?', [id]);
+        res.json({ success: true });
+    } catch (error) {
+        sendSafeError(res, error, 'Error al eliminar ajuste del planificador');
+    }
+});
+
+router.delete('/operaciones/planificador/ajustes', authenticateToken, requirePermission(['manage_pedidos', '/dashboard/operaciones/pedidos']), async (req, res) => {
+    try {
+        const scope = String(req.query.scope || 'all').trim();
+        const localDb = getDb();
+        await ensurePlannerScenarioTable(localDb);
+        const minDate = addDaysYMD(getElSalvadorTodayYMD(), -1);
+
+        let sql = 'DELETE FROM planificador_escenario_items WHERE delivery_date >= ?';
+        const params = [minDate];
+        if (scope === 'station_overrides') {
+            sql += ' AND item_type = ?';
+            params.push('station_override');
+        } else if (scope === 'direct_clients') {
+            sql += ' AND item_type = ?';
+            params.push('direct_client');
+        } else if (scope !== 'all') {
+            return res.status(400).json({ message: 'Alcance inválido (station_overrides, direct_clients o all).' });
+        }
+
+        const [result] = await localDb.query(sql, params);
+        res.json({ success: true, deletedCount: result.affectedRows || 0 });
+    } catch (error) {
+        sendSafeError(res, error, 'Error al limpiar ajustes del planificador');
+    }
+});
+
 router.post('/operaciones/pedidos/agregar', authenticateToken, requirePermission(['manage_pedidos', '/dashboard/operaciones/pedidos']), async (req, res) => {
     try {
         const {

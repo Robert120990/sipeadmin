@@ -265,4 +265,240 @@ describe('Planificador IA de Pipas (Horizonte Semanal 7d y Mensual 30d)', () => 
         assert.strictEqual(matrix.rows[0].brand, 'PUMA');
         assert.strictEqual(matrix.rows[1].brand, 'SHELL');
     });
+
+    it('debe recalcular días siguientes al editar, mover u omitir un viaje de estación sin duplicar viajes', async () => {
+        const { simulateFuelOrderPlan } = await loadModule();
+
+        const basePlan = simulateFuelOrderPlan({
+            stationsData: [sampleStations[0]],
+            startDate: '2026-12-21',
+            horizonDays: 10,
+            pipas: [PIPA_8000, PIPA_4000],
+            carriers: sampleCarriers,
+            preciosCombustible: samplePrices
+        });
+        assert.ok(basePlan.trips.length >= 2);
+        const firstTrip = basePlan.trips[0];
+        const movedDate = '2026-12-23';
+
+        // Editar el primer viaje y moverlo al 2026-12-23 con 4,000 gln
+        const movedPlan = simulateFuelOrderPlan({
+            stationsData: [sampleStations[0]],
+            startDate: '2026-12-21',
+            horizonDays: 10,
+            pipas: [PIPA_8000, PIPA_4000],
+            carriers: sampleCarriers,
+            preciosCombustible: samplePrices,
+            stationOverrides: [
+                {
+                    id: 101,
+                    item_type: 'station_override',
+                    action_type: 'upsert',
+                    station_id: '002',
+                    delivery_date: movedDate,
+                    original_date: firstTrip.deliveryDate,
+                    tanker_id: PIPA_4000.id,
+                    diesel: 2000,
+                    regular: 1000,
+                    super_gln: 1000,
+                    iondiesel: 0
+                }
+            ]
+        });
+
+        // No debe reaparecer viaje IA fantasma en la fecha original
+        assert.strictEqual(
+            movedPlan.trips.filter((t) => t.deliveryDate === firstTrip.deliveryDate).length,
+            0,
+            'La fecha original movida no debe regenerar un viaje IA'
+        );
+        const editedOnTarget = movedPlan.trips.filter((t) => t.deliveryDate === movedDate);
+        assert.strictEqual(editedOnTarget.length, 1);
+        assert.strictEqual(editedOnTarget[0].isEdited, true);
+        assert.strictEqual(editedOnTarget[0].totalGallons, 4000);
+        assert.strictEqual(movedPlan.totals.editedTripsCount, 1);
+
+        // Omitir el primer viaje debe marcar isSkipped y eliminar viajes en esa fecha
+        const skippedPlan = simulateFuelOrderPlan({
+            stationsData: [sampleStations[0]],
+            startDate: '2026-12-21',
+            horizonDays: 10,
+            pipas: [PIPA_8000, PIPA_4000],
+            carriers: sampleCarriers,
+            preciosCombustible: samplePrices,
+            stationOverrides: [
+                {
+                    id: 102,
+                    item_type: 'station_override',
+                    action_type: 'skip',
+                    station_id: '002',
+                    delivery_date: firstTrip.deliveryDate,
+                    original_date: firstTrip.deliveryDate
+                }
+            ]
+        });
+
+        assert.strictEqual(
+            skippedPlan.trips.filter((t) => t.deliveryDate === firstTrip.deliveryDate).length,
+            0,
+            'La fecha omitida no debe tener viajes'
+        );
+        const skippedDayEntry = skippedPlan.stationSummaries[0].dailyTimeline.find((d) => d.date === firstTrip.deliveryDate);
+        assert.strictEqual(skippedDayEntry.isSkipped, true);
+        assert.strictEqual(skippedDayEntry.skipOverrideId, 102);
+        assert.strictEqual(skippedPlan.totals.skippedDaysCount, 1);
+    });
+
+    it('debe sumar pedidos directos a cliente en totales y matriz sin alterar ninguna estación', async () => {
+        const { simulateFuelOrderPlan, buildStationWeekMatrix } = await loadModule();
+
+        const baseline = simulateFuelOrderPlan({
+            stationsData: sampleStations,
+            startDate: '2026-12-21',
+            horizonDays: 14,
+            pipas: [PIPA_8000, PIPA_4000],
+            carriers: sampleCarriers,
+            preciosCombustible: samplePrices
+        });
+
+        const withClient = simulateFuelOrderPlan({
+            stationsData: sampleStations,
+            startDate: '2026-12-21',
+            horizonDays: 14,
+            pipas: [PIPA_8000, PIPA_4000],
+            carriers: sampleCarriers,
+            preciosCombustible: samplePrices,
+            directClientOrders: [
+                {
+                    id: 501,
+                    item_type: 'direct_client',
+                    client_name: 'Constructora Alfa',
+                    brand: 'PUMA',
+                    delivery_date: '2026-12-23',
+                    tanker_id: PIPA_4000.id,
+                    diesel: 3000,
+                    regular: 1000,
+                    super_gln: 0,
+                    iondiesel: 0,
+                    custom_cost: 16500,
+                    notes: 'Entrega directa en obra'
+                },
+                {
+                    id: 502,
+                    item_type: 'direct_client',
+                    client_name: 'Agrícola Norte',
+                    brand: 'OTRA',
+                    delivery_date: '2027-02-15',
+                    diesel: 2000
+                }
+            ]
+        });
+
+        // Ninguna estación debe verse afectada en inventario, promedio ni pipas
+        assert.strictEqual(withClient.stationSummaries.length, baseline.stationSummaries.length);
+        for (let i = 0; i < baseline.stationSummaries.length; i++) {
+            const b = baseline.stationSummaries[i];
+            const w = withClient.stationSummaries[i];
+            assert.strictEqual(w.tripCount, b.tripCount);
+            assert.strictEqual(w.totalGallons, b.totalGallons);
+            assert.strictEqual(w.minDaysProjected, b.minDaysProjected);
+            assert.deepStrictEqual(w.dailyTimeline, b.dailyTimeline);
+        }
+
+        // El pedido dentro del horizonte se suma exactamente a totales, matriz y flujo semanal
+        assert.strictEqual(withClient.totals.directClientTripsCount, 1);
+        assert.strictEqual(withClient.totals.directClientGallons, 4000);
+        assert.strictEqual(withClient.totals.directClientCost, 16500);
+        assert.strictEqual(withClient.totals.outsideHorizonClientOrdersCount, 1);
+        assert.strictEqual(withClient.totals.totalTrips, baseline.totals.totalTrips + 1);
+        assert.strictEqual(withClient.totals.totalGallons, baseline.totals.totalGallons + 4000);
+        assert.strictEqual(withClient.totals.totalCost, Math.round((baseline.totals.totalCost + 16500) * 100) / 100);
+
+        const matrix = buildStationWeekMatrix(withClient);
+        assert.strictEqual(matrix.rows.length, 3);
+        const clientRow = matrix.rows.find((r) => r.isDirectClient);
+        assert.ok(clientRow, 'La matriz debe incluir la fila del cliente directo');
+        assert.strictEqual(clientRow.clientName, 'Constructora Alfa');
+        assert.strictEqual(clientRow.tripCount, 1);
+        const sumRowTrips = matrix.rows.reduce((s, r) => s + r.tripCount, 0);
+        assert.strictEqual(sumRowTrips, withClient.totals.totalTrips);
+    });
+
+    it('debe construir compartimientos manuales y cumplir estándares UI en PlanificadorTripEditorModal', async () => {
+        const { buildManualCompartmentPlan } = await loadModule();
+        const prices = { D: 4, R: 3.5, S: 4.5, I: 4.2 };
+        const result = buildManualCompartmentPlan(
+            PIPA_4000,
+            { 'C1-S1': 'D', 'C2-S1': 'R', 'C3-S1': 'S' },
+            prices
+        );
+
+        assert.strictEqual(result.alloc.D, 2000);
+        assert.strictEqual(result.alloc.R, 1000);
+        assert.strictEqual(result.alloc.S, 1000);
+        assert.strictEqual(result.alloc.I, 0);
+        assert.strictEqual(result.totalGallons, 4000);
+        assert.strictEqual(result.utilizationPct, 100);
+        assert.strictEqual(result.totalCost, 16000);
+        assert.ok(result.compartmentSummary.includes('C1(DIES:2000)'));
+
+        const repoRoot = path.resolve(__dirname, '../..');
+        const modalSrc = fs.readFileSync(path.join(repoRoot, 'frontend/src/components/pedidos/PlanificadorTripEditorModal.jsx'), 'utf8');
+        const matrixSrc = fs.readFileSync(path.join(repoRoot, 'frontend/src/components/pedidos/PlanificadorVisualMatrix.jsx'), 'utf8');
+        const panelSrc = fs.readFileSync(path.join(repoRoot, 'frontend/src/components/pedidos/PlanificadorPipasPanel.jsx'), 'utf8');
+        const routesSrc = fs.readFileSync(path.join(repoRoot, 'backend/routes/operaciones.js'), 'utf8');
+
+        assert.ok(modalSrc.includes("import Modal from '../Modal'"), 'Debe reutilizar el componente compartido Modal');
+        assert.ok(modalSrc.includes('useConfirm'), 'Debe usar useConfirm para acciones destructivas');
+        assert.ok(!modalSrc.includes('gridTemplateColumns'), 'No debe usar gridTemplateColumns inline');
+        assert.ok(modalSrc.includes('form-grid form-grid-2'), 'Debe usar .form-grid .form-grid-2');
+        assert.ok(modalSrc.includes('hasAnyAssignedSlot'), 'Debe evitar guardar compartimientos vacíos con galonaje personalizado');
+        assert.ok(modalSrc.includes('stockAfterExisting'), 'Auto IA debe usar inventario proyectado tras llegadas RRS');
+        assert.ok(modalSrc.includes('if (ok) onClose()'), 'No debe cerrar el modal si el usuario cancela Programar Directo en RRS');
+
+        assert.ok(matrixSrc.includes('useViewport') && matrixSrc.includes('isMobile'), 'PlanificadorVisualMatrix debe adaptar la columna sticky en móvil');
+        assert.ok(panelSrc.includes('useViewport') && panelSrc.includes('isMobile'), 'PlanificadorPipasPanel debe adaptar filtros y botones en móvil');
+        assert.ok(panelSrc.includes("stationFilter === 'CLIENTES' && directClientOrders.length === 0"), 'Debe resetear filtro CLIENTES cuando se vacían pedidos directos');
+        assert.ok(panelSrc.includes("Directo Cliente") && panelSrc.includes('plan.clientSummaries'), 'Excel por estación debe incluir filas de clientes directos');
+
+        assert.ok(routesSrc.includes("router.get('/operaciones/planificador/ajustes'"), 'Debe exponer GET /operaciones/planificador/ajustes');
+        assert.ok(routesSrc.includes("router.post('/operaciones/planificador/ajustes'"), 'Debe exponer POST /operaciones/planificador/ajustes');
+        assert.ok(routesSrc.includes("router.put('/operaciones/planificador/ajustes/:id'"), 'Debe exponer PUT /operaciones/planificador/ajustes/:id');
+        assert.ok(routesSrc.includes("router.delete('/operaciones/planificador/ajustes/:id'"), 'Debe exponer DELETE /operaciones/planificador/ajustes/:id');
+        assert.ok(routesSrc.includes("addDaysYMD(getElSalvadorTodayYMD(), -1)"), 'Debe usar fecha oficial El Salvador en filtros de ajustes');
+        assert.ok(routesSrc.includes('compartment_plan.slice(0, 24)'), 'Debe acotar tamaño de compartment_plan');
+    });
+
+    it('debe registrar stockAfterExisting en dailyTimeline tras aplicar entregas ya programadas en RRS', async () => {
+        const { simulateFuelOrderPlan } = await loadModule();
+        const planWithExisting = simulateFuelOrderPlan({
+            stationsData: [
+                {
+                    ...sampleStations[0],
+                    pedidos: [
+                        {
+                            id_pedido: 777,
+                            fecha: '2026-12-21',
+                            diesel: 2000,
+                            regular: 1000,
+                            super: 500,
+                            iondiesel: 0,
+                            total_galones: 3500
+                        }
+                    ]
+                }
+            ],
+            startDate: '2026-12-21',
+            horizonDays: 7,
+            pipas: [PIPA_8000, PIPA_4000],
+            carriers: sampleCarriers,
+            preciosCombustible: samplePrices
+        });
+
+        const day1 = planWithExisting.stationSummaries[0].dailyTimeline[0];
+        assert.strictEqual(day1.startStocks.D, 4200);
+        assert.strictEqual(day1.stockAfterExisting.D, 6200);
+        assert.strictEqual(day1.stockAfterExisting.R, 5000);
+        assert.strictEqual(day1.stockAfterExisting.S, 3500);
+    });
 });

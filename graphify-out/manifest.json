@@ -18,9 +18,9 @@
     "semantic_hash": "7beccc830c416d1a5d5a99d5fa6988b0"
   },
   "backend/db.js": {
-    "mtime": 1797549366.1934378,
-    "seen": 1797549441.710658,
-    "ast_hash": "dd9c0246dc54f915b5499d2aafd5d05a",
+    "mtime": 1797868641.1188157,
+    "seen": 1797868773.1173294,
+    "ast_hash": "e0c8b3c5b06796af3cfa55da7acb7489",
     "semantic_hash": ""
   },
   "backend/middleware/auth.js": {
@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "backend/routes/operaciones.js": {
-    "mtime": 1797868557.417636,
-    "seen": 1797868580.164525,
-    "ast_hash": "e20b82e9e20b35d8594986a34d7dfb57",
+    "mtime": 1797868911.2043662,
+    "seen": 1797868956.6490395,
+    "ast_hash": "402a94fa293f8d701746db9b52d24b63",
     "semantic_hash": ""
   },
   "backend/routes/rrhh.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797828438.7898955,
-    "seen": 1797868211.1714857,
-    "ast_hash": "cc048b959e7f17429e440cb61364fb0d",
+    "mtime": 1797868637.8465436,
+    "seen": 1797868773.1173294,
+    "ast_hash": "3e2d563040cffb12510e64d6500b806c",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -2742,27 +2742,27 @@
     "semantic_hash": ""
   },
   "backend/test/pedidoPlanner.test.js": {
-    "mtime": 1797828385.8558042,
-    "seen": 1797828417.9256845,
-    "ast_hash": "4ec09b8d21798638d47872f606356861",
+    "mtime": 1797868919.819794,
+    "seen": 1797868956.6490395,
+    "ast_hash": "ad8a53641cc0a2885ec9951954d852a3",
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/PlanificadorPipasPanel.jsx": {
-    "mtime": 1797828385.6278868,
-    "seen": 1797828417.9256845,
-    "ast_hash": "54d5826efb49db103a254d9b575268c1",
+    "mtime": 1797868911.64799,
+    "seen": 1797868956.6490395,
+    "ast_hash": "f4985707b2e2b37ce2f30c2d79cb814c",
     "semantic_hash": ""
   },
   "frontend/src/utils/pedidoPlannerUtils.js": {
-    "mtime": 1797828344.533079,
-    "seen": 1797828417.9256845,
-    "ast_hash": "4f697b5904661eda2f2f828a600c1fda",
+    "mtime": 1797868911.3338952,
+    "seen": 1797868956.6490395,
+    "ast_hash": "292df2deede33f9031f65b1c47232e81",
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/PlanificadorVisualMatrix.jsx": {
-    "mtime": 1797828344.7747087,
-    "seen": 1797828417.9256845,
-    "ast_hash": "d576cd00012dd2c287cbe50a2ff192e3",
+    "mtime": 1797868911.542907,
+    "seen": 1797868956.6490395,
+    "ast_hash": "1266cac6b50766dfa0ff0b003aa3e058",
     "semantic_hash": ""
   },
   "graphify-out/converted/Pendientes_RRS_Davivienda_CDS_15510057147_0e79cf52.md": {
@@ -2775,6 +2775,12 @@
     "mtime": 1797868199.011527,
     "seen": 1797868211.1714857,
     "ast_hash": "69ee22c0eba4173bcf6d95c3f8bceba0",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/pedidos/PlanificadorTripEditorModal.jsx": {
+    "mtime": 1797868911.4455068,
+    "seen": 1797868956.6490395,
+    "ast_hash": "bc40780d744f52c3a8012e1a5c832eb2",
     "semantic_hash": ""
   }
 }

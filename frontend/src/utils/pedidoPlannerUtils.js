@@ -209,6 +209,152 @@ function summarizeCompartments(compartmentPlan = []) {
 }
 
 /**
+ * Construye un plan manual de compartimientos a partir de un mapa { [slotId]: 'D'|'R'|'S'|'I'|'' }
+ * y calcula galones por combustible, costo total, porcentaje de uso y resumen textual.
+ */
+export function buildManualCompartmentPlan(tanker, slotFuelMap = {}, pricesByFuel = {}) {
+    const slots = extractTankerSlots(tanker);
+    const alloc = { D: 0, R: 0, S: 0, I: 0 };
+    const compMap = new Map();
+    let totalCost = 0;
+    let slotSumCap = 0;
+
+    for (const slot of slots) {
+        slotSumCap += slot.capacity;
+        const rawFuel = slotFuelMap?.[slot.slotId];
+        const fuel = FUEL_KEYS.includes(rawFuel) ? rawFuel : null;
+        const unitPrice = fuel ? toPos(pricesByFuel?.[fuel]) : 0;
+        const cost = fuel ? round2(slot.capacity * unitPrice) : 0;
+
+        if (fuel) {
+            alloc[fuel] = round2(alloc[fuel] + slot.capacity);
+            totalCost = round2(totalCost + cost);
+        }
+
+        if (!compMap.has(slot.compNumber)) {
+            compMap.set(slot.compNumber, {
+                compNumber: slot.compNumber,
+                totalCapacity: 0,
+                assignments: []
+            });
+        }
+        const entry = compMap.get(slot.compNumber);
+        entry.totalCapacity = round2(entry.totalCapacity + slot.capacity);
+        entry.assignments.push({
+            slotId: slot.slotId,
+            sepNumber: slot.sepNumber,
+            capacity: slot.capacity,
+            fuel,
+            stationKey: fuel ? 'E1' : null,
+            cost
+        });
+    }
+
+    const compartmentPlan = Array.from(compMap.values()).sort((a, b) => a.compNumber - b.compNumber);
+    const totalGallons = round2(alloc.D + alloc.R + alloc.S + alloc.I);
+    const tankerCapacity = toPos(tanker?.totalCapacity) || slotSumCap;
+    const utilizationPct = tankerCapacity > 0 ? Math.round((totalGallons / tankerCapacity) * 100) : 0;
+
+    return {
+        alloc,
+        totalGallons,
+        totalCost: round2(totalCost),
+        tankerCapacity,
+        utilizationPct,
+        compartmentPlan,
+        compartmentSummary: summarizeCompartments(compartmentPlan)
+    };
+}
+
+function normalizeOverrideEntry(raw = {}) {
+    const alloc = raw.alloc
+        ? {
+            D: toPos(raw.alloc.D),
+            R: toPos(raw.alloc.R),
+            S: toPos(raw.alloc.S),
+            I: toPos(raw.alloc.I)
+        }
+        : {
+            D: toPos(raw.diesel),
+            R: toPos(raw.regular),
+            S: toPos(raw.super_gln ?? raw.super),
+            I: toPos(raw.iondiesel)
+        };
+    const totalGallons = round2(alloc.D + alloc.R + alloc.S + alloc.I);
+    return {
+        id: raw.id ?? null,
+        itemType: raw.item_type || raw.itemType || 'station_override',
+        action: raw.action_type || raw.action || 'upsert',
+        stationId: raw.station_id ?? raw.stationId ?? null,
+        clientName: String(raw.client_name ?? raw.clientName ?? '').trim(),
+        brand: String(raw.brand || 'OTRA').trim().toUpperCase(),
+        deliveryDate: normalizeYMD(raw.delivery_date ?? raw.deliveryDate),
+        originalDate: normalizeYMD(raw.original_date ?? raw.originalDate) || null,
+        tankerId: raw.tanker_id ?? raw.tankerId ?? null,
+        carrierId: raw.carrier_id ?? raw.carrierId ?? null,
+        alloc,
+        totalGallons,
+        customCost: toPos(raw.custom_cost ?? raw.customCost) || null,
+        compartmentPlan: Array.isArray(raw.compartment_plan ?? raw.compartmentPlan)
+            ? (raw.compartment_plan ?? raw.compartmentPlan)
+            : null,
+        notes: String(raw.notes || '').trim()
+    };
+}
+
+function computeUrgencyForOrderDate(orderDate, cleanStart) {
+    const diffFromStart = Math.round(
+        (Date.parse(`${orderDate}T12:00:00Z`) - Date.parse(`${cleanStart}T12:00:00Z`)) / 86400000
+    );
+    return diffFromStart <= 0
+        ? 'HOY'
+        : diffFromStart === 1
+            ? 'MAÑANA'
+            : diffFromStart <= 6
+                ? 'ESTA_SEMANA'
+                : 'PROXIMO';
+}
+
+function resolveTankerMeta(tankerId, carrierId, fallbackCode, fallbackCarrierName, totalGallons, pipas, carrierNameById) {
+    const matched = tankerId !== null && tankerId !== undefined && tankerId !== ''
+        ? (pipas || []).find((p) => String(p.id) === String(tankerId))
+        : null;
+    if (matched) {
+        const slots = extractTankerSlots(matched);
+        const cap = toPos(matched.totalCapacity) || slots.reduce((s, x) => s + x.capacity, 0);
+        const resolvedCarrierId = matched.carrier_id || carrierId || null;
+        return {
+            id: matched.id,
+            code: matched.code || `Pipa #${matched.id}`,
+            carrier_id: resolvedCarrierId,
+            carrier_name: carrierNameById.get(String(resolvedCarrierId)) || matched.carrier_name || fallbackCarrierName,
+            totalCapacity: cap
+        };
+    }
+    const resolvedCarrierId = carrierId || null;
+    return {
+        id: null,
+        code: fallbackCode,
+        carrier_id: resolvedCarrierId,
+        carrier_name: (resolvedCarrierId && carrierNameById.get(String(resolvedCarrierId))) || fallbackCarrierName,
+        totalCapacity: totalGallons
+    };
+}
+
+function dominantFuelFromAlloc(alloc = {}) {
+    let best = 'D';
+    let bestVal = -1;
+    for (const f of FUEL_KEYS) {
+        const v = toPos(alloc[f]);
+        if (v > bestVal) {
+            bestVal = v;
+            best = f;
+        }
+    }
+    return best;
+}
+
+/**
  * Simula día a día el consumo de tanques y genera un plan completo de pipas para
  * 1 semana (7d), quincena (14d) o 1 mes (30d) por estación o para toda la red.
  */
@@ -230,7 +376,9 @@ export function simulateFuelOrderPlan({
     noSundayDeliveries = false,
     avoidOverflow = true,
     maxBudgetPerTrip = 0,
-    demandMultiplierPct = 0
+    demandMultiplierPct = 0,
+    stationOverrides = [],
+    directClientOrders = []
 } = {}) {
     const cleanStart = normalizeYMD(startDate) || new Date().toISOString().slice(0, 10);
     const daysCount = Math.max(1, Math.min(60, parseInt(horizonDays, 10) || 7));
@@ -242,13 +390,21 @@ export function simulateFuelOrderPlan({
         (carriers || []).map((c) => [String(c.id), c.description || c.name || c.code || `Transp. #${c.id}`])
     );
 
-    const filteredStations = (stationsData || []).filter((st) => {
-        if (!st || !st.id_empresa) return false;
-        if (stationFilter && stationFilter !== 'TODAS') {
-            return String(st.id_empresa) === String(stationFilter);
-        }
-        return true;
-    });
+    const includeOnlyClients = stationFilter === 'CLIENTES';
+    const filteredStations = includeOnlyClients
+        ? []
+        : (stationsData || []).filter((st) => {
+            if (!st || !st.id_empresa) return false;
+            if (stationFilter && stationFilter !== 'TODAS') {
+                return String(st.id_empresa) === String(stationFilter);
+            }
+            return true;
+        });
+
+    const normalizedOverrides = (stationOverrides || []).map(normalizeOverrideEntry);
+    const normalizedClientOrders = (directClientOrders || []).map((o) =>
+        normalizeOverrideEntry({ ...o, item_type: 'direct_client', action_type: 'upsert' })
+    );
 
     const horizonDates = Array.from({ length: daysCount }, (_, idx) => {
         const ymd = shiftYMD(cleanStart, idx);
@@ -274,6 +430,9 @@ export function simulateFuelOrderPlan({
         ])
     );
 
+    let editedTripsCount = 0;
+    let skippedDaysCount = 0;
+
     for (const st of filteredStations) {
         const stationId = String(st.id_empresa);
         const stationName = st.estacion || st.titulo || `Estación ${stationId}`;
@@ -295,15 +454,41 @@ export function simulateFuelOrderPlan({
 
         const profile = buildWeekdayDemandProfile(tanques, st.promedio_ventana);
         const stock = {};
+        const initialStock = {};
         const capacity = {};
         const reserve = {};
         const avgDaily = {};
 
         FUEL_KEYS.forEach((f) => {
             stock[f] = toPos(tanques[f]?.inventario);
+            initialStock[f] = stock[f];
             capacity[f] = toPos(tanques[f]?.capacidad);
             reserve[f] = toPos(tanques[f]?.reserva);
             avgDaily[f] = round2(profile.flat[f] * demandFactor);
+        });
+
+        // Indexar overrides de escenario de esta estación
+        const upsertsByDate = new Map();
+        const skipOverrideByDate = new Map();
+        const suppressedDates = new Set();
+
+        normalizedOverrides.forEach((ovr) => {
+            if (String(ovr.stationId) !== stationId) return;
+            if (!ovr.deliveryDate) return;
+
+            if (ovr.action === 'skip') {
+                skipOverrideByDate.set(ovr.deliveryDate, ovr);
+                suppressedDates.add(ovr.deliveryDate);
+                if (dayMap.has(ovr.deliveryDate)) skippedDaysCount += 1;
+                if (ovr.originalDate) suppressedDates.add(ovr.originalDate);
+                return;
+            }
+
+            if (ovr.totalGallons <= 0) return;
+            if (!upsertsByDate.has(ovr.deliveryDate)) upsertsByDate.set(ovr.deliveryDate, []);
+            upsertsByDate.get(ovr.deliveryDate).push(ovr);
+            suppressedDates.add(ovr.deliveryDate);
+            if (ovr.originalDate) suppressedDates.add(ovr.originalDate);
         });
 
         // Indexar pedidos ya programados/pendientes por fecha dentro de la ventana
@@ -350,6 +535,7 @@ export function simulateFuelOrderPlan({
             const dayBucket = dayMap.get(dInfo.ymd);
             const isSunday = dInfo.dow === 0;
             const isSaturday = dInfo.dow === 6;
+            const stockBeforeArrivals = { ...stock };
 
             // A) Recibir entregas ya programadas en RRS para este día
             const arrivingExisting = scheduledByDate.get(dInfo.ymd) || [];
@@ -360,6 +546,7 @@ export function simulateFuelOrderPlan({
                     }
                 });
             });
+            const stockAfterExisting = { ...stock };
 
             // B) Demanda del día actual y del día siguiente (si evitamos entregas en domingo)
             const demandToday = {};
@@ -406,67 +593,48 @@ export function simulateFuelOrderPlan({
             };
 
             const dayPlannedTrips = [];
-            for (let tripSeq = 1; tripSeq <= 2; tripSeq++) {
-                const check = evaluateTrigger();
-                if (!check.shouldDispatch) break;
 
-                // Construir matriz virtual para el motor de compartimientos
-                const matrixE1 = {};
-                activeFuels.forEach((f) => {
-                    matrixE1[f] = {
-                        capacidad: capacity[f],
-                        inventario: Math.max(0, stock[f]),
-                        programado: 0,
-                        reserva: reserve[f],
-                        promedio: avgDaily[f]
-                    };
-                });
-
-                const selected = selectBestTankerForSimulation({
-                    pipas,
-                    preferredTankerId,
-                    preferredCarrierId,
-                    matrixE1,
-                    triggerFuel: check.triggerFuel,
-                    pricesByFuel,
-                    maxBudget: maxBudgetPerTrip,
-                    avoidOverflow
-                });
-
-                if (!selected || !selected.plan?.ok || selected.plan.totalGallons <= 0) {
-                    const alertMsg = `${stationName}: ${FUEL_META[check.triggerFuel]?.label || check.triggerFuel} bajo el umbral el ${dInfo.labelDM}, pero no hubo pipa compatible con el espacio/tope actual.`;
-                    dayBucket.alerts.push(alertMsg);
-                    break;
-                }
-
-                const { tanker, plan } = selected;
-                const alloc = {
-                    D: toPos(plan.allocE1?.D),
-                    R: toPos(plan.allocE1?.R),
-                    S: toPos(plan.allocE1?.S),
-                    I: toPos(plan.allocE1?.I)
-                };
-
+            // A2) Aplicar overrides manuales/editados de escenario para esta fecha
+            const dayOverrides = upsertsByDate.get(dInfo.ymd) || [];
+            for (const ovr of dayOverrides) {
+                const checkBefore = evaluateTrigger();
                 FUEL_KEYS.forEach((f) => {
-                    stock[f] = round2(stock[f] + alloc[f]);
+                    if (ovr.alloc[f] > 0) {
+                        stock[f] = round2(stock[f] + ovr.alloc[f]);
+                    }
                 });
 
+                const tankerInfo = resolveTankerMeta(
+                    ovr.tankerId,
+                    ovr.carrierId,
+                    'Manual',
+                    'Manual',
+                    ovr.totalGallons,
+                    pipas,
+                    carrierNameById
+                );
+                const estimatedCost = round2(
+                    (ovr.alloc.D * pricesByFuel.D) +
+                    (ovr.alloc.R * pricesByFuel.R) +
+                    (ovr.alloc.S * pricesByFuel.S) +
+                    (ovr.alloc.I * pricesByFuel.I)
+                );
                 const rawOrderDate = shiftYMD(dInfo.ymd, -leadDays);
                 const orderDate = rawOrderDate < cleanStart ? cleanStart : rawOrderDate;
                 const orderInfo = getDateInfo(orderDate);
-                const diffFromStart = Math.round(
-                    (Date.parse(`${orderDate}T12:00:00Z`) - Date.parse(`${cleanStart}T12:00:00Z`)) / 86400000
-                );
-                const urgency = diffFromStart <= 0
-                    ? 'HOY'
-                    : diffFromStart === 1
-                        ? 'MAÑANA'
-                        : diffFromStart <= 6
-                            ? 'ESTA_SEMANA'
-                            : 'PROXIMO';
+                const urgency = computeUrgencyForOrderDate(orderDate, cleanStart);
+                const trigFuel = checkBefore.triggerFuel || dominantFuelFromAlloc(ovr.alloc);
+                const isEdited = Boolean(ovr.originalDate);
+                if (isEdited) editedTripsCount += 1;
 
                 const trip = {
-                    id: `plan-${stationId}-${dInfo.ymd}-${tripSeq}`,
+                    id: `ovr-${ovr.id ?? `${stationId}-${dInfo.ymd}`}`,
+                    overrideId: ovr.id,
+                    originalDate: ovr.originalDate,
+                    isEdited,
+                    isManual: !isEdited,
+                    isDirectClient: false,
+                    notes: ovr.notes,
                     stationId,
                     stationName,
                     deliveryDate: dInfo.ymd,
@@ -480,24 +648,18 @@ export function simulateFuelOrderPlan({
                     orderLabelDMY: orderInfo.labelDMY,
                     weekIndex: Math.floor(idx / 7) + 1,
                     urgency,
-                    emergencySunday: Boolean(noSundayDeliveries && isSunday && check.emergencyDry),
-                    triggerFuel: check.triggerFuel,
-                    triggerFuelLabel: FUEL_META[check.triggerFuel]?.label || check.triggerFuel,
-                    daysBeforeTrip: round2(Math.max(0, check.worstDays)),
-                    tanker: {
-                        id: tanker.id,
-                        code: tanker.code || `Pipa #${tanker.id}`,
-                        carrier_id: tanker.carrier_id || null,
-                        carrier_name: carrierNameById.get(String(tanker.carrier_id)) || tanker.carrier_name || 'Transportista',
-                        totalCapacity: plan.tankerCapacity
-                    },
-                    alloc,
-                    totalGallons: plan.totalGallons,
-                    utilizationPct: plan.tankerCapacity > 0 ? Math.round((plan.totalGallons / plan.tankerCapacity) * 100) : 0,
-                    estimatedCost: round2(plan.totalCost),
+                    emergencySunday: false,
+                    triggerFuel: trigFuel,
+                    triggerFuelLabel: FUEL_META[trigFuel]?.label || trigFuel,
+                    daysBeforeTrip: Number.isFinite(checkBefore.worstDays) ? round2(Math.max(0, checkBefore.worstDays)) : 0,
+                    tanker: tankerInfo,
+                    alloc: { ...ovr.alloc },
+                    totalGallons: ovr.totalGallons,
+                    utilizationPct: tankerInfo.totalCapacity > 0 ? Math.round((ovr.totalGallons / tankerInfo.totalCapacity) * 100) : 100,
+                    estimatedCost,
                     pricesUsed: { ...pricesByFuel },
-                    compartmentPlan: plan.compartmentPlan || [],
-                    compartmentSummary: summarizeCompartments(plan.compartmentPlan)
+                    compartmentPlan: ovr.compartmentPlan || [],
+                    compartmentSummary: summarizeCompartments(ovr.compartmentPlan || [])
                 };
 
                 dayPlannedTrips.push(trip);
@@ -511,10 +673,115 @@ export function simulateFuelOrderPlan({
                 if (dayMap.has(orderDate)) {
                     dayMap.get(orderDate).orderReminders.push(trip);
                 }
+            }
 
-                // Si la primera pipa ya subió el combustible crítico sobre el umbral, no duplicar viaje el mismo día
-                const afterFirst = evaluateTrigger();
-                if (!afterFirst.shouldDispatch) break;
+            // C2) Despacho automático IA (solo si la fecha no está suprimida por editado/movido/omitido)
+            if (!suppressedDates.has(dInfo.ymd)) {
+                for (let tripSeq = 1; tripSeq <= 2; tripSeq++) {
+                    const check = evaluateTrigger();
+                    if (!check.shouldDispatch) break;
+
+                    // Construir matriz virtual para el motor de compartimientos
+                    const matrixE1 = {};
+                    activeFuels.forEach((f) => {
+                        matrixE1[f] = {
+                            capacidad: capacity[f],
+                            inventario: Math.max(0, stock[f]),
+                            programado: 0,
+                            reserva: reserve[f],
+                            promedio: avgDaily[f]
+                        };
+                    });
+
+                    const selected = selectBestTankerForSimulation({
+                        pipas,
+                        preferredTankerId,
+                        preferredCarrierId,
+                        matrixE1,
+                        triggerFuel: check.triggerFuel,
+                        pricesByFuel,
+                        maxBudget: maxBudgetPerTrip,
+                        avoidOverflow
+                    });
+
+                    if (!selected || !selected.plan?.ok || selected.plan.totalGallons <= 0) {
+                        const alertMsg = `${stationName}: ${FUEL_META[check.triggerFuel]?.label || check.triggerFuel} bajo el umbral el ${dInfo.labelDM}, pero no hubo pipa compatible con el espacio/tope actual.`;
+                        dayBucket.alerts.push(alertMsg);
+                        break;
+                    }
+
+                    const { tanker, plan } = selected;
+                    const alloc = {
+                        D: toPos(plan.allocE1?.D),
+                        R: toPos(plan.allocE1?.R),
+                        S: toPos(plan.allocE1?.S),
+                        I: toPos(plan.allocE1?.I)
+                    };
+
+                    FUEL_KEYS.forEach((f) => {
+                        stock[f] = round2(stock[f] + alloc[f]);
+                    });
+
+                    const rawOrderDate = shiftYMD(dInfo.ymd, -leadDays);
+                    const orderDate = rawOrderDate < cleanStart ? cleanStart : rawOrderDate;
+                    const orderInfo = getDateInfo(orderDate);
+                    const urgency = computeUrgencyForOrderDate(orderDate, cleanStart);
+
+                    const trip = {
+                        id: `plan-${stationId}-${dInfo.ymd}-${tripSeq}`,
+                        isEdited: false,
+                        isManual: false,
+                        isDirectClient: false,
+                        notes: '',
+                        stationId,
+                        stationName,
+                        deliveryDate: dInfo.ymd,
+                        deliveryDayShort: dInfo.dayShort,
+                        deliveryDayFull: dInfo.dayFull,
+                        deliveryLabelDM: dInfo.labelDM,
+                        deliveryLabelDMY: dInfo.labelDMY,
+                        orderDate,
+                        orderDayShort: orderInfo.dayShort,
+                        orderLabelDM: orderInfo.labelDM,
+                        orderLabelDMY: orderInfo.labelDMY,
+                        weekIndex: Math.floor(idx / 7) + 1,
+                        urgency,
+                        emergencySunday: Boolean(noSundayDeliveries && isSunday && check.emergencyDry),
+                        triggerFuel: check.triggerFuel,
+                        triggerFuelLabel: FUEL_META[check.triggerFuel]?.label || check.triggerFuel,
+                        daysBeforeTrip: round2(Math.max(0, check.worstDays)),
+                        tanker: {
+                            id: tanker.id,
+                            code: tanker.code || `Pipa #${tanker.id}`,
+                            carrier_id: tanker.carrier_id || null,
+                            carrier_name: carrierNameById.get(String(tanker.carrier_id)) || tanker.carrier_name || 'Transportista',
+                            totalCapacity: plan.tankerCapacity
+                        },
+                        alloc,
+                        totalGallons: plan.totalGallons,
+                        utilizationPct: plan.tankerCapacity > 0 ? Math.round((plan.totalGallons / plan.tankerCapacity) * 100) : 0,
+                        estimatedCost: round2(plan.totalCost),
+                        pricesUsed: { ...pricesByFuel },
+                        compartmentPlan: plan.compartmentPlan || [],
+                        compartmentSummary: summarizeCompartments(plan.compartmentPlan)
+                    };
+
+                    dayPlannedTrips.push(trip);
+                    stationTrips.push(trip);
+                    allTrips.push(trip);
+
+                    dayBucket.trips.push(trip);
+                    dayBucket.totalGallons = round2(dayBucket.totalGallons + trip.totalGallons);
+                    dayBucket.totalCost = round2(dayBucket.totalCost + trip.estimatedCost);
+
+                    if (dayMap.has(orderDate)) {
+                        dayMap.get(orderDate).orderReminders.push(trip);
+                    }
+
+                    // Si la primera pipa ya subió el combustible crítico sobre el umbral, no duplicar viaje el mismo día
+                    const afterFirst = evaluateTrigger();
+                    if (!afterFirst.shouldDispatch) break;
+                }
             }
 
             // D) Consumir ventas del día
@@ -538,16 +805,21 @@ export function simulateFuelOrderPlan({
                 minDaysProjected = dayMinDays;
             }
 
+            const skipOvr = skipOverrideByDate.get(dInfo.ymd) || null;
             dailyTimeline.push({
                 date: dInfo.ymd,
                 dayShort: dInfo.dayShort,
                 labelDM: dInfo.labelDM,
+                startStocks: stockBeforeArrivals,
+                stockAfterExisting,
                 endStocks,
                 endPct,
                 endDays,
                 minDays: Number.isFinite(dayMinDays) ? round2(dayMinDays) : null,
                 plannedTripsCount: dayPlannedTrips.length,
-                existingOrdersCount: arrivingExisting.length
+                existingOrdersCount: arrivingExisting.length,
+                isSkipped: Boolean(skipOvr),
+                skipOverrideId: skipOvr?.id ?? null
             });
         }
 
@@ -564,6 +836,12 @@ export function simulateFuelOrderPlan({
             fechaLectura: st.fecha_lectura || '',
             hasSeasonality: profile.hasSeasonality,
             pricesByFuel,
+            stationMeta: {
+                capacity,
+                reserve,
+                avgDaily,
+                initialStock
+            },
             tripCount: stationTrips.length,
             existingCount: allExistingOrders.filter((e) => e.stationId === stationId).length,
             gallonsByFuel: stGallons,
@@ -576,6 +854,151 @@ export function simulateFuelOrderPlan({
             dailyTimeline
         });
     }
+
+    // -----------------------------------------------------------------------
+    // Despachos Directos a Clientes: NO afectan inventario ni promedio de ninguna estación
+    // -----------------------------------------------------------------------
+    const includeDirectClients = !stationFilter || stationFilter === 'TODAS' || stationFilter === 'CLIENTES';
+    const clientTrips = [];
+    let outsideHorizonClientOrdersCount = 0;
+
+    if (includeDirectClients && normalizedClientOrders.length > 0) {
+        normalizedClientOrders.forEach((order, cIdx) => {
+            if (!order.clientName || order.totalGallons <= 0) return;
+            if (!order.deliveryDate || !dayMap.has(order.deliveryDate)) {
+                outsideHorizonClientOrdersCount += 1;
+                return;
+            }
+
+            const derivedClientPrices = deriveDefaultFuelPrices({
+                preciosCombustible,
+                portalOrders,
+                stationTitle: order.brand && order.brand !== 'OTRA' ? order.brand : ''
+            });
+            const clientPrices = {
+                D: toPos(priceOverrides?.D) || derivedClientPrices.D,
+                R: toPos(priceOverrides?.R) || derivedClientPrices.R,
+                S: toPos(priceOverrides?.S) || derivedClientPrices.S,
+                I: toPos(priceOverrides?.I) || derivedClientPrices.I
+            };
+
+            const dayBucket = dayMap.get(order.deliveryDate);
+            const dInfo = getDateInfo(order.deliveryDate);
+            const rawOrderDate = shiftYMD(order.deliveryDate, -leadDays);
+            const orderDate = rawOrderDate < cleanStart ? cleanStart : rawOrderDate;
+            const orderInfo = getDateInfo(orderDate);
+            const urgency = computeUrgencyForOrderDate(orderDate, cleanStart);
+            const calcCost = round2(
+                (order.alloc.D * clientPrices.D) +
+                (order.alloc.R * clientPrices.R) +
+                (order.alloc.S * clientPrices.S) +
+                (order.alloc.I * clientPrices.I)
+            );
+            const estimatedCost = order.customCost ? round2(order.customCost) : calcCost;
+            const tankerInfo = resolveTankerMeta(
+                order.tankerId,
+                order.carrierId,
+                'Directo',
+                'Despacho Directo',
+                order.totalGallons,
+                pipas,
+                carrierNameById
+            );
+            const clientKey = order.clientName.toUpperCase();
+            const domFuel = dominantFuelFromAlloc(order.alloc);
+
+            const trip = {
+                id: `cli-${order.id ?? cIdx}`,
+                clientOrderId: order.id,
+                isDirectClient: true,
+                isManual: true,
+                isEdited: false,
+                clientName: order.clientName,
+                brand: order.brand || 'OTRA',
+                stationId: `CLIENT:${clientKey}`,
+                stationName: `Cliente: ${order.clientName}`,
+                deliveryDate: order.deliveryDate,
+                deliveryDayShort: dInfo.dayShort,
+                deliveryDayFull: dInfo.dayFull,
+                deliveryLabelDM: dInfo.labelDM,
+                deliveryLabelDMY: dInfo.labelDMY,
+                orderDate,
+                orderDayShort: orderInfo.dayShort,
+                orderLabelDM: orderInfo.labelDM,
+                orderLabelDMY: orderInfo.labelDMY,
+                weekIndex: dayBucket.weekIndex,
+                urgency,
+                emergencySunday: false,
+                triggerFuel: domFuel,
+                triggerFuelLabel: 'Despacho Directo',
+                daysBeforeTrip: null,
+                customCost: order.customCost,
+                notes: order.notes,
+                tanker: tankerInfo,
+                alloc: { ...order.alloc },
+                totalGallons: order.totalGallons,
+                utilizationPct: tankerInfo.totalCapacity > 0 ? Math.round((order.totalGallons / tankerInfo.totalCapacity) * 100) : 100,
+                estimatedCost,
+                pricesUsed: { ...clientPrices },
+                compartmentPlan: order.compartmentPlan || [],
+                compartmentSummary: summarizeCompartments(order.compartmentPlan || [])
+            };
+
+            clientTrips.push(trip);
+            allTrips.push(trip);
+            dayBucket.trips.push(trip);
+            dayBucket.totalGallons = round2(dayBucket.totalGallons + trip.totalGallons);
+            dayBucket.totalCost = round2(dayBucket.totalCost + trip.estimatedCost);
+            if (dayMap.has(orderDate)) {
+                dayMap.get(orderDate).orderReminders.push(trip);
+            }
+        });
+    }
+
+    // Construir resúmenes agrupados por cliente directo
+    const clientSummaryMap = new Map();
+    clientTrips.forEach((t) => {
+        const key = t.stationId;
+        if (!clientSummaryMap.has(key)) {
+            clientSummaryMap.set(key, {
+                stationId: key,
+                stationName: t.stationName,
+                clientName: t.clientName,
+                brand: t.brand || 'OTRA',
+                isDirectClient: true,
+                tripCount: 0,
+                existingCount: 0,
+                gallonsByFuel: { D: 0, R: 0, S: 0, I: 0 },
+                totalGallons: 0,
+                totalCost: 0,
+                trips: []
+            });
+        }
+        const entry = clientSummaryMap.get(key);
+        entry.tripCount += 1;
+        FUEL_KEYS.forEach((f) => { entry.gallonsByFuel[f] = round2(entry.gallonsByFuel[f] + t.alloc[f]); });
+        entry.totalGallons = round2(entry.totalGallons + t.totalGallons);
+        entry.totalCost = round2(entry.totalCost + t.estimatedCost);
+        entry.trips.push(t);
+    });
+    const clientSummaries = Array.from(clientSummaryMap.values()).map((c) => {
+        c.trips.sort((a, b) => a.orderDate.localeCompare(b.orderDate) || a.deliveryDate.localeCompare(b.deliveryDate));
+        const nextTrip = c.trips[0];
+        return {
+            stationId: c.stationId,
+            stationName: c.stationName,
+            clientName: c.clientName,
+            brand: c.brand,
+            isDirectClient: true,
+            tripCount: c.tripCount,
+            existingCount: 0,
+            gallonsByFuel: c.gallonsByFuel,
+            totalGallons: c.totalGallons,
+            totalCost: c.totalCost,
+            nextOrderDate: nextTrip?.orderDate || null,
+            nextOrderLabel: nextTrip ? `${nextTrip.orderDayShort} ${nextTrip.orderLabelDM}` : '—'
+        };
+    }).sort((a, b) => a.clientName.localeCompare(b.clientName, 'es'));
 
     // Orden cronológico: primero fecha en que hay que pedir, luego descarga, luego estación
     allTrips.sort((a, b) =>
@@ -624,6 +1047,9 @@ export function simulateFuelOrderPlan({
     const totalGallons = round2(totalDiesel + totalRegular + totalSuper + totalIon);
     const totalCost = round2(allTrips.reduce((s, t) => s + t.estimatedCost, 0));
     const urgentTodayCount = allTrips.filter((t) => t.urgency === 'HOY').length;
+    const directClientTripsCount = clientTrips.length;
+    const directClientGallons = round2(clientTrips.reduce((s, t) => s + t.totalGallons, 0));
+    const directClientCost = round2(clientTrips.reduce((s, t) => s + t.estimatedCost, 0));
     const weeksSpan = Math.max(1, daysCount / 7);
 
     return {
@@ -635,6 +1061,7 @@ export function simulateFuelOrderPlan({
         calendarDays,
         weeklySummary,
         stationSummaries,
+        clientSummaries,
         totals: {
             totalTrips: allTrips.length,
             urgentTodayCount,
@@ -645,6 +1072,12 @@ export function simulateFuelOrderPlan({
             totalIon,
             totalGallons,
             totalCost,
+            directClientTripsCount,
+            directClientGallons,
+            directClientCost,
+            editedTripsCount,
+            skippedDaysCount,
+            outsideHorizonClientOrdersCount,
             avgTripsPerWeek: round2(allTrips.length / weeksSpan),
             avgWeeklyCost: round2(totalCost / weeksSpan),
             nextTrip: allTrips[0] || null
@@ -666,16 +1099,20 @@ export function buildStationWeekMatrix(plan) {
         days: plan.calendarDays.filter((d) => d.weekIndex === w.weekIndex)
     }));
 
-    const rows = plan.stationSummaries.map((st) => {
+    const buildMatrixRow = (st, isDirectClient = false) => {
         const upper = String(st.stationName || '').toUpperCase();
-        const brand = upper.includes('PUMA') ? 'PUMA' : upper.includes('SHELL') ? 'SHELL' : 'OTRA';
+        const brand = isDirectClient
+            ? (st.brand || 'OTRA')
+            : (upper.includes('PUMA') ? 'PUMA' : upper.includes('SHELL') ? 'SHELL' : 'OTRA');
 
         const timelineByDate = new Map((st.dailyTimeline || []).map((t) => [t.date, t]));
         const cellsByDay = {};
 
         plan.calendarDays.forEach((d) => {
             const trips = (d.trips || []).filter((t) => String(t.stationId) === String(st.stationId));
-            const existing = (d.existingOrders || []).filter((e) => String(e.stationId) === String(st.stationId));
+            const existing = isDirectClient
+                ? []
+                : (d.existingOrders || []).filter((e) => String(e.stationId) === String(st.stationId));
             const orderReminders = (d.orderReminders || []).filter((t) => String(t.stationId) === String(st.stationId));
             cellsByDay[d.ymd] = {
                 date: d.ymd,
@@ -715,6 +1152,8 @@ export function buildStationWeekMatrix(plan) {
         return {
             stationId: st.stationId,
             stationName: st.stationName,
+            clientName: isDirectClient ? (st.clientName || st.stationName) : null,
+            isDirectClient,
             brand,
             tripCount: st.tripCount,
             existingCount: st.existingCount,
@@ -724,7 +1163,12 @@ export function buildStationWeekMatrix(plan) {
             cellsByWeek,
             cellsByDay
         };
-    });
+    };
+
+    const rows = plan.stationSummaries.map((st) => buildMatrixRow(st, false));
+    if (Array.isArray(plan.clientSummaries) && plan.clientSummaries.length > 0) {
+        plan.clientSummaries.forEach((cl) => rows.push(buildMatrixRow(cl, true)));
+    }
 
     const dailyTotals = plan.calendarDays.map((d) => ({
         date: d.ymd,

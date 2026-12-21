@@ -16,13 +16,19 @@ import {
     BarChart3,
     Sparkles,
     Sliders,
-    LayoutGrid
+    LayoutGrid,
+    Pencil,
+    Building2,
+    RotateCcw,
+    Trash2
 } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../Toast';
 import { useConfirm } from '../ConfirmDialog';
+import { useViewport } from '../../hooks/useViewport';
 import ReportPreviewModal from '../ReportPreviewModal';
 import PlanificadorVisualMatrix from './PlanificadorVisualMatrix';
+import PlanificadorTripEditorModal from './PlanificadorTripEditorModal';
 import { loadXlsx, createPdfDocument } from '../../utils/lazyExport';
 import { sanitizeSpreadsheetRows } from '../../utils/exportSanitizer';
 import { FUEL_META } from '../../utils/pedidoSuggestionUtils';
@@ -95,6 +101,7 @@ export default function PlanificadorPipasPanel({
 }) {
     const { addToast } = useToast();
     const { confirm } = useConfirm();
+    const { isMobile } = useViewport();
 
     const [loading, setLoading] = useState(true);
     const [snapshot, setSnapshot] = useState(null);
@@ -116,6 +123,19 @@ export default function PlanificadorPipasPanel({
     const [viewMode, setViewMode] = useState('visual'); // 'visual' | 'lista' | 'calendario' | 'resumen'
     const [selectedDayYmd, setSelectedDayYmd] = useState('');
 
+    // Escenario persistente: ajustes de estación + pedidos directos a cliente
+    const [scenarioItems, setScenarioItems] = useState([]);
+    const [knownClientNames, setKnownClientNames] = useState([]);
+    const [savingScenario, setSavingScenario] = useState(false);
+
+    // Modal unificado de inspección / edición / creación
+    const [tripModal, setTripModal] = useState({
+        open: false,
+        mode: 'inspect',
+        trip: null,
+        createDefaults: null
+    });
+
     // Vista previa PDF Carta (ReportPreviewModal)
     const [previewOpen, setPreviewOpen] = useState(false);
     const [previewBlob, setPreviewBlob] = useState(null);
@@ -123,10 +143,23 @@ export default function PlanificadorPipasPanel({
     const [exportingPdf, setExportingPdf] = useState(false);
     const [exportingXlsx, setExportingXlsx] = useState(false);
 
+    const fetchScenarioAdjustments = useCallback(async () => {
+        try {
+            const res = await api.get('/operaciones/planificador/ajustes');
+            setScenarioItems(Array.isArray(res.data?.items) ? res.data.items : []);
+            setKnownClientNames(Array.isArray(res.data?.clientNames) ? res.data.clientNames : []);
+        } catch {
+            // Fallo no bloqueante: mantiene la simulación base disponible
+        }
+    }, []);
+
     const fetchConsolidatedSnapshot = useCallback(async (showToast = false) => {
         setLoading(true);
         try {
-            const res = await api.get('/operaciones/pedidos-programados/consolidado');
+            const [res] = await Promise.all([
+                api.get('/operaciones/pedidos-programados/consolidado'),
+                fetchScenarioAdjustments()
+            ]);
             setSnapshot(res.data || null);
             if (showToast) {
                 addToast('Inventarios y consumos de las estaciones actualizados', 'success');
@@ -139,11 +172,26 @@ export default function PlanificadorPipasPanel({
         } finally {
             setLoading(false);
         }
-    }, [addToast]);
+    }, [addToast, fetchScenarioAdjustments]);
 
     useEffect(() => {
         fetchConsolidatedSnapshot(false);
     }, [fetchConsolidatedSnapshot]);
+
+    const stationOverrides = useMemo(
+        () => scenarioItems.filter((it) => it.item_type === 'station_override'),
+        [scenarioItems]
+    );
+    const directClientOrders = useMemo(
+        () => scenarioItems.filter((it) => it.item_type === 'direct_client'),
+        [scenarioItems]
+    );
+
+    useEffect(() => {
+        if (stationFilter === 'CLIENTES' && directClientOrders.length === 0) {
+            setStationFilter('TODAS');
+        }
+    }, [stationFilter, directClientOrders.length]);
 
     const filteredPipasForSelect = useMemo(() => {
         if (!preferredCarrierId) return pipasWithCap;
@@ -171,7 +219,9 @@ export default function PlanificadorPipasPanel({
             noSundayDeliveries,
             avoidOverflow,
             maxBudgetPerTrip: Number(maxBudgetPerTrip) || 0,
-            demandMultiplierPct: Number(demandMultiplierPct) || 0
+            demandMultiplierPct: Number(demandMultiplierPct) || 0,
+            stationOverrides,
+            directClientOrders
         });
     }, [
         snapshot,
@@ -189,7 +239,9 @@ export default function PlanificadorPipasPanel({
         noSundayDeliveries,
         avoidOverflow,
         maxBudgetPerTrip,
-        demandMultiplierPct
+        demandMultiplierPct,
+        stationOverrides,
+        directClientOrders
     ]);
 
     // Alinear grilla de calendario de Lunes a Domingo
@@ -213,17 +265,163 @@ export default function PlanificadorPipasPanel({
         return plan.calendarDays.find((d) => d.ymd === selectedDayYmd) || null;
     }, [plan, selectedDayYmd]);
 
+    const closeTripModal = useCallback(() => {
+        setTripModal({ open: false, mode: 'inspect', trip: null, createDefaults: null });
+    }, []);
+
+    const openInspectTrip = useCallback((trip) => {
+        setTripModal({ open: true, mode: 'inspect', trip, createDefaults: null });
+    }, []);
+
+    const openEditTrip = useCallback((trip) => {
+        setTripModal({ open: true, mode: 'edit', trip, createDefaults: null });
+    }, []);
+
+    const openCreateTrip = useCallback((defaults = {}) => {
+        setTripModal({
+            open: true,
+            mode: 'create',
+            trip: null,
+            createDefaults: {
+                itemType: defaults.itemType || 'direct_client',
+                stationId: defaults.stationId || '',
+                clientName: defaults.clientName || '',
+                brand: defaults.brand || 'OTRA',
+                deliveryDate: defaults.deliveryDate || plan?.startDate || ''
+            }
+        });
+    }, [plan?.startDate]);
+
+    const handleSaveScenarioItem = useCallback(async (payload, existingId = null) => {
+        setSavingScenario(true);
+        try {
+            if (existingId) {
+                await api.put(`/operaciones/planificador/ajustes/${existingId}`, payload);
+            } else {
+                await api.post('/operaciones/planificador/ajustes', payload);
+            }
+            await fetchScenarioAdjustments();
+            closeTripModal();
+            addToast(
+                payload.item_type === 'direct_client'
+                    ? (existingId ? 'Pedido directo actualizado (sin afectar estaciones)' : 'Pedido directo a cliente agregado')
+                    : 'Ajuste aplicado y proyección recalculada',
+                'success'
+            );
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al guardar ajuste del planificador', 'error');
+        } finally {
+            setSavingScenario(false);
+        }
+    }, [addToast, closeTripModal, fetchScenarioAdjustments]);
+
+    const handleDeleteScenarioItem = useCallback(async (id, tripObj = null) => {
+        if (!id) return;
+        setSavingScenario(true);
+        try {
+            await api.delete(`/operaciones/planificador/ajustes/${id}`);
+            await fetchScenarioAdjustments();
+            closeTripModal();
+            addToast(
+                tripObj?.isDirectClient
+                    ? 'Pedido directo eliminado del plan'
+                    : 'Ajuste eliminado y proyección recalculada',
+                'success'
+            );
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al eliminar ajuste', 'error');
+        } finally {
+            setSavingScenario(false);
+        }
+    }, [addToast, closeTripModal, fetchScenarioAdjustments]);
+
+    const handleRestoreAiTrip = useCallback(async (trip) => {
+        if (!trip?.overrideId) return;
+        setSavingScenario(true);
+        try {
+            await api.delete(`/operaciones/planificador/ajustes/${trip.overrideId}`);
+            await fetchScenarioAdjustments();
+            closeTripModal();
+            addToast('Viaje restaurado a la sugerencia automática IA', 'success');
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al restaurar sugerencia IA', 'error');
+        } finally {
+            setSavingScenario(false);
+        }
+    }, [addToast, closeTripModal, fetchScenarioAdjustments]);
+
+    const handleRestoreSkippedDay = useCallback(async (skipOverrideId) => {
+        if (!skipOverrideId) return;
+        setSavingScenario(true);
+        try {
+            await api.delete(`/operaciones/planificador/ajustes/${skipOverrideId}`);
+            await fetchScenarioAdjustments();
+            addToast('Día restaurado a la simulación automática IA', 'success');
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al restaurar el día omitido', 'error');
+        } finally {
+            setSavingScenario(false);
+        }
+    }, [addToast, fetchScenarioAdjustments]);
+
+    const handleSkipAiTrip = useCallback(async (trip) => {
+        if (!trip || trip.isDirectClient) return;
+        setSavingScenario(true);
+        try {
+            await api.post('/operaciones/planificador/ajustes', {
+                item_type: 'station_override',
+                action_type: 'skip',
+                station_id: String(trip.stationId),
+                delivery_date: trip.deliveryDate,
+                original_date: trip.deliveryDate,
+                notes: 'Viaje IA omitido manualmente'
+            });
+            await fetchScenarioAdjustments();
+            closeTripModal();
+            addToast(`Viaje de ${trip.stationName} (${trip.deliveryLabelDM}) omitido; días siguientes recalculados`, 'success');
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al omitir viaje', 'error');
+        } finally {
+            setSavingScenario(false);
+        }
+    }, [addToast, closeTripModal, fetchScenarioAdjustments]);
+
+    const handleClearScenario = useCallback(async (scope = 'all') => {
+        const msg = scope === 'station_overrides'
+            ? '¿Restablecer todas las ediciones/omisiones de estaciones a las sugerencias originales de la IA?'
+            : '¿Limpiar todos los ajustes y pedidos directos a cliente del escenario actual?';
+        if (!await confirm(msg, { variant: 'danger' })) return;
+        setSavingScenario(true);
+        try {
+            await api.delete(`/operaciones/planificador/ajustes?scope=${scope}`);
+            await fetchScenarioAdjustments();
+            if (scope === 'all' && stationFilter === 'CLIENTES') {
+                setStationFilter('TODAS');
+            }
+            addToast(
+                scope === 'station_overrides'
+                    ? 'Sugerencias de estaciones restablecidas a la IA'
+                    : 'Escenario del planificador limpiado',
+                'success'
+            );
+        } catch (err) {
+            addToast(err.response?.data?.message || 'Error al limpiar escenario', 'error');
+        } finally {
+            setSavingScenario(false);
+        }
+    }, [addToast, confirm, fetchScenarioAdjustments, stationFilter]);
+
     const handleScheduleDirect = async (trip) => {
-        if (!trip || schedulingTripId) return;
+        if (!trip || trip.isDirectClient || schedulingTripId) return false;
         const carrierId = trip.tanker?.carrier_id || transportistas[0]?.id;
         if (!carrierId) {
             addToast('No se identificó un transportista válido para programar este pedido', 'warning');
-            return;
+            return false;
         }
         const ok = await confirm(
             `¿Programar pedido sugerido para ${trip.stationName} el ${trip.deliveryLabelDMY} (${fmtNum(trip.totalGallons)} gln · Pipa ${trip.tanker.code})?`
         );
-        if (!ok) return;
+        if (!ok) return false;
 
         setSchedulingTripId(trip.id);
         try {
@@ -242,11 +440,20 @@ export default function PlanificadorPipasPanel({
                 id_calibracion_ion: null,
                 es_compartido: false
             });
+            if (trip.overrideId) {
+                try {
+                    await api.delete(`/operaciones/planificador/ajustes/${trip.overrideId}`);
+                } catch {
+                    // No interrumpir si ya fue eliminado
+                }
+            }
             addToast(res.data?.message || `Pedido programado para ${trip.stationName} (${trip.deliveryLabelDM})`, 'success');
             await fetchConsolidatedSnapshot(false);
             if (onTripScheduled) onTripScheduled(trip);
+            return true;
         } catch (err) {
             addToast(err.response?.data?.message || 'Error al programar el pedido sugerido', 'error');
+            return false;
         } finally {
             setSchedulingTripId(null);
         }
@@ -262,11 +469,12 @@ export default function PlanificadorPipasPanel({
             const tripsRows = sanitizeSpreadsheetRows(
                 plan.trips.map((t, idx) => ({
                     '#': idx + 1,
+                    'Tipo': t.isDirectClient ? 'Directo Cliente' : t.isEdited ? 'Estación Editada' : t.isManual ? 'Estación Manual' : 'Estación IA',
                     'Pedir El': `${t.orderDayShort} ${t.orderLabelDMY}`,
                     'Descarga': `${t.deliveryDayShort} ${t.deliveryLabelDMY}`,
                     'Urgencia': t.urgency,
                     'Semana': `Semana ${t.weekIndex}`,
-                    'Estación': t.stationName,
+                    'Estación / Cliente': t.stationName,
                     'Pipa': t.tanker.code,
                     'Transportista': t.tanker.carrier_name,
                     'Uso Pipa %': t.utilizationPct,
@@ -276,7 +484,7 @@ export default function PlanificadorPipasPanel({
                     'Ion Diésel (Gln)': t.alloc.I,
                     'Total (Gln)': t.totalGallons,
                     'Costo Estimado ($)': t.estimatedCost,
-                    'Detonante': `${t.triggerFuelLabel} (${t.daysBeforeTrip}d)`,
+                    'Detonante': t.isDirectClient ? 'Despacho Directo' : `${t.triggerFuelLabel} (${t.daysBeforeTrip}d)`,
                     'Compartimientos': t.compartmentSummary
                 }))
             );
@@ -296,9 +504,10 @@ export default function PlanificadorPipasPanel({
                 }))
             );
 
-            const stationRows = sanitizeSpreadsheetRows(
-                plan.stationSummaries.map((s) => ({
-                    'Estación': s.stationName,
+            const stationRows = sanitizeSpreadsheetRows([
+                ...plan.stationSummaries.map((s) => ({
+                    'Tipo': 'Estación',
+                    'Estación / Cliente': s.stationName,
                     'Pipas Sugeridas': s.tripCount,
                     'Ya Programadas': s.existingCount,
                     'Próximo Pedido': s.nextOrderLabel,
@@ -308,8 +517,21 @@ export default function PlanificadorPipasPanel({
                     'Ion (Gln)': s.gallonsByFuel.I,
                     'Total Galones': s.totalGallons,
                     'Inversión Estimada ($)': s.totalCost
+                })),
+                ...(plan.clientSummaries || []).map((c) => ({
+                    'Tipo': 'Directo Cliente',
+                    'Estación / Cliente': c.stationName,
+                    'Pipas Sugeridas': c.tripCount,
+                    'Ya Programadas': 0,
+                    'Próximo Pedido': c.nextOrderLabel,
+                    'Diésel (Gln)': c.gallonsByFuel.D,
+                    'Regular (Gln)': c.gallonsByFuel.R,
+                    'Súper (Gln)': c.gallonsByFuel.S,
+                    'Ion (Gln)': c.gallonsByFuel.I,
+                    'Total Galones': c.totalGallons,
+                    'Inversión Estimada ($)': c.totalCost
                 }))
-            );
+            ]);
 
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(tripsRows.length ? tripsRows : [{ Mensaje: 'Sin pipas requeridas en el horizonte' }]), 'Cronograma Pipas');
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(weeklyRows), 'Flujo Semanal');
@@ -339,7 +561,7 @@ export default function PlanificadorPipasPanel({
             doc.setFontSize(9);
             doc.setTextColor(90, 100, 115);
             doc.text(
-                `Período: ${startInfo.labelDMY} al ${endInfo.labelDMY}  |  Estaciones: ${stationFilter === 'TODAS' ? 'Todas las estaciones' : (plan.stationSummaries[0]?.stationName || stationFilter)}  |  Colchón: ${safetyBufferDays}d  |  Anticipación pedido: ${leadTimeDays}d`,
+                `Período: ${startInfo.labelDMY} al ${endInfo.labelDMY}  |  Estaciones: ${stationFilter === 'TODAS' ? 'Todas las estaciones' : stationFilter === 'CLIENTES' ? 'Solo Clientes Directos' : (plan.stationSummaries[0]?.stationName || stationFilter)}  |  Colchón: ${safetyBufferDays}d  |  Anticipación pedido: ${leadTimeDays}d`,
                 14,
                 21
             );
@@ -405,11 +627,12 @@ export default function PlanificadorPipasPanel({
             const afterWeeklyY = (doc.lastAutoTable?.finalY || 55) + 6;
             autoTable(doc, {
                 startY: afterWeeklyY,
-                head: [['Pedir El', 'Descarga', 'Estación', 'Pipa', 'Diésel', 'Regular', 'Súper', 'Ion', 'Total Gln', 'Est. $', 'Detonante']],
+                head: [['Pedir El', 'Descarga', 'Tipo', 'Estación / Cliente', 'Pipa', 'Diésel', 'Regular', 'Súper', 'Ion', 'Total Gln', 'Est. $', 'Detonante']],
                 body: plan.trips.length
                     ? plan.trips.map((t) => [
                         `${t.orderDayShort} ${t.orderLabelDM}`,
                         `${t.deliveryDayShort} ${t.deliveryLabelDM}`,
+                        t.isDirectClient ? 'Directo' : t.isEdited ? 'Editada' : t.isManual ? 'Manual' : 'IA',
                         t.stationName,
                         `${t.tanker.code} (${t.utilizationPct}%)`,
                         t.alloc.D > 0 ? fmtNum(t.alloc.D) : '—',
@@ -418,18 +641,18 @@ export default function PlanificadorPipasPanel({
                         t.alloc.I > 0 ? fmtNum(t.alloc.I) : '—',
                         fmtNum(t.totalGallons),
                         fmtMoney(t.estimatedCost),
-                        `${t.triggerFuelLabel} (${t.daysBeforeTrip}d)`
+                        t.isDirectClient ? 'Despacho Directo' : `${t.triggerFuelLabel} (${t.daysBeforeTrip}d)`
                     ])
-                    : [['—', '—', 'Todas las estaciones están cubiertas con inventario y pedidos actuales', '', '', '', '', '', '', '', '']],
-                styles: { fontSize: 7.5, cellPadding: 1.8 },
+                    : [['—', '—', '—', 'Todas las estaciones están cubiertas con inventario y pedidos actuales', '', '', '', '', '', '', '', '']],
+                styles: { fontSize: 7.2, cellPadding: 1.7 },
                 headStyles: { fillColor: [16, 185, 129], textColor: 255, fontStyle: 'bold' },
                 columnStyles: {
-                    4: { halign: 'right' },
                     5: { halign: 'right' },
                     6: { halign: 'right' },
                     7: { halign: 'right' },
-                    8: { halign: 'right', fontStyle: 'bold' },
-                    9: { halign: 'right', fontStyle: 'bold' }
+                    8: { halign: 'right' },
+                    9: { halign: 'right', fontStyle: 'bold' },
+                    10: { halign: 'right', fontStyle: 'bold' }
                 },
                 margin: { left: 14, right: 14 }
             });
@@ -514,7 +737,7 @@ export default function PlanificadorPipasPanel({
 
                 {/* Filtros y controles compactos */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem', alignItems: 'flex-end' }}>
-                    <div style={{ flex: '1 1 200px', maxWidth: '250px' }}>
+                    <div style={{ flex: '1 1 200px', maxWidth: isMobile ? '100%' : '250px' }}>
                         <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.2rem', textTransform: 'uppercase' }}>
                             Estación
                         </label>
@@ -524,6 +747,9 @@ export default function PlanificadorPipasPanel({
                             style={{ ...inputStyle, width: '100%' }}
                         >
                             <option value="TODAS">Todas las estaciones ({stationsList.length})</option>
+                            {directClientOrders.length > 0 && (
+                                <option value="CLIENTES">Solo Clientes Directos ({directClientOrders.length})</option>
+                            )}
                             {stationsList.map((st) => (
                                 <option key={st.id_empresa} value={st.id_empresa}>
                                     {st.estacion} ({st.id_empresa})
@@ -532,7 +758,7 @@ export default function PlanificadorPipasPanel({
                         </select>
                     </div>
 
-                    <div style={{ width: '175px' }}>
+                    <div style={{ flex: isMobile ? '1 1 130px' : '0 0 175px' }}>
                         <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.2rem', textTransform: 'uppercase' }}>
                             Colchón Seguridad
                         </label>
@@ -548,7 +774,7 @@ export default function PlanificadorPipasPanel({
                         </select>
                     </div>
 
-                    <div style={{ width: '145px' }}>
+                    <div style={{ flex: isMobile ? '1 1 130px' : '0 0 145px' }}>
                         <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.2rem', textTransform: 'uppercase' }}>
                             Anticipación Pedido
                         </label>
@@ -564,7 +790,7 @@ export default function PlanificadorPipasPanel({
                         </select>
                     </div>
 
-                    <div style={{ width: '130px' }}>
+                    <div style={{ flex: isMobile ? '1 1 130px' : '0 0 130px' }}>
                         <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.2rem', textTransform: 'uppercase' }}>
                             Tope $ / Pipa
                         </label>
@@ -579,7 +805,27 @@ export default function PlanificadorPipasPanel({
                         />
                     </div>
 
-                    <div style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap', marginLeft: 'auto' }}>
+                    <div style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap', marginLeft: isMobile ? 0 : 'auto', width: isMobile ? '100%' : 'auto' }}>
+                        <button
+                            type="button"
+                            onClick={() => openCreateTrip({ itemType: 'direct_client' })}
+                            className="btn-primary"
+                            style={{ height: '36px', padding: '0 0.78rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.32rem', background: '#7c3aed' }}
+                            title="Agregar despacho directo a cliente (no afecta inventario ni promedio de estaciones)"
+                        >
+                            <Building2 size={14} />
+                            <span>+ Pedido Cliente</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => openCreateTrip({ itemType: 'station_override', stationId: stationFilter !== 'TODAS' && stationFilter !== 'CLIENTES' ? stationFilter : '' })}
+                            className="btn-secondary"
+                            style={{ height: '36px', padding: '0 0.72rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            title="Agregar pedido manual para una estación y recalcular"
+                        >
+                            <PlusCircle size={14} />
+                            <span>+ Pedido Estación</span>
+                        </button>
                         <button
                             type="button"
                             onClick={() => setShowAdvanced((v) => !v)}
@@ -634,7 +880,7 @@ export default function PlanificadorPipasPanel({
                         gap: '0.75rem',
                         alignItems: 'center'
                     }}>
-                        <div style={{ width: '190px' }}>
+                        <div style={{ flex: isMobile ? '1 1 140px' : '0 0 190px' }}>
                             <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.18rem', textTransform: 'uppercase' }}>
                                 Transportista Preferido
                             </label>
@@ -653,7 +899,7 @@ export default function PlanificadorPipasPanel({
                             </select>
                         </div>
 
-                        <div style={{ width: '185px' }}>
+                        <div style={{ flex: isMobile ? '1 1 140px' : '0 0 185px' }}>
                             <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.18rem', textTransform: 'uppercase' }}>
                                 Pipa Fija (Opcional)
                             </label>
@@ -671,7 +917,7 @@ export default function PlanificadorPipasPanel({
                             </select>
                         </div>
 
-                        <div style={{ width: '130px' }}>
+                        <div style={{ flex: isMobile ? '1 1 130px' : '0 0 130px' }}>
                             <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.18rem', textTransform: 'uppercase' }}>
                                 Escenario Demanda
                             </label>
@@ -722,6 +968,65 @@ export default function PlanificadorPipasPanel({
                 )}
             </div>
 
+            {/* Barra de estado del escenario cuando hay ediciones o pedidos directos a cliente */}
+            {(stationOverrides.length > 0 || directClientOrders.length > 0) && (
+                <div style={{
+                    padding: '0.5rem 0.85rem',
+                    borderRadius: '8px',
+                    background: 'rgba(124, 58, 237, 0.08)',
+                    border: '1px solid rgba(124, 58, 237, 0.28)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                    fontSize: '0.76rem'
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <strong style={{ color: '#7c3aed' }}>Escenario activo:</strong>
+                        {stationOverrides.length > 0 && (
+                            <span style={{ padding: '0.1rem 0.45rem', borderRadius: '999px', background: 'rgba(13, 148, 136, 0.14)', color: '#0d9488', fontWeight: 700 }}>
+                                {stationOverrides.length} ajuste{stationOverrides.length === 1 ? '' : 's'} de estación
+                            </span>
+                        )}
+                        {directClientOrders.length > 0 && (
+                            <span style={{ padding: '0.1rem 0.45rem', borderRadius: '999px', background: 'rgba(124, 58, 237, 0.16)', color: '#7c3aed', fontWeight: 700 }}>
+                                {directClientOrders.length} directo{directClientOrders.length === 1 ? '' : 's'} a cliente (no afecta promedio de estación)
+                            </span>
+                        )}
+                        {plan?.totals?.outsideHorizonClientOrdersCount > 0 && (
+                            <span style={{ color: 'var(--text-muted)' }}>
+                                ({plan.totals.outsideHorizonClientOrdersCount} fuera del horizonte de {horizonDays}d)
+                            </span>
+                        )}
+                    </div>
+                    <div style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        {stationOverrides.length > 0 && (
+                            <button
+                                type="button"
+                                disabled={savingScenario}
+                                onClick={() => handleClearScenario('station_overrides')}
+                                className="btn-secondary"
+                                style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#0d9488' }}
+                            >
+                                <RotateCcw size={12} />
+                                <span>Restablecer ediciones IA</span>
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            disabled={savingScenario}
+                            onClick={() => handleClearScenario('all')}
+                            className="btn-secondary"
+                            style={{ height: '28px', padding: '0 0.6rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#dc2626', borderColor: 'rgba(220,38,38,0.3)' }}
+                        >
+                            <Trash2 size={12} />
+                            <span>Limpiar escenario</span>
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {loading && !plan ? (
                 <div className="card glass" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
                     Simulando inventarios, consumos y compartimientos de pipas para los próximos {horizonDays} días...
@@ -747,6 +1052,11 @@ export default function PlanificadorPipasPanel({
                             </div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                                 {plan.totals.existingOrdersCount} ya programadas en RRS
+                                {plan.totals.directClientTripsCount > 0 && (
+                                    <span style={{ color: '#7c3aed', fontWeight: 700 }}>
+                                        {' · '}incl. {plan.totals.directClientTripsCount} dir. cliente
+                                    </span>
+                                )}
                             </div>
                         </div>
 
@@ -876,9 +1186,15 @@ export default function PlanificadorPipasPanel({
                     {viewMode === 'visual' && (
                         <PlanificadorVisualMatrix
                             plan={plan}
-                            schedulingTripId={schedulingTripId}
-                            onLoadTripIntoForm={onLoadTripIntoForm}
-                            onScheduleDirect={handleScheduleDirect}
+                            onInspectTrip={openInspectTrip}
+                            onQuickAddOnCell={(cellInfo) => openCreateTrip({
+                                itemType: cellInfo.isDirectClient ? 'direct_client' : 'station_override',
+                                stationId: cellInfo.isDirectClient ? '' : cellInfo.stationId,
+                                clientName: cellInfo.isDirectClient ? cellInfo.clientName : '',
+                                brand: cellInfo.brand || 'OTRA',
+                                deliveryDate: cellInfo.deliveryDate
+                            })}
+                            onRestoreSkippedDay={handleRestoreSkippedDay}
                         />
                     )}
 
@@ -928,7 +1244,20 @@ export default function PlanificadorPipasPanel({
                                                         <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Sem. {trip.weekIndex}</div>
                                                     </td>
                                                     <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                                                        {trip.stationName}
+                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: trip.isDirectClient ? '#7c3aed' : undefined }}>
+                                                            {trip.isDirectClient && <Building2 size={12} />}
+                                                            <span>{trip.stationName}</span>
+                                                        </span>
+                                                        {trip.isEdited && !trip.isDirectClient && (
+                                                            <span style={{ marginLeft: '0.35rem', fontSize: '0.65rem', fontWeight: 700, padding: '0.08rem 0.35rem', borderRadius: '999px', background: 'rgba(13,148,136,0.14)', color: '#0d9488' }}>
+                                                                Editado
+                                                            </span>
+                                                        )}
+                                                        {trip.isManual && !trip.isDirectClient && (
+                                                            <span style={{ marginLeft: '0.35rem', fontSize: '0.65rem', fontWeight: 700, padding: '0.08rem 0.35rem', borderRadius: '999px', background: 'rgba(217,119,6,0.14)', color: '#d97706' }}>
+                                                                Manual
+                                                            </span>
+                                                        )}
                                                     </td>
                                                     <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.78rem' }}>
                                                         <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
@@ -963,45 +1292,89 @@ export default function PlanificadorPipasPanel({
                                                         {trip.estimatedCost > 0 ? fmtMoney(trip.estimatedCost) : '—'}
                                                     </td>
                                                     <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
-                                                        <span style={{
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            gap: '0.22rem',
-                                                            padding: '0.12rem 0.4rem',
-                                                            borderRadius: '4px',
-                                                            fontWeight: 700,
-                                                            fontSize: '0.7rem',
-                                                            background: trigMeta?.bg || 'var(--bg-secondary)',
-                                                            color: trigMeta?.color || 'var(--text-color)'
-                                                        }}>
-                                                            {trigMeta?.short || trip.triggerFuel} &le; {trip.daysBeforeTrip}d
-                                                        </span>
+                                                        {trip.isDirectClient ? (
+                                                            <span style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '0.22rem',
+                                                                padding: '0.12rem 0.4rem',
+                                                                borderRadius: '4px',
+                                                                fontWeight: 700,
+                                                                fontSize: '0.7rem',
+                                                                background: 'rgba(124, 58, 237, 0.14)',
+                                                                color: '#7c3aed'
+                                                            }}>
+                                                                <Building2 size={11} /> Directo
+                                                            </span>
+                                                        ) : (
+                                                            <span style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '0.22rem',
+                                                                padding: '0.12rem 0.4rem',
+                                                                borderRadius: '4px',
+                                                                fontWeight: 700,
+                                                                fontSize: '0.7rem',
+                                                                background: trigMeta?.bg || 'var(--bg-secondary)',
+                                                                color: trigMeta?.color || 'var(--text-color)'
+                                                            }}>
+                                                                {trigMeta?.short || trip.triggerFuel} &le; {trip.daysBeforeTrip}d
+                                                            </span>
+                                                        )}
                                                     </td>
                                                     <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
                                                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                                                            {onLoadTripIntoForm && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => onLoadTripIntoForm(trip)}
-                                                                    className="btn-secondary"
-                                                                    style={{ padding: '0.2rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.22rem' }}
-                                                                    title="Cargar en formulario de Pedidos Programados para revisar o ajustar"
-                                                                >
-                                                                    <ArrowUpRight size={12} />
-                                                                    <span>Cargar</span>
-                                                                </button>
-                                                            )}
                                                             <button
                                                                 type="button"
-                                                                disabled={isBusy}
-                                                                onClick={() => handleScheduleDirect(trip)}
-                                                                className="btn-primary"
-                                                                style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.22rem', background: '#059669' }}
-                                                                title="Programar directamente este pedido en RRS"
+                                                                onClick={() => openEditTrip(trip)}
+                                                                className="btn-secondary"
+                                                                style={{ padding: '0.2rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: trip.isDirectClient ? '#7c3aed' : 'var(--primary)' }}
+                                                                title="Editar este pedido y recalcular el plan"
                                                             >
-                                                                {isBusy ? <RefreshCw size={12} className="spin" /> : <PlusCircle size={12} />}
-                                                                <span>Programar</span>
+                                                                <Pencil size={12} />
+                                                                <span>Editar</span>
                                                             </button>
+                                                            {trip.isDirectClient ? (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={savingScenario}
+                                                                    onClick={async () => {
+                                                                        if (!await confirm(`¿Eliminar el pedido directo para ${trip.clientName} (${trip.deliveryLabelDM})?`, { variant: 'danger' })) return;
+                                                                        handleDeleteScenarioItem(trip.clientOrderId, trip);
+                                                                    }}
+                                                                    className="btn-secondary"
+                                                                    style={{ padding: '0.2rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: '#dc2626' }}
+                                                                    title="Eliminar pedido directo"
+                                                                >
+                                                                    <Trash2 size={12} />
+                                                                </button>
+                                                            ) : (
+                                                                <>
+                                                                    {onLoadTripIntoForm && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => onLoadTripIntoForm(trip)}
+                                                                            className="btn-secondary"
+                                                                            style={{ padding: '0.2rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.22rem' }}
+                                                                            title="Cargar en formulario de Pedidos Programados para revisar o ajustar"
+                                                                        >
+                                                                            <ArrowUpRight size={12} />
+                                                                            <span>Cargar</span>
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={isBusy}
+                                                                        onClick={() => handleScheduleDirect(trip)}
+                                                                        className="btn-primary"
+                                                                        style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.22rem', background: '#059669' }}
+                                                                        title="Programar directamente este pedido en RRS"
+                                                                    >
+                                                                        {isBusy ? <RefreshCw size={12} className="spin" /> : <PlusCircle size={12} />}
+                                                                        <span>Programar</span>
+                                                                    </button>
+                                                                </>
+                                                            )}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1132,16 +1505,28 @@ export default function PlanificadorPipasPanel({
                                                                             fontSize: '0.67rem',
                                                                             padding: '0.14rem 0.3rem',
                                                                             borderRadius: '4px',
-                                                                            background: t.urgency === 'HOY' ? 'rgba(239, 68, 68, 0.14)' : 'rgba(37, 99, 235, 0.14)',
-                                                                            color: t.urgency === 'HOY' ? '#dc2626' : '#2563eb',
+                                                                            background: t.isDirectClient
+                                                                                ? 'rgba(124, 58, 237, 0.16)'
+                                                                                : t.isEdited
+                                                                                    ? 'rgba(13, 148, 136, 0.16)'
+                                                                                    : t.urgency === 'HOY'
+                                                                                        ? 'rgba(239, 68, 68, 0.14)'
+                                                                                        : 'rgba(37, 99, 235, 0.14)',
+                                                                            color: t.isDirectClient
+                                                                                ? '#7c3aed'
+                                                                                : t.isEdited
+                                                                                    ? '#0d9488'
+                                                                                    : t.urgency === 'HOY'
+                                                                                        ? '#dc2626'
+                                                                                        : '#2563eb',
                                                                             fontWeight: 700,
                                                                             overflow: 'hidden',
                                                                             textOverflow: 'ellipsis',
                                                                             whiteSpace: 'nowrap'
                                                                         }}
-                                                                        title={`Sugerido IA: ${t.stationName} · ${t.tanker.code} · ${fmtNum(t.totalGallons)} gln · ${fmtMoney(t.estimatedCost)}`}
+                                                                        title={`${t.isDirectClient ? 'Directo Cliente' : 'Sugerido IA'}: ${t.stationName} · ${t.tanker.code} · ${fmtNum(t.totalGallons)} gln · ${fmtMoney(t.estimatedCost)}`}
                                                                     >
-                                                                        ⛽ {t.stationName.replace(/^(Puma|Shell)\s+/i, '')} · {fmtNum(t.totalGallons)}
+                                                                        {t.isDirectClient ? '🏢' : '⛽'} {t.stationName.replace(/^(Puma|Shell|Cliente:)\s+/i, '')} · {fmtNum(t.totalGallons)}
                                                                     </div>
                                                                 ))}
                                                                 {d.trips.length === 0 && d.existingOrders.length === 0 && (
@@ -1191,20 +1576,46 @@ export default function PlanificadorPipasPanel({
                                                     </div>
                                                     <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{trip.compartmentSummary}</div>
                                                     <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.2rem', flexWrap: 'wrap' }}>
-                                                        {onLoadTripIntoForm && (
-                                                            <button type="button" onClick={() => onLoadTripIntoForm(trip)} className="btn-secondary" style={{ height: '30px', padding: '0 0.65rem', fontSize: '0.74rem' }}>
-                                                                Cargar en Formulario
-                                                            </button>
-                                                        )}
                                                         <button
                                                             type="button"
-                                                            disabled={schedulingTripId === trip.id}
-                                                            onClick={() => handleScheduleDirect(trip)}
-                                                            className="btn-primary"
-                                                            style={{ height: '30px', padding: '0 0.7rem', fontSize: '0.74rem', background: '#059669' }}
+                                                            onClick={() => openEditTrip(trip)}
+                                                            className="btn-secondary"
+                                                            style={{ height: '30px', padding: '0 0.65rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: trip.isDirectClient ? '#7c3aed' : 'var(--primary)' }}
                                                         >
-                                                            Programar Directo
+                                                            <Pencil size={12} />
+                                                            <span>Editar</span>
                                                         </button>
+                                                        {trip.isDirectClient ? (
+                                                            <button
+                                                                type="button"
+                                                                disabled={savingScenario}
+                                                                onClick={async () => {
+                                                                    if (!await confirm(`¿Eliminar el pedido directo para ${trip.clientName} (${trip.deliveryLabelDM})?`, { variant: 'danger' })) return;
+                                                                    handleDeleteScenarioItem(trip.clientOrderId, trip);
+                                                                }}
+                                                                className="btn-secondary"
+                                                                style={{ height: '30px', padding: '0 0.65rem', fontSize: '0.74rem', color: '#dc2626' }}
+                                                            >
+                                                                Eliminar
+                                                            </button>
+                                                        ) : (
+                                                            <>
+                                                                {onLoadTripIntoForm && (
+                                                                    <button type="button" onClick={() => onLoadTripIntoForm(trip)} className="btn-secondary" style={{ height: '30px', padding: '0 0.65rem', fontSize: '0.74rem' }}>
+                                                                        Cargar en Formulario
+                                                                    </button>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={schedulingTripId === trip.id}
+                                                                    onClick={() => handleScheduleDirect(trip)}
+                                                                    className="btn-primary"
+                                                                    style={{ height: '30px', padding: '0 0.7rem', fontSize: '0.74rem', background: '#059669' }}
+                                                                >
+                                                                    Programar Directo
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </div>
                                                 </div>
                                             ))}
@@ -1326,6 +1737,33 @@ export default function PlanificadorPipasPanel({
                                                 </td>
                                             </tr>
                                         ))}
+                                        {(plan.clientSummaries || []).map((cl) => (
+                                            <tr key={cl.stationId} style={{ borderBottom: '1px solid var(--border)', background: 'rgba(124, 58, 237, 0.04)' }}>
+                                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', fontWeight: 700, color: '#7c3aed' }}>
+                                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                                                        <Building2 size={13} />
+                                                        <span>{cl.stationName}</span>
+                                                    </span>
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.82rem', textAlign: 'center', fontWeight: 800, color: '#7c3aed' }}>
+                                                    {cl.tripCount}
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.78rem', fontWeight: 600 }}>
+                                                    {cl.nextOrderLabel}
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', fontWeight: 700 }}>
+                                                    {fmtNum(cl.totalGallons)}
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', fontWeight: 700, color: '#059669' }}>
+                                                    {fmtMoney(cl.totalCost)}
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem' }}>
+                                                    <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '0.12rem 0.45rem', borderRadius: '999px', background: 'rgba(124, 58, 237, 0.14)', color: '#7c3aed' }}>
+                                                        Directo · No afecta promedio de estación
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))}
                                     </tbody>
                                 </table>
                             </div>
@@ -1333,6 +1771,31 @@ export default function PlanificadorPipasPanel({
                     )}
                 </>
             )}
+
+            <PlanificadorTripEditorModal
+                open={tripModal.open}
+                mode={tripModal.mode}
+                trip={tripModal.trip}
+                createDefaults={tripModal.createDefaults}
+                plan={plan}
+                stationsList={stationsList}
+                pipasWithCap={pipasWithCap}
+                transportistas={transportistas}
+                portalOrders={portalOrders}
+                preciosCombustible={preciosCombustible}
+                leadTimeDays={leadTimeDays}
+                knownClientNames={knownClientNames}
+                saving={savingScenario}
+                schedulingTripId={schedulingTripId}
+                onClose={closeTripModal}
+                onSaveStationOverride={handleSaveScenarioItem}
+                onSaveDirectClient={handleSaveScenarioItem}
+                onDeleteItem={handleDeleteScenarioItem}
+                onRestoreAiTrip={handleRestoreAiTrip}
+                onSkipAiTrip={handleSkipAiTrip}
+                onLoadTripIntoForm={onLoadTripIntoForm}
+                onScheduleDirect={handleScheduleDirect}
+            />
 
             <ReportPreviewModal
                 isOpen={previewOpen}

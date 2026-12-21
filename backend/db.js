@@ -1250,6 +1250,33 @@ const initDB = async () => {
             `);
 
             await pool.query(`
+                CREATE TABLE IF NOT EXISTS planificador_escenario_items (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    item_type ENUM('station_override', 'direct_client') NOT NULL,
+                    action_type ENUM('upsert', 'skip') NOT NULL DEFAULT 'upsert',
+                    station_id VARCHAR(50) NULL,
+                    client_name VARCHAR(150) NULL,
+                    brand VARCHAR(30) NULL DEFAULT 'OTRA',
+                    delivery_date DATE NOT NULL,
+                    original_date DATE NULL,
+                    tanker_id INT NULL,
+                    carrier_id INT NULL,
+                    diesel DECIMAL(12,2) NOT NULL DEFAULT 0,
+                    regular DECIMAL(12,2) NOT NULL DEFAULT 0,
+                    super_gln DECIMAL(12,2) NOT NULL DEFAULT 0,
+                    iondiesel DECIMAL(12,2) NOT NULL DEFAULT 0,
+                    custom_cost DECIMAL(12,2) NULL,
+                    compartment_plan_json LONGTEXT NULL,
+                    notes VARCHAR(255) NULL,
+                    created_by VARCHAR(100) NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    INDEX idx_plan_delivery (delivery_date),
+                    INDEX idx_plan_type_station (item_type, station_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            `);
+
+            await pool.query(`
                 CREATE TABLE IF NOT EXISTS web_pedidos_temp (
                     id INT AUTO_INCREMENT PRIMARY KEY,
                     id_estacion VARCHAR(50) NOT NULL,

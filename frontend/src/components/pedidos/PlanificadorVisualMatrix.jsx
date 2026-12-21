@@ -1,20 +1,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-    Fuel,
-    CheckCircle2,
-    AlertTriangle,
-    Calendar,
     LayoutGrid,
     Columns,
-    ArrowUpRight,
-    PlusCircle,
-    RefreshCw,
     PhoneCall,
-    Truck
+    Pencil,
+    Building2,
+    RotateCcw,
+    Plus
 } from 'lucide-react';
-import Modal from '../Modal';
-import { FUEL_META } from '../../utils/pedidoSuggestionUtils';
 import { buildStationWeekMatrix } from '../../utils/pedidoPlannerUtils';
+import { useViewport } from '../../hooks/useViewport';
 
 const fmtNum = (v, dec = 0) =>
     (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
@@ -90,18 +85,42 @@ function FuelMixBar({ alloc = {}, total = 0 }) {
     );
 }
 
+function getTripTone(trip) {
+    if (trip.isDirectClient) {
+        return { bg: 'rgba(124, 58, 237, 0.12)', border: 'rgba(124, 58, 237, 0.48)', accent: '#7c3aed' };
+    }
+    if (trip.isEdited) {
+        return { bg: 'rgba(13, 148, 136, 0.12)', border: 'rgba(13, 148, 136, 0.5)', accent: '#0d9488' };
+    }
+    if (trip.isManual) {
+        return { bg: 'rgba(217, 119, 6, 0.12)', border: 'rgba(217, 119, 6, 0.48)', accent: '#d97706' };
+    }
+    if (trip.urgency === 'HOY') {
+        return { bg: 'rgba(239, 68, 68, 0.10)', border: 'rgba(239, 68, 68, 0.45)', accent: '#dc2626' };
+    }
+    if (trip.urgency === 'MAÑANA') {
+        return { bg: 'rgba(245, 158, 11, 0.10)', border: 'rgba(245, 158, 11, 0.45)', accent: '#d97706' };
+    }
+    return { bg: 'rgba(37, 99, 235, 0.08)', border: 'rgba(37, 99, 235, 0.32)', accent: '#2563eb' };
+}
+
 export default function PlanificadorVisualMatrix({
     plan,
-    schedulingTripId = null,
-    onLoadTripIntoForm,
-    onScheduleDirect
+    onInspectTrip,
+    onQuickAddOnCell,
+    onRestoreSkippedDay
 }) {
+    const { isMobile } = useViewport();
     const matrix = useMemo(() => buildStationWeekMatrix(plan), [plan]);
 
     // En 7 días mostrar por defecto Matriz Día × Estación; en 14/30 días mostrar Matriz Semana × Estación
     const [layoutMode, setLayoutMode] = useState(() => (plan?.horizonDays > 7 ? 'semanas' : 'dias'));
     const [selectedWeekFilter, setSelectedWeekFilter] = useState('TODAS'); // 'TODAS' | weekIndex
-    const [inspectTrip, setInspectTrip] = useState(null);
+
+    const firstClientIndex = useMemo(
+        () => matrix.rows.findIndex((r) => r.isDirectClient),
+        [matrix.rows]
+    );
 
     useEffect(() => {
         if (!plan) return;
@@ -125,20 +144,25 @@ export default function PlanificadorVisualMatrix({
         return null;
     }
 
-    const stickyColStyle = {
-        position: 'sticky',
-        left: 0,
-        zIndex: 2,
-        background: 'var(--card-bg, var(--bg-color))',
-        borderRight: '2px solid var(--border)'
-    };
+    const stickyColStyle = isMobile
+        ? {
+            background: 'var(--card-bg, var(--bg-color))',
+            borderRight: '2px solid var(--border)'
+        }
+        : {
+            position: 'sticky',
+            left: 0,
+            zIndex: 2,
+            background: 'var(--card-bg, var(--bg-color))',
+            borderRight: '2px solid var(--border)'
+        };
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             {/* Sub-barra de control visual: Agrupado por Semanas vs Día a Día + Leyenda */}
             <div className="card glass" style={{ padding: '0.65rem 0.9rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'inline-flex', padding: '2px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '7px', gap: '2px' }}>
+                    <div style={{ display: 'inline-flex', flexWrap: 'wrap', padding: '2px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '7px', gap: '2px' }}>
                         <button
                             type="button"
                             onClick={() => setLayoutMode('semanas')}
@@ -242,6 +266,12 @@ export default function PlanificadorVisualMatrix({
                         <span style={{ width: '9px', height: '9px', borderRadius: '3px', background: '#2563eb' }} /> Sugerida IA
                     </span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <span style={{ width: '9px', height: '9px', borderRadius: '3px', background: '#0d9488' }} /> Editada / Manual
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <span style={{ width: '9px', height: '9px', borderRadius: '3px', background: '#7c3aed' }} /> Directo Cliente
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                         <span style={{ width: '8px', height: '4px', borderRadius: '2px', background: '#d97706' }} />D
                         <span style={{ width: '8px', height: '4px', borderRadius: '2px', background: '#059669' }} />R
                         <span style={{ width: '8px', height: '4px', borderRadius: '2px', background: '#dc2626' }} />S
@@ -279,117 +309,142 @@ export default function PlanificadorVisualMatrix({
                             </tr>
                         </thead>
                         <tbody>
-                            {matrix.rows.map((row) => (
-                                <tr key={row.stationId} style={{ borderBottom: '1px solid var(--border)' }}>
-                                    <td style={{ ...stickyColStyle, padding: '0.5rem 0.65rem', verticalAlign: 'top' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800, fontSize: '0.82rem' }}>
-                                            <BrandDot brand={row.brand} />
-                                            <span>{row.stationName}</span>
-                                        </div>
-                                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                                            Próx.: <strong>{row.nextOrderLabel}</strong>
-                                        </div>
-                                        {row.existingCount > 0 && (
-                                            <div style={{ fontSize: '0.68rem', color: '#059669', fontWeight: 600, marginTop: '0.1rem' }}>
-                                                ✓ {row.existingCount} ya programada(s)
+                            {matrix.rows.map((row, rowIdx) => (
+                                <React.Fragment key={row.stationId}>
+                                    {rowIdx === firstClientIndex && firstClientIndex > 0 && (
+                                        <tr>
+                                            <td
+                                                colSpan={matrix.weeks.length + 2}
+                                                style={{
+                                                    padding: '0.28rem 0.65rem',
+                                                    fontSize: '0.7rem',
+                                                    fontWeight: 700,
+                                                    textTransform: 'uppercase',
+                                                    letterSpacing: '0.03em',
+                                                    color: '#7c3aed',
+                                                    background: 'rgba(124, 58, 237, 0.08)',
+                                                    borderTop: '2px solid rgba(124, 58, 237, 0.3)',
+                                                    borderBottom: '1px solid rgba(124, 58, 237, 0.25)'
+                                                }}
+                                            >
+                                                Despachos Directos a Clientes · No afectan inventario ni promedio de estaciones
+                                            </td>
+                                        </tr>
+                                    )}
+                                    <tr style={{ borderBottom: '1px solid var(--border)', background: row.isDirectClient ? 'rgba(124, 58, 237, 0.03)' : undefined }}>
+                                        <td style={{ ...stickyColStyle, padding: '0.5rem 0.65rem', verticalAlign: 'top' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800, fontSize: '0.82rem' }}>
+                                                {row.isDirectClient
+                                                    ? <Building2 size={13} color="#7c3aed" style={{ flexShrink: 0 }} />
+                                                    : <BrandDot brand={row.brand} />}
+                                                <span style={{ color: row.isDirectClient ? '#7c3aed' : undefined }}>{row.stationName}</span>
                                             </div>
-                                        )}
-                                    </td>
+                                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                                                {row.isDirectClient ? (
+                                                    <span>Directo · Próx.: <strong>{row.nextOrderLabel}</strong></span>
+                                                ) : (
+                                                    <>Próx.: <strong>{row.nextOrderLabel}</strong></>
+                                                )}
+                                            </div>
+                                            {!row.isDirectClient && row.existingCount > 0 && (
+                                                <div style={{ fontSize: '0.68rem', color: '#059669', fontWeight: 600, marginTop: '0.1rem' }}>
+                                                    ✓ {row.existingCount} ya programada(s)
+                                                </div>
+                                            )}
+                                        </td>
 
-                                    {row.cellsByWeek.map((cell) => (
-                                        <td key={cell.weekIndex} style={{ padding: '0.45rem 0.5rem', verticalAlign: 'top', borderRight: '1px solid var(--border)' }}>
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
-                                                {cell.existing.map((ex, i) => (
-                                                    <div
-                                                        key={`ex-${i}`}
-                                                        style={{
-                                                            padding: '0.28rem 0.42rem',
-                                                            borderRadius: '6px',
-                                                            background: 'rgba(16, 185, 129, 0.12)',
-                                                            border: '1px solid rgba(16, 185, 129, 0.35)',
-                                                            fontSize: '0.72rem'
-                                                        }}
-                                                        title={`Ya programado en RRS (${ex.fecha}) · D:${fmtNum(ex.D)} R:${fmtNum(ex.R)} S:${fmtNum(ex.S)}`}
-                                                    >
-                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 700, color: '#059669' }}>
-                                                            <span>✓ {ex.fecha.slice(5).split('-').reverse().join('/')} · Prog.</span>
-                                                            <span>{fmtK(ex.totalGallons)}g</span>
-                                                        </div>
-                                                        <FuelMixBar alloc={ex} total={ex.totalGallons} />
-                                                    </div>
-                                                ))}
-
-                                                {cell.trips.map((trip) => {
-                                                    const isUrgent = trip.urgency === 'HOY';
-                                                    const isTomorrow = trip.urgency === 'MAÑANA';
-                                                    const tone = isUrgent
-                                                        ? { bg: 'rgba(239, 68, 68, 0.10)', border: 'rgba(239, 68, 68, 0.45)', accent: '#dc2626' }
-                                                        : isTomorrow
-                                                            ? { bg: 'rgba(245, 158, 11, 0.10)', border: 'rgba(245, 158, 11, 0.45)', accent: '#d97706' }
-                                                            : { bg: 'rgba(37, 99, 235, 0.08)', border: 'rgba(37, 99, 235, 0.32)', accent: '#2563eb' };
-                                                    return (
-                                                        <button
-                                                            key={trip.id}
-                                                            type="button"
-                                                            onClick={() => setInspectTrip(trip)}
+                                        {row.cellsByWeek.map((cell) => (
+                                            <td key={cell.weekIndex} style={{ padding: '0.45rem 0.5rem', verticalAlign: 'top', borderRight: '1px solid var(--border)' }}>
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+                                                    {cell.existing.map((ex, i) => (
+                                                        <div
+                                                            key={`ex-${i}`}
                                                             style={{
-                                                                width: '100%',
-                                                                textAlign: 'left',
-                                                                padding: '0.32rem 0.45rem',
+                                                                padding: '0.28rem 0.42rem',
                                                                 borderRadius: '6px',
-                                                                background: tone.bg,
-                                                                border: `1px solid ${tone.border}`,
-                                                                cursor: 'pointer',
-                                                                color: 'var(--text-color)'
+                                                                background: 'rgba(16, 185, 129, 0.12)',
+                                                                border: '1px solid rgba(16, 185, 129, 0.35)',
+                                                                fontSize: '0.72rem'
                                                             }}
-                                                            title={`Clic para ver compartimientos C1..CN y programar · ${trip.compartmentSummary}`}
+                                                            title={`Ya programado en RRS (${ex.fecha}) · D:${fmtNum(ex.D)} R:${fmtNum(ex.R)} S:${fmtNum(ex.S)}`}
                                                         >
-                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.25rem', fontSize: '0.73rem', fontWeight: 800 }}>
-                                                                <span style={{ color: tone.accent }}>
-                                                                    {trip.deliveryDayShort} {trip.deliveryLabelDM}
-                                                                </span>
-                                                                <span>{fmtK(trip.totalGallons)}g</span>
+                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 700, color: '#059669' }}>
+                                                                <span>✓ {ex.fecha.slice(5).split('-').reverse().join('/')} · Prog.</span>
+                                                                <span>{fmtK(ex.totalGallons)}g</span>
                                                             </div>
-                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
-                                                                <span>{trip.tanker.code}</span>
-                                                                <span style={{ color: '#059669', fontWeight: 700 }}>{fmtMoneyShort(trip.estimatedCost)}</span>
-                                                            </div>
-                                                            <div style={{ fontSize: '0.65rem', color: isUrgent ? '#dc2626' : 'var(--text-muted)', fontWeight: isUrgent ? 700 : 500, marginTop: '0.08rem' }}>
-                                                                Pedir: {trip.orderDayShort} {trip.orderLabelDM}{isUrgent ? ' (HOY)' : ''}
-                                                            </div>
-                                                            <FuelMixBar alloc={trip.alloc} total={trip.totalGallons} />
-                                                        </button>
-                                                    );
-                                                })}
+                                                            <FuelMixBar alloc={ex} total={ex.totalGallons} />
+                                                        </div>
+                                                    ))}
 
-                                                {cell.trips.length === 0 && cell.existing.length === 0 && (
-                                                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', opacity: 0.65, padding: '0.35rem 0', textAlign: 'center' }}>
-                                                        — Cubierta —
-                                                    </div>
-                                                )}
+                                                    {cell.trips.map((trip) => {
+                                                        const isUrgent = !trip.isDirectClient && !trip.isEdited && !trip.isManual && trip.urgency === 'HOY';
+                                                        const tone = getTripTone(trip);
+                                                        return (
+                                                            <button
+                                                                key={trip.id}
+                                                                type="button"
+                                                                onClick={() => onInspectTrip && onInspectTrip(trip)}
+                                                                style={{
+                                                                    width: '100%',
+                                                                    textAlign: 'left',
+                                                                    padding: '0.32rem 0.45rem',
+                                                                    borderRadius: '6px',
+                                                                    background: tone.bg,
+                                                                    border: `1px solid ${tone.border}`,
+                                                                    cursor: 'pointer',
+                                                                    color: 'var(--text-color)'
+                                                                }}
+                                                                title={`Clic para inspeccionar o editar · ${trip.compartmentSummary || fmtNum(trip.totalGallons) + ' gln'}`}
+                                                            >
+                                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.25rem', fontSize: '0.73rem', fontWeight: 800 }}>
+                                                                    <span style={{ color: tone.accent, display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                                                                        {trip.isDirectClient && <Building2 size={10} />}
+                                                                        {(trip.isEdited || trip.isManual) && !trip.isDirectClient && <Pencil size={9} />}
+                                                                        <span>{trip.deliveryDayShort} {trip.deliveryLabelDM}</span>
+                                                                    </span>
+                                                                    <span>{fmtK(trip.totalGallons)}g</span>
+                                                                </div>
+                                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
+                                                                    <span>{trip.tanker.code}</span>
+                                                                    <span style={{ color: '#059669', fontWeight: 700 }}>{fmtMoneyShort(trip.estimatedCost)}</span>
+                                                                </div>
+                                                                <div style={{ fontSize: '0.65rem', color: isUrgent ? '#dc2626' : 'var(--text-muted)', fontWeight: isUrgent ? 700 : 500, marginTop: '0.08rem' }}>
+                                                                    Pedir: {trip.orderDayShort} {trip.orderLabelDM}{isUrgent ? ' (HOY)' : ''}
+                                                                </div>
+                                                                <FuelMixBar alloc={trip.alloc} total={trip.totalGallons} />
+                                                            </button>
+                                                        );
+                                                    })}
 
-                                                {(cell.trips.length > 1 || (cell.trips.length > 0 && cell.totalCost > 0)) && (
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.67rem', color: 'var(--text-muted)', borderTop: '1px dashed var(--border)', paddingTop: '0.2rem', marginTop: '0.1rem' }}>
-                                                        <span>{cell.tripCount} pipa{cell.tripCount === 1 ? '' : 's'}</span>
-                                                        <strong style={{ color: '#059669' }}>{fmtMoney(cell.totalCost)}</strong>
-                                                    </div>
-                                                )}
+                                                    {cell.trips.length === 0 && cell.existing.length === 0 && (
+                                                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', opacity: 0.65, padding: '0.35rem 0', textAlign: 'center' }}>
+                                                            {row.isDirectClient ? '—' : '— Cubierta —'}
+                                                        </div>
+                                                    )}
+
+                                                    {(cell.trips.length > 1 || (cell.trips.length > 0 && cell.totalCost > 0)) && (
+                                                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.67rem', color: 'var(--text-muted)', borderTop: '1px dashed var(--border)', paddingTop: '0.2rem', marginTop: '0.1rem' }}>
+                                                            <span>{cell.tripCount} pipa{cell.tripCount === 1 ? '' : 's'}</span>
+                                                            <strong style={{ color: '#059669' }}>{fmtMoney(cell.totalCost)}</strong>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        ))}
+
+                                        <td style={{ padding: '0.5rem 0.6rem', verticalAlign: 'top', textAlign: 'right', background: row.isDirectClient ? 'rgba(124, 58, 237, 0.06)' : 'rgba(37, 99, 235, 0.04)' }}>
+                                            <div style={{ fontSize: '0.84rem', fontWeight: 800, color: row.isDirectClient ? '#7c3aed' : 'var(--primary)' }}>
+                                                {row.tripCount} pipa{row.tripCount === 1 ? '' : 's'}
+                                            </div>
+                                            <div style={{ fontSize: '0.75rem', fontWeight: 700, marginTop: '0.12rem' }}>
+                                                {fmtNum(row.totalGallons)} gln
+                                            </div>
+                                            <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#059669', marginTop: '0.12rem' }}>
+                                                {fmtMoney(row.totalCost)}
                                             </div>
                                         </td>
-                                    ))}
-
-                                    <td style={{ padding: '0.5rem 0.6rem', verticalAlign: 'top', textAlign: 'right', background: 'rgba(37, 99, 235, 0.04)' }}>
-                                        <div style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--primary)' }}>
-                                            {row.tripCount} pipa{row.tripCount === 1 ? '' : 's'}
-                                        </div>
-                                        <div style={{ fontSize: '0.75rem', fontWeight: 700, marginTop: '0.12rem' }}>
-                                            {fmtNum(row.totalGallons)} gln
-                                        </div>
-                                        <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#059669', marginTop: '0.12rem' }}>
-                                            {fmtMoney(row.totalCost)}
-                                        </div>
-                                    </td>
-                                </tr>
+                                    </tr>
+                                </React.Fragment>
                             ))}
                         </tbody>
                         <tfoot>
@@ -478,134 +533,212 @@ export default function PlanificadorVisualMatrix({
                             </tr>
                         </thead>
                         <tbody>
-                            {matrix.rows.map((row) => (
-                                <tr key={row.stationId} style={{ borderBottom: '1px solid var(--border)' }}>
-                                    <td style={{ ...stickyColStyle, padding: '0.45rem 0.6rem', verticalAlign: 'middle' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700, fontSize: '0.79rem', whiteSpace: 'nowrap' }}>
-                                            <BrandDot brand={row.brand} />
-                                            <span>{row.stationName}</span>
-                                        </div>
-                                        <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
-                                            {row.tripCount}p · {fmtMoneyShort(row.totalCost)}
-                                        </div>
-                                    </td>
-
-                                    {visibleDays.map((d, idx) => {
-                                        const cell = row.cellsByDay[d.ymd];
-                                        const isToday = d.ymd === plan.startDate;
-                                        const nextDiffWeek = visibleDays[idx + 1] && visibleDays[idx + 1].weekIndex !== d.weekIndex;
-                                        const minDays = cell?.timeline?.minDays;
-                                        const hasOrderReminder = (cell?.orderReminders || []).length > 0 && (cell?.trips || []).length === 0;
-
-                                        return (
+                            {matrix.rows.map((row, rowIdx) => (
+                                <React.Fragment key={row.stationId}>
+                                    {rowIdx === firstClientIndex && firstClientIndex > 0 && (
+                                        <tr>
                                             <td
-                                                key={d.ymd}
+                                                colSpan={visibleDays.length + 2}
                                                 style={{
-                                                    padding: '0.3rem 0.25rem',
-                                                    verticalAlign: 'middle',
-                                                    textAlign: 'center',
-                                                    borderRight: nextDiffWeek ? '2px solid var(--border)' : '1px solid var(--border)',
-                                                    background: isToday ? 'rgba(16, 185, 129, 0.04)' : undefined
+                                                    padding: '0.26rem 0.6rem',
+                                                    fontSize: '0.69rem',
+                                                    fontWeight: 700,
+                                                    textTransform: 'uppercase',
+                                                    letterSpacing: '0.03em',
+                                                    color: '#7c3aed',
+                                                    background: 'rgba(124, 58, 237, 0.08)',
+                                                    borderTop: '2px solid rgba(124, 58, 237, 0.3)',
+                                                    borderBottom: '1px solid rgba(124, 58, 237, 0.25)'
                                                 }}
                                             >
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.22rem', alignItems: 'stretch' }}>
-                                                    {(cell?.existing || []).map((ex, i) => (
-                                                        <div
-                                                            key={`ex-${i}`}
-                                                            style={{
-                                                                padding: '0.18rem 0.25rem',
-                                                                borderRadius: '5px',
-                                                                background: 'rgba(16, 185, 129, 0.16)',
-                                                                border: '1px solid rgba(16, 185, 129, 0.45)',
-                                                                color: '#059669',
-                                                                fontSize: '0.68rem',
-                                                                fontWeight: 800
-                                                            }}
-                                                            title={`Ya programado: ${fmtNum(ex.totalGallons)} gln (D:${fmtNum(ex.D)} R:${fmtNum(ex.R)} S:${fmtNum(ex.S)})`}
-                                                        >
-                                                            ✓ {fmtK(ex.totalGallons)}g
-                                                            <FuelMixBar alloc={ex} total={ex.totalGallons} />
-                                                        </div>
-                                                    ))}
-
-                                                    {(cell?.trips || []).map((trip) => {
-                                                        const isUrgent = trip.urgency === 'HOY';
-                                                        return (
-                                                            <button
-                                                                key={trip.id}
-                                                                type="button"
-                                                                onClick={() => setInspectTrip(trip)}
-                                                                style={{
-                                                                    padding: '0.2rem 0.25rem',
-                                                                    borderRadius: '5px',
-                                                                    background: isUrgent ? 'rgba(239, 68, 68, 0.15)' : 'rgba(37, 99, 235, 0.14)',
-                                                                    border: isUrgent ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(37, 99, 235, 0.4)',
-                                                                    color: isUrgent ? '#dc2626' : '#2563eb',
-                                                                    fontSize: '0.69rem',
-                                                                    fontWeight: 800,
-                                                                    cursor: 'pointer'
-                                                                }}
-                                                                title={`Descarga IA: ${trip.tanker.code} · ${fmtNum(trip.totalGallons)} gln · ${fmtMoney(trip.estimatedCost)} · Pedir ${trip.orderDayShort} ${trip.orderLabelDM}`}
-                                                            >
-                                                                <div>⛽ {fmtK(trip.totalGallons)}g</div>
-                                                                <div style={{ fontSize: '0.62rem', fontWeight: 600, opacity: 0.9 }}>{fmtMoneyShort(trip.estimatedCost)}</div>
-                                                                <FuelMixBar alloc={trip.alloc} total={trip.totalGallons} />
-                                                            </button>
-                                                        );
-                                                    })}
-
-                                                    {hasOrderReminder && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setInspectTrip(cell.orderReminders[0])}
-                                                            style={{
-                                                                padding: '0.12rem 0.22rem',
-                                                                borderRadius: '4px',
-                                                                border: '1px dashed rgba(245, 158, 11, 0.65)',
-                                                                background: 'rgba(245, 158, 11, 0.10)',
-                                                                color: '#d97706',
-                                                                fontSize: '0.63rem',
-                                                                fontWeight: 700,
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                gap: '0.18rem'
-                                                            }}
-                                                            title={`Recordatorio: colocar orden este día para descarga el ${cell.orderReminders[0].deliveryDayShort} ${cell.orderReminders[0].deliveryLabelDM}`}
-                                                        >
-                                                            <PhoneCall size={9} />
-                                                            <span>Pedir</span>
-                                                        </button>
-                                                    )}
-
-                                                    {!(cell?.trips?.length) && !(cell?.existing?.length) && !hasOrderReminder && (
-                                                        <span
-                                                            style={{
-                                                                fontSize: '0.67rem',
-                                                                fontWeight: 600,
-                                                                color: minDays !== null && minDays < 0.8
-                                                                    ? '#dc2626'
-                                                                    : minDays !== null && minDays < 1.5
-                                                                        ? '#d97706'
-                                                                        : 'var(--text-muted)',
-                                                                opacity: minDays !== null && minDays < 1.5 ? 0.95 : 0.55
-                                                            }}
-                                                            title={`Cobertura mínima al cierre del día: ${minDays ?? '—'} días`}
-                                                        >
-                                                            {minDays !== null ? `${minDays.toFixed(1)}d` : '—'}
-                                                        </span>
-                                                    )}
-                                                </div>
+                                                Despachos Directos a Clientes · No afectan inventario ni promedio de estaciones
                                             </td>
-                                        );
-                                    })}
+                                        </tr>
+                                    )}
+                                    <tr style={{ borderBottom: '1px solid var(--border)', background: row.isDirectClient ? 'rgba(124, 58, 237, 0.03)' : undefined }}>
+                                        <td style={{ ...stickyColStyle, padding: '0.45rem 0.6rem', verticalAlign: 'middle' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700, fontSize: '0.79rem', whiteSpace: 'nowrap' }}>
+                                                {row.isDirectClient
+                                                    ? <Building2 size={12} color="#7c3aed" style={{ flexShrink: 0 }} />
+                                                    : <BrandDot brand={row.brand} />}
+                                                <span style={{ color: row.isDirectClient ? '#7c3aed' : undefined }}>{row.stationName}</span>
+                                            </div>
+                                            <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)' }}>
+                                                {row.tripCount}p · {fmtMoneyShort(row.totalCost)}
+                                            </div>
+                                        </td>
 
-                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', background: 'rgba(37, 99, 235, 0.04)' }}>
-                                        <div style={{ fontWeight: 800, color: 'var(--primary)' }}>{row.tripCount}p</div>
-                                        <div style={{ fontSize: '0.69rem', color: '#059669', fontWeight: 700 }}>{fmtMoneyShort(row.totalCost)}</div>
-                                    </td>
-                                </tr>
+                                        {visibleDays.map((d, idx) => {
+                                            const cell = row.cellsByDay[d.ymd];
+                                            const isToday = d.ymd === plan.startDate;
+                                            const nextDiffWeek = visibleDays[idx + 1] && visibleDays[idx + 1].weekIndex !== d.weekIndex;
+                                            const minDays = cell?.timeline?.minDays;
+                                            const isSkipped = Boolean(cell?.timeline?.isSkipped);
+                                            const skipOverrideId = cell?.timeline?.skipOverrideId;
+                                            const hasOrderReminder = (cell?.orderReminders || []).length > 0 && (cell?.trips || []).length === 0;
+                                            const isEmptyCell = !(cell?.trips?.length) && !(cell?.existing?.length) && !hasOrderReminder && !isSkipped;
+
+                                            return (
+                                                <td
+                                                    key={d.ymd}
+                                                    style={{
+                                                        padding: '0.3rem 0.25rem',
+                                                        verticalAlign: 'middle',
+                                                        textAlign: 'center',
+                                                        borderRight: nextDiffWeek ? '2px solid var(--border)' : '1px solid var(--border)',
+                                                        background: isToday ? 'rgba(16, 185, 129, 0.04)' : undefined
+                                                    }}
+                                                >
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.22rem', alignItems: 'stretch' }}>
+                                                        {(cell?.existing || []).map((ex, i) => (
+                                                            <div
+                                                                key={`ex-${i}`}
+                                                                style={{
+                                                                    padding: '0.18rem 0.25rem',
+                                                                    borderRadius: '5px',
+                                                                    background: 'rgba(16, 185, 129, 0.16)',
+                                                                    border: '1px solid rgba(16, 185, 129, 0.45)',
+                                                                    color: '#059669',
+                                                                    fontSize: '0.68rem',
+                                                                    fontWeight: 800
+                                                                }}
+                                                                title={`Ya programado: ${fmtNum(ex.totalGallons)} gln (D:${fmtNum(ex.D)} R:${fmtNum(ex.R)} S:${fmtNum(ex.S)})`}
+                                                            >
+                                                                ✓ {fmtK(ex.totalGallons)}g
+                                                                <FuelMixBar alloc={ex} total={ex.totalGallons} />
+                                                            </div>
+                                                        ))}
+
+                                                        {(cell?.trips || []).map((trip) => {
+                                                            const tone = getTripTone(trip);
+                                                            return (
+                                                                <button
+                                                                    key={trip.id}
+                                                                    type="button"
+                                                                    onClick={() => onInspectTrip && onInspectTrip(trip)}
+                                                                    style={{
+                                                                        padding: '0.2rem 0.25rem',
+                                                                        borderRadius: '5px',
+                                                                        background: tone.bg,
+                                                                        border: `1px solid ${tone.border}`,
+                                                                        color: tone.accent,
+                                                                        fontSize: '0.69rem',
+                                                                        fontWeight: 800,
+                                                                        cursor: 'pointer'
+                                                                    }}
+                                                                    title={`${trip.isDirectClient ? 'Directo Cliente' : trip.isEdited ? 'Editado' : trip.isManual ? 'Manual' : 'Descarga IA'}: ${trip.tanker.code} · ${fmtNum(trip.totalGallons)} gln · ${fmtMoney(trip.estimatedCost)} · Clic para editar`}
+                                                                >
+                                                                    <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.18rem' }}>
+                                                                        {trip.isDirectClient
+                                                                            ? <Building2 size={10} />
+                                                                            : (trip.isEdited || trip.isManual)
+                                                                                ? <Pencil size={9} />
+                                                                                : <span>⛽</span>}
+                                                                        <span>{fmtK(trip.totalGallons)}g</span>
+                                                                    </div>
+                                                                    <div style={{ fontSize: '0.62rem', fontWeight: 600, opacity: 0.9 }}>{fmtMoneyShort(trip.estimatedCost)}</div>
+                                                                    <FuelMixBar alloc={trip.alloc} total={trip.totalGallons} />
+                                                                </button>
+                                                            );
+                                                        })}
+
+                                                        {isSkipped && !(cell?.trips?.length) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onRestoreSkippedDay && skipOverrideId && onRestoreSkippedDay(skipOverrideId)}
+                                                                style={{
+                                                                    padding: '0.14rem 0.22rem',
+                                                                    borderRadius: '4px',
+                                                                    border: '1px dashed rgba(100, 116, 139, 0.55)',
+                                                                    background: 'rgba(100, 116, 139, 0.08)',
+                                                                    color: 'var(--text-muted)',
+                                                                    fontSize: '0.62rem',
+                                                                    fontWeight: 700,
+                                                                    cursor: 'pointer',
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    gap: '0.18rem'
+                                                                }}
+                                                                title="Viaje IA omitido. Clic para restaurar sugerencia automática."
+                                                            >
+                                                                <span>Omitida</span>
+                                                                <RotateCcw size={9} />
+                                                            </button>
+                                                        )}
+
+                                                        {hasOrderReminder && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onInspectTrip && onInspectTrip(cell.orderReminders[0])}
+                                                                style={{
+                                                                    padding: '0.12rem 0.22rem',
+                                                                    borderRadius: '4px',
+                                                                    border: cell.orderReminders[0].isDirectClient
+                                                                        ? '1px dashed rgba(124, 58, 237, 0.55)'
+                                                                        : '1px dashed rgba(245, 158, 11, 0.65)',
+                                                                    background: cell.orderReminders[0].isDirectClient
+                                                                        ? 'rgba(124, 58, 237, 0.09)'
+                                                                        : 'rgba(245, 158, 11, 0.10)',
+                                                                    color: cell.orderReminders[0].isDirectClient ? '#7c3aed' : '#d97706',
+                                                                    fontSize: '0.63rem',
+                                                                    fontWeight: 700,
+                                                                    cursor: 'pointer',
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    gap: '0.18rem'
+                                                                }}
+                                                                title={`Recordatorio: colocar orden este día para descarga el ${cell.orderReminders[0].deliveryDayShort} ${cell.orderReminders[0].deliveryLabelDM}`}
+                                                            >
+                                                                <PhoneCall size={9} />
+                                                                <span>Pedir</span>
+                                                            </button>
+                                                        )}
+
+                                                        {isEmptyCell && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onQuickAddOnCell && onQuickAddOnCell({
+                                                                    isDirectClient: row.isDirectClient,
+                                                                    stationId: row.stationId,
+                                                                    clientName: row.clientName,
+                                                                    brand: row.brand,
+                                                                    deliveryDate: d.ymd
+                                                                })}
+                                                                style={{
+                                                                    border: 'none',
+                                                                    background: 'transparent',
+                                                                    padding: '0.18rem 0.15rem',
+                                                                    borderRadius: '4px',
+                                                                    cursor: onQuickAddOnCell ? 'pointer' : 'default',
+                                                                    fontSize: '0.67rem',
+                                                                    fontWeight: 600,
+                                                                    color: minDays !== null && minDays < 0.8
+                                                                        ? '#dc2626'
+                                                                        : minDays !== null && minDays < 1.5
+                                                                            ? '#d97706'
+                                                                            : 'var(--text-muted)',
+                                                                    opacity: row.isDirectClient ? 0.35 : (minDays !== null && minDays < 1.5 ? 0.95 : 0.55)
+                                                                }}
+                                                                title={row.isDirectClient
+                                                                    ? `Clic para agregar otro despacho a ${row.clientName} el ${d.labelDM}`
+                                                                    : `Cobertura mínima: ${minDays ?? '—'}d · Clic para agregar pedido en esta fecha`}
+                                                            >
+                                                                {row.isDirectClient ? <Plus size={11} /> : (minDays !== null ? `${minDays.toFixed(1)}d` : '—')}
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                            );
+                                        })}
+
+                                        <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', fontSize: '0.74rem', background: row.isDirectClient ? 'rgba(124, 58, 237, 0.06)' : 'rgba(37, 99, 235, 0.04)' }}>
+                                            <div style={{ fontWeight: 800, color: row.isDirectClient ? '#7c3aed' : 'var(--primary)' }}>{row.tripCount}p</div>
+                                            <div style={{ fontSize: '0.69rem', color: '#059669', fontWeight: 700 }}>{fmtMoneyShort(row.totalCost)}</div>
+                                        </td>
+                                    </tr>
+                                </React.Fragment>
                             ))}
                         </tbody>
                         <tfoot>
@@ -651,147 +784,6 @@ export default function PlanificadorVisualMatrix({
                 </div>
             )}
 
-            {/* Modal de inspección rápida de compartimientos y programación desde cualquier tarjeta */}
-            <Modal
-                open={!!inspectTrip}
-                onClose={() => setInspectTrip(null)}
-                size="md"
-                title={
-                    inspectTrip ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                            <Truck size={17} color="var(--primary)" />
-                            <span>{inspectTrip.stationName}</span>
-                            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                                · {inspectTrip.deliveryDayFull} {inspectTrip.deliveryLabelDMY}
-                            </span>
-                        </span>
-                    ) : ''
-                }
-                footer={
-                    inspectTrip && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '0.5rem' }}>
-                            <button type="button" onClick={() => setInspectTrip(null)} className="btn-secondary" style={{ height: '36px' }}>
-                                Cerrar
-                            </button>
-                            <div style={{ display: 'inline-flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                                {onLoadTripIntoForm && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const t = inspectTrip;
-                                            setInspectTrip(null);
-                                            onLoadTripIntoForm(t);
-                                        }}
-                                        className="btn-secondary"
-                                        style={{ height: '36px', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                                    >
-                                        <ArrowUpRight size={14} />
-                                        <span>Cargar en Formulario</span>
-                                    </button>
-                                )}
-                                {onScheduleDirect && (
-                                    <button
-                                        type="button"
-                                        disabled={schedulingTripId === inspectTrip.id}
-                                        onClick={async () => {
-                                            const t = inspectTrip;
-                                            await onScheduleDirect(t);
-                                            setInspectTrip(null);
-                                        }}
-                                        className="btn-primary"
-                                        style={{ height: '36px', background: '#059669', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                                    >
-                                        {schedulingTripId === inspectTrip.id ? <RefreshCw size={14} className="spin" /> : <PlusCircle size={14} />}
-                                        <span>Programar Directo en RRS</span>
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                    )
-                }
-            >
-                {inspectTrip && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', fontSize: '0.82rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
-                            <div>
-                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Pedir en Portal El</div>
-                                <strong style={{ color: inspectTrip.urgency === 'HOY' ? '#dc2626' : 'var(--primary)' }}>
-                                    <Calendar size={12} style={{ verticalAlign: '-1px', marginRight: '4px' }} />
-                                    {inspectTrip.orderDayShort} {inspectTrip.orderLabelDMY} ({inspectTrip.urgency})
-                                </strong>
-                            </div>
-                            <div>
-                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Pipa Sugerida</div>
-                                <strong>{inspectTrip.tanker.code}</strong> ({inspectTrip.utilizationPct}% · {inspectTrip.tanker.carrier_name})
-                            </div>
-                            <div style={{ textAlign: 'right' }}>
-                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Costo Estimado</div>
-                                <strong style={{ color: '#059669', fontSize: '0.95rem' }}>{fmtMoney(inspectTrip.estimatedCost)}</strong>
-                            </div>
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                            {inspectTrip.urgency === 'HOY' ? <AlertTriangle size={14} color="#dc2626" /> : <CheckCircle2 size={14} color="#10b981" />}
-                            <span>
-                                Detonante: <strong>{inspectTrip.triggerFuelLabel}</strong> proyecta bajar a <strong>{inspectTrip.daysBeforeTrip} días</strong> sobre reserva.
-                            </span>
-                        </div>
-
-                        {/* Galones por combustible */}
-                        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                            {['D', 'R', 'S', 'I'].map((f) => {
-                                const qty = Number(inspectTrip.alloc?.[f] || 0);
-                                if (qty <= 0) return null;
-                                const meta = FUEL_META[f];
-                                return (
-                                    <div key={f} style={{ flex: '1 1 100px', padding: '0.45rem 0.6rem', borderRadius: '6px', background: meta.bg, border: `1px solid ${meta.border}` }}>
-                                        <div style={{ fontSize: '0.68rem', fontWeight: 700, color: meta.color }}>{meta.label}</div>
-                                        <div style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-color)' }}>{fmtNum(qty)} gln</div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-
-                        {/* Distribución visual por compartimientos C1..CN */}
-                        {Array.isArray(inspectTrip.compartmentPlan) && inspectTrip.compartmentPlan.length > 0 && (
-                            <div>
-                                <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                                    <Fuel size={12} color="var(--primary)" /> Distribución por Compartimientos ({fmtNum(inspectTrip.totalGallons)} gln)
-                                </div>
-                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                    {inspectTrip.compartmentPlan.map((cp) => (
-                                        <div key={cp.compNumber} style={{ flex: '1 1 82px', padding: '0.35rem 0.45rem', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg-secondary)', fontSize: '0.72rem' }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '0.15rem', marginBottom: '0.2rem' }}>
-                                                <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>C{cp.compNumber}</span>
-                                                <strong>{fmtNum(cp.totalCapacity)}</strong>
-                                            </div>
-                                            {(cp.assignments || []).map((asgn, i) => {
-                                                const meta = asgn.fuel ? FUEL_META[asgn.fuel] : null;
-                                                return (
-                                                    <div key={asgn.slotId || i} style={{
-                                                        display: 'flex',
-                                                        justifyContent: 'space-between',
-                                                        padding: '0.1rem 0.28rem',
-                                                        borderRadius: '4px',
-                                                        marginTop: '0.15rem',
-                                                        fontSize: '0.66rem',
-                                                        fontWeight: 700,
-                                                        background: meta ? meta.bg : 'transparent',
-                                                        color: meta ? meta.color : 'var(--text-muted)'
-                                                    }}>
-                                                        <span>{meta ? meta.short : 'Vacío'}</span>
-                                                        <span>{fmtNum(asgn.capacity)}</span>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                )}
-            </Modal>
         </div>
     );
 }
