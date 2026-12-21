@@ -112,6 +112,8 @@ const formatYmdToDisplay = (ymd) => {
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
 };
 
+const isPendingPostCutoff = (item) => Boolean(item && (item.fecha_aplicado || item.fecha_aplicado_ymd));
+
 const getAgingBadgeMeta = (item) => {
     if (item?.caduco || item?.aging_bucket === '>180' || item?.bucket === '>180') {
         return { bg: 'rgba(239, 68, 68, 0.16)', color: '#f87171', border: 'rgba(239, 68, 68, 0.4)', text: '>180d CADUCO' };
@@ -701,7 +703,7 @@ export default function ConciliacionBancaria() {
             }
 
             if (preserveSelection) {
-                const validKeys = new Set(nextPendientes.map(p => p.key));
+                const validKeys = new Set(nextPendientes.filter(p => !isPendingPostCutoff(p)).map(p => p.key));
                 setSelectedPendingKeys(prev => new Set([...prev].filter(k => validKeys.has(k))));
             } else {
                 setSelectedPendingKeys(new Set());
@@ -828,6 +830,10 @@ export default function ConciliacionBancaria() {
             String(item.monto_display || '').includes(q)
         );
     }, [pendientes, onlyInternalTransfers, agingFilter, searchTerm]);
+
+    const selectableFilteredPendientes = useMemo(() => (
+        filteredPendientes.filter(p => !isPendingPostCutoff(p))
+    ), [filteredPendientes]);
 
     const filteredTransferenciasVinculadas = useMemo(() => {
         const list = transferenciasInternas?.vinculadas || [];
@@ -1031,6 +1037,14 @@ export default function ConciliacionBancaria() {
     };
 
     const handleTogglePending = (key) => {
+        const target = pendientes.find(p => p.key === key);
+        if (target && isPendingPostCutoff(target)) {
+            addToast(
+                `Ya conciliado en fecha posterior al corte (${target.fecha_aplicado_display || formatYmdToDisplay(target.fecha_aplicado_ymd)}). Desconcilie primero si desea re-aplicar.`,
+                'warning'
+            );
+            return;
+        }
         const next = new Set(selectedPendingKeys);
         if (next.has(key)) next.delete(key);
         else next.add(key);
@@ -1038,24 +1052,44 @@ export default function ConciliacionBancaria() {
     };
 
     const handleSelectAllPending = () => {
-        if (selectedPendingKeys.size === filteredPendientes.length) {
+        if (!permFlags.can_manage_conciliacion || selectableFilteredPendientes.length === 0) return;
+        const allSelectableChosen = selectableFilteredPendientes.every(p => selectedPendingKeys.has(p.key));
+        if (allSelectableChosen) {
             setSelectedPendingKeys(new Set());
         } else {
-            setSelectedPendingKeys(new Set(filteredPendientes.map(p => p.key)));
+            setSelectedPendingKeys(new Set(selectableFilteredPendientes.map(p => p.key)));
         }
     };
 
     const handleConciliarSeleccionados = async () => {
-        if (submitting) return;
+        if (actionLockRef.current || submitting || !permFlags.can_manage_conciliacion) return;
         if (selectedPendingKeys.size === 0) {
             addToast('Selecciona al menos un documento pendiente', 'warning');
             return;
         }
 
-        const itemsToApply = pendientes
-            .filter(p => selectedPendingKeys.has(p.key))
+        const chosenRows = pendientes.filter(p => selectedPendingKeys.has(p.key));
+        const postCutoffSkipped = chosenRows.filter(p => isPendingPostCutoff(p));
+        const itemsToApply = chosenRows
+            .filter(p => !isPendingPostCutoff(p))
             .map(p => ({ id: p.id, origen_tipo: p.origen_tipo }));
 
+        if (itemsToApply.length === 0) {
+            setSelectedPendingKeys(new Set());
+            addToast(
+                'Los documentos seleccionados ya fueron conciliados en una fecha posterior al corte y no pueden re-aplicarse.',
+                'warning'
+            );
+            return;
+        }
+        if (postCutoffSkipped.length > 0) {
+            addToast(
+                `Se omitieron ${postCutoffSkipped.length} documento(s) ya conciliado(s) en fecha posterior al corte.`,
+                'warning'
+            );
+        }
+
+        actionLockRef.current = true;
         setSubmitting(true);
         try {
             const res = await api.post('/bancos/conciliacion/aplicar', {
@@ -1072,6 +1106,7 @@ export default function ConciliacionBancaria() {
         } catch (err) {
             addToast(err.response?.data?.message || 'Error al conciliar documentos', 'error');
         } finally {
+            actionLockRef.current = false;
             setSubmitting(false);
         }
     };
@@ -2101,10 +2136,15 @@ export default function ConciliacionBancaria() {
 
     // R4.2: Constructor de Cruce Agrupado desde workspace PENDIENTES
     const handleOpenCruceModal = () => {
-        setCruceLibroKeys(new Set(selectedPendingKeys));
+        const validSelKeys = new Set(
+            pendientes
+                .filter(p => selectedPendingKeys.has(p.key) && !isPendingPostCutoff(p))
+                .map(p => p.key)
+        );
+        setCruceLibroKeys(validSelKeys);
         setCruceBancoPendingKeys(new Set());
         setCruceBancoMode('EXTRACTO');
-        const selItems = pendientes.filter(p => selectedPendingKeys.has(p.key));
+        const selItems = pendientes.filter(p => validSelKeys.has(p.key));
         const totalSel = round2(selItems.reduce((s, p) => s + Number(p.monto_display || p.monto || 0), 0));
         setCruceManualBanco({
             referencia_banco: '',
@@ -3953,7 +3993,7 @@ export default function ConciliacionBancaria() {
                             />
                             <button
                                 onClick={handleConciliarSeleccionados}
-                                disabled={selectedPendingKeys.size === 0 || submitting}
+                                disabled={selectedPendingKeys.size === 0 || submitting || !permFlags.can_manage_conciliacion}
                                 className="btn-primary"
                                 style={{ height: '32px', padding: '0 0.8rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
                             >
@@ -4064,10 +4104,17 @@ export default function ConciliacionBancaria() {
                                     <th style={{ width: '40px', textAlign: 'center', padding: '0.45rem 0.5rem' }}>
                                         <button
                                             onClick={handleSelectAllPending}
-                                            style={{ background: 'none', color: 'var(--primary)', padding: 0 }}
-                                            title="Seleccionar / Deseleccionar todos"
+                                            disabled={!permFlags.can_manage_conciliacion || selectableFilteredPendientes.length === 0}
+                                            style={{
+                                                background: 'none',
+                                                color: 'var(--primary)',
+                                                padding: 0,
+                                                opacity: (!permFlags.can_manage_conciliacion || selectableFilteredPendientes.length === 0) ? 0.35 : 1,
+                                                cursor: (!permFlags.can_manage_conciliacion || selectableFilteredPendientes.length === 0) ? 'not-allowed' : 'pointer'
+                                            }}
+                                            title="Seleccionar / Deseleccionar todos los pendientes conciliables (omite post-corte)"
                                         >
-                                            {selectedPendingKeys.size > 0 && selectedPendingKeys.size === filteredPendientes.length ? (
+                                            {selectableFilteredPendientes.length > 0 && selectableFilteredPendientes.every(p => selectedPendingKeys.has(p.key)) ? (
                                                 <CheckSquare size={16} />
                                             ) : (
                                                 <Square size={16} />
@@ -4114,7 +4161,7 @@ export default function ConciliacionBancaria() {
                                     const agingMeta = activeTab === 'PENDIENTES' && row.origen_tipo === 'CK' && row.dias_circulacion !== undefined && row.dias_circulacion !== null
                                         ? getAgingBadgeMeta(row)
                                         : null;
-                                    const isAppliedAfterCutoff = activeTab === 'PENDIENTES' && Boolean(row.fecha_aplicado || row.fecha_aplicado_ymd);
+                                    const isAppliedAfterCutoff = activeTab === 'PENDIENTES' && isPendingPostCutoff(row);
                                     const isPendingTransferCpApplied = activeTab === 'PENDIENTES' && !isAppliedAfterCutoff && Boolean(row.es_transferencia_interna && row.transfer_contraparte?.conciliado);
                                     const isPostDatedRow = activeTab === 'PENDIENTES' && Boolean(row.fecha_ymd && row.fecha_ymd > todayStr);
                                     const hasReceipt = row.origen_tipo === 'MOV' && (row.comprobantes_count > 0 || row.comprobante_url || row.signed_url);
@@ -4134,7 +4181,17 @@ export default function ConciliacionBancaria() {
                                                 <td style={{ textAlign: 'center', padding: '0.45rem 0.5rem' }}>
                                                     <button
                                                         onClick={() => handleTogglePending(row.key)}
-                                                        style={{ background: 'none', color: isSelected ? 'var(--primary)' : 'var(--text-muted)', padding: 0 }}
+                                                        disabled={isAppliedAfterCutoff || !permFlags.can_manage_conciliacion}
+                                                        title={isAppliedAfterCutoff
+                                                            ? `Ya conciliado el ${row.fecha_aplicado_display || formatYmdToDisplay(row.fecha_aplicado_ymd)} (posterior al corte); no se puede re-aplicar`
+                                                            : (!permFlags.can_manage_conciliacion ? 'Sin permiso para conciliar' : 'Seleccionar documento')}
+                                                        style={{
+                                                            background: 'none',
+                                                            color: isSelected ? 'var(--primary)' : 'var(--text-muted)',
+                                                            padding: 0,
+                                                            opacity: (isAppliedAfterCutoff || !permFlags.can_manage_conciliacion) ? 0.3 : 1,
+                                                            cursor: (isAppliedAfterCutoff || !permFlags.can_manage_conciliacion) ? 'not-allowed' : 'pointer'
+                                                        }}
                                                     >
                                                         {isSelected ? <CheckSquare size={16} /> : <Square size={16} />}
                                                     </button>

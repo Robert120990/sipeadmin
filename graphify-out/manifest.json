@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797869508.037399,
-    "seen": 1797870249.245012,
-    "ast_hash": "2914dab8b7e54820911adfe91693bf71",
+    "mtime": 1797870267.84101,
+    "seen": 1797871933.018839,
+    "ast_hash": "e9d8d008d72f92d46c42f4d0b66af784",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -678,9 +678,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConciliacionBancaria.jsx": {
-    "mtime": 1797868512.4436946,
-    "seen": 1797868580.164525,
-    "ast_hash": "d4faafe1f194b6f8c685c334f839bcce",
+    "mtime": 1797871875.0191448,
+    "seen": 1797871933.018839,
+    "ast_hash": "eef932ed73a8f4f058edef368b717ada",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionContabilidad.jsx": {
@@ -1950,9 +1950,9 @@
     "semantic_hash": ""
   },
   "backend/test/transferenciasInternas.test.js": {
-    "mtime": 1797868534.344683,
-    "seen": 1797868580.164525,
-    "ast_hash": "47580b4128cbf08057a3b3cbe7b45ac4",
+    "mtime": 1797871875.166687,
+    "seen": 1797871933.018839,
+    "ast_hash": "9adc5d0db106ea0fbe142ccdeb9a36da",
     "semantic_hash": ""
   },
   "backend/utils/fuelMarginCosts.js": {

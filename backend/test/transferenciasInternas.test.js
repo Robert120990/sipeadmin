@@ -1204,6 +1204,8 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
             assert.ok(concSrc.includes('actionLockRef'));
             assert.ok(concSrc.includes('can_manage_conciliacion'));
             assert.ok(concSrc.includes('isAppliedAfterCutoff'));
+            assert.ok(concSrc.includes('isPendingPostCutoff'));
+            assert.ok(concSrc.includes('selectableFilteredPendientes'));
             assert.ok(concSrc.includes('Apl. posterior'));
             assert.ok(concSrc.includes('setOnlyInternalTransfers(false)'));
             assert.ok(concSrc.includes('setQuickTransferModal(null)'));
