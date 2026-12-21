@@ -29,6 +29,32 @@ export const getStoredToken = () => {
     }
 };
 
+export const USER_UPDATED_EVENT = 'sipe-user-updated';
+
+export const syncStoredUser = (liveUser) => {
+    if (!liveUser || typeof liveUser !== 'object') return false;
+    try {
+        const current = getStoredUser();
+        const merged = {
+            ...current,
+            ...liveUser,
+            role: liveUser.role || liveUser.role_name || current.role,
+            role_name: liveUser.role_name || liveUser.role || current.role_name,
+            permissions: Array.isArray(liveUser.permissions) ? liveUser.permissions : (current.permissions || [])
+        };
+        const prevStr = JSON.stringify(current);
+        const nextStr = JSON.stringify(merged);
+        if (prevStr !== nextStr) {
+            localStorage.setItem('user', nextStr);
+            window.dispatchEvent(new Event(USER_UPDATED_EVENT));
+            return true;
+        }
+        return false;
+    } catch (_) {
+        return false;
+    }
+};
+
 export const clearSession = () => {
     try {
         localStorage.removeItem('token');

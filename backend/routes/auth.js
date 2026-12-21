@@ -124,9 +124,23 @@ router.post('/login', async (req, res) => {
     }
 });
 
-// --- Verify Token ---
+// --- Verify Token & Live Permissions Sync ---
 router.get('/verify', authenticateToken, (req, res) => {
-    res.json({ valid: true, user: req.user });
+    const u = req.user || {};
+    res.json({
+        valid: true,
+        user: {
+            id: u.id,
+            username: u.username,
+            nombre: u.nombre,
+            role: u.role || u.role_name,
+            role_name: u.role_name || u.role,
+            role_id: u.role_id,
+            permissions: Array.isArray(u.permissions) ? u.permissions : [],
+            status: u.status,
+            ver_cumpleanos_dashboard: Boolean(u.ver_cumpleanos_dashboard)
+        }
+    });
 });
 
 // --- Users Management & Directory ---

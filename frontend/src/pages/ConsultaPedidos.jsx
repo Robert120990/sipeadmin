@@ -22,7 +22,7 @@ import api from '../services/api';
 import { useToast } from '../components/Toast';
 import Modal from '../components/Modal';
 import { formatDateDMY } from '../utils/date';
-import { getStoredUser } from '../utils/auth';
+import { getStoredUser, USER_UPDATED_EVENT } from '../utils/auth';
 import {
     EMPTY_COLUMN_FILTERS,
     filterAndSortOrders,
@@ -90,19 +90,39 @@ export default function ConsultaPedidos() {
     const [receivingOrder, setReceivingOrder] = useState(null);
     const [receiveMethod, setReceiveMethod] = useState('CHEQUE');
 
-    const canEditOrders = useMemo(() => {
+    const [userVersion, setUserVersion] = useState(0);
+    const [serverCapabilities, setServerCapabilities] = useState(null);
+
+    useEffect(() => {
+        const bump = () => setUserVersion((v) => v + 1);
+        window.addEventListener('storage', bump);
+        window.addEventListener(USER_UPDATED_EVENT, bump);
+        return () => {
+            window.removeEventListener('storage', bump);
+            window.removeEventListener(USER_UPDATED_EVENT, bump);
+        };
+    }, []);
+
+    const { localCanEdit, localIsAdmin } = useMemo(() => {
         const user = getStoredUser();
-        if (!user) return false;
+        if (!user) return { localCanEdit: false, localIsAdmin: false };
         const roleLabel = String(user.role || user.role_name || '').trim().toLowerCase();
-        if (
+        const admin =
             Number(user.role_id) === 1 ||
-            ['administrator', 'administrador', 'admin', 'super admin', 'super administrador', 'superadmin'].includes(roleLabel)
-        ) {
-            return true;
+            ['administrator', 'administrador', 'admin', 'super admin', 'super administrador', 'superadmin'].includes(roleLabel);
+        if (admin) {
+            return { localCanEdit: true, localIsAdmin: true };
         }
         const perms = Array.isArray(user.permissions) ? user.permissions : [];
-        return perms.includes('edit_consulta_pedidos') || perms.includes('manage_pedidos');
-    }, []);
+        return {
+            localCanEdit: perms.includes('edit_consulta_pedidos') || perms.includes('manage_pedidos'),
+            localIsAdmin: false
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [userVersion]);
+
+    const canEditOrders = serverCapabilities ? Boolean(serverCapabilities.can_edit) : localCanEdit;
+    const isAdminUser = serverCapabilities ? Boolean(serverCapabilities.is_admin) : localIsAdmin;
 
     // Load station list
     useEffect(() => {
@@ -150,6 +170,9 @@ export default function ConsultaPedidos() {
             };
             const res = await api.get('/operaciones/consulta-pedidos/orders', { params });
             setOrders(res.data?.data || []);
+            if (res.data?.capabilities) {
+                setServerCapabilities(res.data.capabilities);
+            }
             setSummary(res.data?.summary || {
                 totalOrders: 0,
                 totalDiesel: 0,
@@ -838,20 +861,39 @@ export default function ConsultaPedidos() {
                                                     </button>
                                                 )}
 
-                                                {canEditOrders && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            setEditingOrder(order);
-                                                        }}
-                                                        className="icon-btn"
-                                                        style={{ color: 'var(--primary)' }}
-                                                        title={est === 'RECIBIDO' ? 'Editar forma de pago / observación' : 'Editar pedido ingresado'}
-                                                    >
-                                                        <Pencil size={14} />
-                                                    </button>
-                                                )}
+                                                {canEditOrders && (() => {
+                                                    const isMetaOnly = est === 'RECIBIDO' || Boolean(order.edit_policy?.restrictedToPaymentMeta);
+                                                    const editTitle = order.edit_policy?.summary || (
+                                                        est === 'RECIBIDO'
+                                                            ? 'Pedido RECIBIDO: solo permite complementar forma de pago y observación'
+                                                            : est === 'VISTO'
+                                                                ? 'Pedido VISTO: permite recortes de galones, costos/flete y forma de pago'
+                                                                : 'Editar pedido ingresado (recortes, transporte, costos o forma de pago)'
+                                                    );
+                                                    return (
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setEditingOrder(order);
+                                                            }}
+                                                            className="btn-secondary"
+                                                            style={{
+                                                                padding: '0.2rem 0.5rem',
+                                                                fontSize: '0.72rem',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '0.25rem',
+                                                                color: isMetaOnly ? '#b45309' : 'var(--primary)',
+                                                                borderColor: isMetaOnly ? 'rgba(245, 158, 11, 0.45)' : 'rgba(59, 130, 246, 0.4)'
+                                                            }}
+                                                            title={editTitle}
+                                                        >
+                                                            <Pencil size={12} />
+                                                            <span>{isMetaOnly ? 'Pago/Obs.' : 'Editar'}</span>
+                                                        </button>
+                                                    );
+                                                })()}
 
                                                 <button
                                                     type="button"
@@ -1040,6 +1082,7 @@ export default function ConsultaPedidos() {
                 stations={stations}
                 carriers={carriers}
                 fletes={fletes}
+                isAdmin={isAdminUser}
                 onClose={() => setEditingOrder(null)}
                 onSuccess={() => {
                     setEditingOrder(null);

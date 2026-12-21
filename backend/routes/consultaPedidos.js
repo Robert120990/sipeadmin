@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const { getDb, getExternalDb } = require('../db');
-const { authenticateToken, requirePermission } = require('../middleware/auth');
+const { authenticateToken, requirePermission, isAdminUser } = require('../middleware/auth');
+const { logAction } = require('../middleware/bitacora');
 const { sendSafeError } = require('../utils/errorHandler');
 
 const consultaPedidosPerms = [
@@ -14,6 +15,13 @@ const editConsultaPedidosPerms = [
     'edit_consulta_pedidos',
     'manage_pedidos'
 ];
+
+function hasConsultaPedidosEditPermission(user) {
+    if (!user) return false;
+    if (isAdminUser(user)) return true;
+    const perms = Array.isArray(user.permissions) ? user.permissions : [];
+    return editConsultaPedidosPerms.some((p) => perms.includes(p));
+}
 
 const OFFICIAL_STATIONS = [
     { id_empresa: '002', titulo: 'Puma Miraflores' },
@@ -236,107 +244,443 @@ function parseOrderFloat(raw, fallback = 0) {
     return Number.isFinite(num) ? num : NaN;
 }
 
+const MAX_ORDER_GALLONS = 25000;
+const MAX_UNIT_COST = 25;
+const MAX_FREIGHT_RATE = 5;
+
+/**
+ * Extracts RRS system-generated cheque/transfer tokens inside forma_pago so edits on
+ * RECIBIDO/linked orders cannot accidentally delete financial payment references.
+ */
+function extractProtectedPaymentTokens(formaPago = '') {
+    const text = String(formaPago || '');
+    const tokens = [];
+    const chequeMatches = text.match(/#\d{3,6}CH#\d+(?:\([^)]*\))?/gi) || [];
+    const transferMatches = text.match(/\*\*TRANSF\.[^*]+\*\*/gi) || [];
+    chequeMatches.forEach((m) => tokens.push(m));
+    transferMatches.forEach((m) => tokens.push(m));
+    return tokens;
+}
+
+/**
+ * Evaluates the exact editing policy (what can be modified and when) for a web_pedidos row.
+ * Mitigates inventory, accounting cost, cheque/bank-transfer, and shared-trip corruption risks.
+ * @param {Object} order
+ * @param {{ isAdmin?: boolean, links?: { vouchers?: number, movimientos?: number, costos?: number } }} options
+ */
+function evaluateOrderEditPolicy(order = {}, options = {}) {
+    const isAdmin = Boolean(options.isAdmin);
+    const links = {
+        vouchers: Number(options.links?.vouchers || 0),
+        movimientos: Number(options.links?.movimientos || 0),
+        costos: Number(options.links?.costos || 0)
+    };
+    const hasFinancialLinks = links.vouchers > 0 || links.movimientos > 0 || links.costos > 0;
+    const estado = String(order.estado || 'PENDIENTE').trim().toUpperCase();
+    const isShared = (parseFloat(order.compartido) || 0) > 0;
+    const warnings = [];
+
+    if (estado === 'RECIBIDO') {
+        warnings.push('Pedido ya descargado y contabilizado: galones, costos, estación, fecha y pagos bancarios están bloqueados.');
+        return {
+            tier: 'RECEIVED_META_ONLY',
+            estado,
+            isShared,
+            hasFinancialLinks: true,
+            links,
+            restrictedToPaymentMeta: true,
+            requiresReason: true,
+            editableFields: {
+                fecha: false,
+                numero: false,
+                id_estacion: false,
+                id_carrier_local: false,
+                pipa: false,
+                flete: false,
+                gallons: false,
+                costs: false,
+                forma_pago: true,
+                observacion: true
+            },
+            warnings,
+            summary: 'Pedido RECIBIDO: solo se permite complementar Forma de Pago (sin borrar referencias de cheques/transferencias) y Observación.'
+        };
+    }
+
+    if (hasFinancialLinks) {
+        const parts = [];
+        if (links.vouchers > 0) parts.push(`${links.vouchers} voucher(s)/cheque(s)`);
+        if (links.movimientos > 0) parts.push(`${links.movimientos} movimiento(s) bancario(s)`);
+        if (links.costos > 0) parts.push(`${links.costos} registro(s) en combustibles_costos`);
+        warnings.push(`Vínculos financieros detectados en RRS (${parts.join(', ')}): galones, costos, estación y fecha bloqueados automáticamente.`);
+        return {
+            tier: 'LINKED_META_ONLY',
+            estado,
+            isShared,
+            hasFinancialLinks: true,
+            links,
+            restrictedToPaymentMeta: true,
+            requiresReason: true,
+            editableFields: {
+                fecha: false,
+                numero: false,
+                id_estacion: false,
+                id_carrier_local: false,
+                pipa: false,
+                flete: false,
+                gallons: false,
+                costs: false,
+                forma_pago: true,
+                observacion: true
+            },
+            warnings,
+            summary: 'Pedido con vínculos financieros/costos en RRS: solo se permite editar Forma de Pago y Observación.'
+        };
+    }
+
+    if (isShared) {
+        warnings.push('Viaje compartido (compartido > 0): N° de orden y estación permanecen bloqueados para proteger la entrega vinculada.');
+    }
+
+    if (estado === 'VISTO') {
+        warnings.push('La estación ya marcó este pedido como VISTO. Fecha, N° de orden y estación quedan protegidos; puedes ajustar recortes de galones, costos/flete y forma de pago.');
+        return {
+            tier: 'VISTO_CONTROLLED',
+            estado,
+            isShared,
+            hasFinancialLinks: false,
+            links,
+            restrictedToPaymentMeta: false,
+            requiresReason: true,
+            editableFields: {
+                fecha: isAdmin,
+                numero: isAdmin && !isShared,
+                id_estacion: isAdmin && !isShared,
+                id_carrier_local: true,
+                pipa: true,
+                flete: true,
+                gallons: true,
+                costs: true,
+                forma_pago: true,
+                observacion: true
+            },
+            warnings,
+            summary: isAdmin
+                ? 'Pedido VISTO (Admin): edición operativa habilitada con motivo obligatorio y registro en bitácora.'
+                : 'Pedido VISTO: permite recortes de galones, costos, transporte/flete y forma de pago (requiere motivo del cambio).'
+        };
+    }
+
+    return {
+        tier: 'FULL',
+        estado,
+        isShared,
+        hasFinancialLinks: false,
+        links,
+        restrictedToPaymentMeta: false,
+        requiresReason: false,
+        editableFields: {
+            fecha: true,
+            numero: !isShared,
+            id_estacion: !isShared,
+            id_carrier_local: true,
+            pipa: true,
+            flete: true,
+            gallons: true,
+            costs: true,
+            forma_pago: true,
+            observacion: true
+        },
+        warnings,
+        summary: 'Pedido PENDIENTE: edición operativa completa habilitada antes de la confirmación de pista.'
+    };
+}
+
+/**
+ * Fetches financial/cost links for one or more order IDs in RRS safely.
+ */
+async function loadOrderFinancialLinks(queryRunner, orderIds = []) {
+    const cleanIds = [...new Set((orderIds || []).map((id) => parseInt(id, 10)).filter((id) => Number.isFinite(id) && id > 0))];
+    const map = new Map();
+    cleanIds.forEach((id) => map.set(id, { vouchers: 0, movimientos: 0, costos: 0 }));
+    if (!cleanIds.length || !queryRunner) return map;
+
+    const placeholders = cleanIds.map(() => '?').join(',');
+    const [voucherRows, movRows, costRows] = await Promise.all([
+        queryRunner.query(
+            `SELECT id_origen AS order_id, COUNT(*) AS cnt
+             FROM vouchers
+             WHERE id_origen IN (${placeholders}) AND es_reservado = 0 AND valor > 0
+             GROUP BY id_origen`,
+            cleanIds
+        ).catch(() => [[]]),
+        queryRunner.query(
+            `SELECT centro_costo AS order_id, COUNT(*) AS cnt
+             FROM movimientos_bancarios
+             WHERE centro_costo IN (${placeholders})
+             GROUP BY centro_costo`,
+            cleanIds
+        ).catch(() => [[]]),
+        queryRunner.query(
+            `SELECT id_origen AS order_id, COUNT(*) AS cnt
+             FROM combustibles_costos
+             WHERE id_origen IN (${placeholders})
+             GROUP BY id_origen`,
+            cleanIds
+        ).catch(() => [[]])
+    ]);
+
+    (voucherRows[0] || []).forEach((r) => {
+        const entry = map.get(Number(r.order_id));
+        if (entry) entry.vouchers = Number(r.cnt || 0);
+    });
+    (movRows[0] || []).forEach((r) => {
+        const entry = map.get(Number(r.order_id));
+        if (entry) entry.movimientos = Number(r.cnt || 0);
+    });
+    (costRows[0] || []).forEach((r) => {
+        const entry = map.get(Number(r.order_id));
+        if (entry) entry.costos = Number(r.cnt || 0);
+    });
+
+    return map;
+}
+
+/**
+ * Computes field-level before/after diff for audit logging and no-op detection.
+ */
+function computeOrderChanges(existingOrder = {}, parsed = {}, restrictedToPaymentMeta = false) {
+    const changes = {};
+    const recordIfChanged = (key, before, after, numeric = false) => {
+        if (numeric) {
+            const b = Number(before || 0);
+            const a = Number(after || 0);
+            if (Math.abs(a - b) > 0.00001) {
+                changes[key] = { before: b, after: a };
+            }
+        } else {
+            const b = String(before ?? '').trim();
+            const a = String(after ?? '').trim();
+            if (b !== a) {
+                changes[key] = { before: b, after: a };
+            }
+        }
+    };
+
+    recordIfChanged('forma_pago', existingOrder.forma_pago, parsed.forma_pago, false);
+    recordIfChanged('observacion', existingOrder.observacion, parsed.observacion, false);
+
+    if (!restrictedToPaymentMeta) {
+        recordIfChanged('fecha', formatOrderDateYMD(existingOrder.fecha), parsed.fecha, false);
+        recordIfChanged('numero', existingOrder.numero, parsed.numero, false);
+        recordIfChanged('id_estacion', existingOrder.id_estacion, parsed.id_estacion, false);
+        recordIfChanged('p_diesel', existingOrder.p_diesel, parsed.p_diesel, true);
+        recordIfChanged('p_regular', existingOrder.p_regular, parsed.p_regular, true);
+        recordIfChanged('p_super', existingOrder.p_super, parsed.p_super, true);
+        recordIfChanged('p_ion', existingOrder.p_ion, parsed.p_ion, true);
+        recordIfChanged('costo_d', existingOrder.costo_d, parsed.costo_d, true);
+        recordIfChanged('costo_r', existingOrder.costo_r, parsed.costo_r, true);
+        recordIfChanged('costo_s', existingOrder.costo_s, parsed.costo_s, true);
+        recordIfChanged('costo_i', existingOrder.costo_i, parsed.costo_i, true);
+        recordIfChanged('flete', existingOrder.flete, parsed.flete, true);
+        recordIfChanged('pipa', existingOrder.pipa, parsed.pipa, true);
+        const prevCarrier = existingOrder.id_carrier_local !== undefined && existingOrder.id_carrier_local !== null
+            ? Number(existingOrder.id_carrier_local)
+            : 0;
+        const nextCarrier = parsed.id_carrier_local !== undefined && parsed.id_carrier_local !== null
+            ? Number(parsed.id_carrier_local)
+            : 0;
+        if (prevCarrier !== nextCarrier) {
+            changes.id_carrier_local = { before: prevCarrier || null, after: nextCarrier || null };
+        }
+    }
+
+    return changes;
+}
+
 /**
  * Validates and normalizes the payload for editing an entered fuel order in web_pedidos (ADM-0034).
- * - For PENDIENTE / VISTO: allows editing date, order number, station, carrier, pipa, freight, payment method,
- *   observations, fuel quantities (cuts/adjustments), and unit costs.
- * - For RECIBIDO: restricts editing strictly to forma_pago and observacion to protect stock/cost accounting.
+ * Applies full state, financial-link, shared-trip, optimistic-lock, sanity-bound, and audit-reason mitigations.
  * @param {Object} body
  * @param {Object} existingOrder
- * @returns {{ valid: boolean, error?: string, restrictedToPaymentMeta?: boolean, parsed?: Object }}
+ * @param {{ isAdmin?: boolean, links?: { vouchers?: number, movimientos?: number, costos?: number } }} options
+ * @returns {{ valid: boolean, statusCode?: number, error?: string, restrictedToPaymentMeta?: boolean, policy?: Object, changes?: Object, reason?: string, parsed?: Object }}
  */
-function validateEditOrderPayload(body = {}, existingOrder = {}) {
-    const estadoActual = String(existingOrder.estado || '').trim().toUpperCase();
-    const isReceived = estadoActual === 'RECIBIDO';
+function validateEditOrderPayload(body = {}, existingOrder = {}, options = {}) {
+    const estadoActual = String(existingOrder.estado || 'PENDIENTE').trim().toUpperCase();
+    const expectedEstado = body.expected_estado !== undefined && body.expected_estado !== null && String(body.expected_estado).trim() !== ''
+        ? String(body.expected_estado).trim().toUpperCase()
+        : null;
 
+    if (expectedEstado && expectedEstado !== estadoActual) {
+        return {
+            valid: false,
+            statusCode: 409,
+            error: `El estado del pedido cambió de ${expectedEstado} a ${estadoActual} mientras lo editabas. Recarga la lista para aplicar las reglas del estado actual.`
+        };
+    }
+
+    const policy = evaluateOrderEditPolicy(existingOrder, options);
+    const { editableFields, restrictedToPaymentMeta } = policy;
+
+    const existingFormaPago = String(existingOrder.forma_pago || '').trim();
+    const existingObs = String(existingOrder.observacion || '').trim();
     const formaPagoRaw = body.forma_pago !== undefined ? body.forma_pago : existingOrder.forma_pago;
     const observacionRaw = body.observacion !== undefined ? body.observacion : existingOrder.observacion;
     const formaPago = String(formaPagoRaw || '').trim();
     const observacion = String(observacionRaw || '').trim();
+    const motivoRaw = String(body.motivo_cambio || '').trim();
+    const effectiveReason = motivoRaw || (observacion && observacion !== existingObs ? observacion : '');
 
     if (formaPago.length > 200) {
-        return { valid: false, error: 'La forma de pago no puede superar los 200 caracteres.' };
+        return { valid: false, statusCode: 400, error: 'La forma de pago no puede superar los 200 caracteres.' };
     }
     if (observacion.length > 200) {
-        return { valid: false, error: 'La observación no puede superar los 200 caracteres.' };
+        return { valid: false, statusCode: 400, error: 'La observación no puede superar los 200 caracteres.' };
+    }
+    if (motivoRaw.length > 250) {
+        return { valid: false, statusCode: 400, error: 'El motivo del cambio no puede superar los 250 caracteres.' };
     }
 
-    if (isReceived) {
-        const existingFecha = formatOrderDateYMD(existingOrder.fecha);
-        const attemptedChanges = [];
+    // Helper: detect forbidden attempts against locked fields in current tier
+    const existingFecha = formatOrderDateYMD(existingOrder.fecha);
+    const attemptedLocked = [];
+    if (!editableFields.fecha && body.fecha !== undefined && String(body.fecha).trim() !== '' && formatOrderDateYMD(body.fecha) !== existingFecha) {
+        attemptedLocked.push('fecha');
+    }
+    if (!editableFields.numero && body.numero !== undefined && String(body.numero).trim() !== String(existingOrder.numero || '').trim()) {
+        attemptedLocked.push('número de orden');
+    }
+    if (!editableFields.id_estacion && body.id_estacion !== undefined && String(body.id_estacion).trim() !== String(existingOrder.id_estacion || '').trim()) {
+        attemptedLocked.push('estación');
+    }
 
-        if (body.fecha !== undefined && String(body.fecha).trim() !== '' && formatOrderDateYMD(body.fecha) !== existingFecha) {
-            attemptedChanges.push('fecha');
-        }
-        if (body.numero !== undefined && String(body.numero).trim() !== String(existingOrder.numero || '').trim()) {
-            attemptedChanges.push('número de orden');
-        }
-        if (body.id_estacion !== undefined && String(body.id_estacion).trim() !== String(existingOrder.id_estacion || '').trim()) {
-            attemptedChanges.push('estación');
-        }
-        const immutableNumericFields = [
-            ['p_diesel', 'Diésel'],
-            ['p_regular', 'Regular'],
-            ['p_super', 'Súper'],
-            ['p_ion', 'Ion Diésel'],
-            ['costo_d', 'costo Diésel'],
-            ['costo_r', 'costo Regular'],
-            ['costo_s', 'costo Súper'],
-            ['costo_i', 'costo Ion'],
-            ['flete', 'flete'],
-            ['pipa', 'pipa']
-        ];
-        for (const [field, label] of immutableNumericFields) {
-            if (body[field] !== undefined && body[field] !== '') {
-                const nextVal = Number(body[field]);
-                const prevVal = Number(existingOrder[field] || 0);
-                if (!Number.isFinite(nextVal) || Math.abs(nextVal - prevVal) > 0.00001) {
-                    attemptedChanges.push(label);
-                }
+    const lockedNumericMap = [
+        ['p_diesel', 'Diésel', editableFields.gallons],
+        ['p_regular', 'Regular', editableFields.gallons],
+        ['p_super', 'Súper', editableFields.gallons],
+        ['p_ion', 'Ion Diésel', editableFields.gallons],
+        ['costo_d', 'costo Diésel', editableFields.costs],
+        ['costo_r', 'costo Regular', editableFields.costs],
+        ['costo_s', 'costo Súper', editableFields.costs],
+        ['costo_i', 'costo Ion', editableFields.costs],
+        ['flete', 'flete', editableFields.flete],
+        ['pipa', 'pipa', editableFields.pipa]
+    ];
+    for (const [field, label, allowed] of lockedNumericMap) {
+        if (!allowed && body[field] !== undefined && body[field] !== '') {
+            const nextVal = Number(body[field]);
+            const prevVal = Number(existingOrder[field] || 0);
+            if (!Number.isFinite(nextVal) || Math.abs(nextVal - prevVal) > 0.00001) {
+                attemptedLocked.push(label);
             }
         }
-        if (attemptedChanges.length > 0) {
+    }
+
+    if (attemptedLocked.length > 0) {
+        let contextMsg = `Este pedido (${estadoActual}) no permite modificar: ${attemptedLocked.join(', ')}.`;
+        if (policy.tier === 'RECEIVED_META_ONLY') {
+            contextMsg = `Este pedido ya está RECIBIDO; solo se permite actualizar Forma de Pago y Observación (bloqueado: ${attemptedLocked.join(', ')}).`;
+        } else if (policy.tier === 'LINKED_META_ONLY') {
+            contextMsg = `Este pedido ya tiene vínculos financieros/costos en RRS; solo se permite actualizar Forma de Pago y Observación (bloqueado: ${attemptedLocked.join(', ')}).`;
+        } else if (policy.tier === 'VISTO_CONTROLLED') {
+            contextMsg = `El pedido ya está en estado VISTO por la estación; no se puede cambiar ${attemptedLocked.join(', ')} (solo recortes de galones, costos, transporte/flete y forma de pago).`;
+        } else if (policy.isShared) {
+            contextMsg = `Este pedido pertenece a un viaje compartido; no se puede cambiar ${attemptedLocked.join(', ')}.`;
+        }
+        return {
+            valid: false,
+            statusCode: 400,
+            restrictedToPaymentMeta,
+            policy,
+            error: contextMsg
+        };
+    }
+
+    if (restrictedToPaymentMeta) {
+        // Anti-wipe guard on RECIBIDO / linked orders
+        if (existingFormaPago && !formaPago) {
             return {
                 valid: false,
+                statusCode: 400,
                 restrictedToPaymentMeta: true,
-                error: `Este pedido ya está RECIBIDO; solo se permite actualizar Forma de Pago y Observación (no se puede modificar: ${attemptedChanges.join(', ')}).`
+                policy,
+                error: 'No puedes dejar vacía la Forma de Pago en un pedido RECIBIDO o con vínculos financieros; únicamente puedes complementarla.'
+            };
+        }
+        if (!options.isAdmin) {
+            const protectedTokens = extractProtectedPaymentTokens(existingFormaPago);
+            const missingTokens = protectedTokens.filter((tok) => !formaPago.includes(tok));
+            if (missingTokens.length > 0) {
+                return {
+                    valid: false,
+                    statusCode: 400,
+                    restrictedToPaymentMeta: true,
+                    policy,
+                    error: `No puedes eliminar las referencias bancarias/cheques ya registrados (${missingTokens.join(', ')}). Agrega el nuevo detalle sin borrar las referencias existentes.`
+                };
+            }
+        }
+
+        const parsed = { forma_pago: formaPago, observacion };
+        const changes = computeOrderChanges(existingOrder, parsed, true);
+        if (Object.keys(changes).length === 0) {
+            return {
+                valid: false,
+                statusCode: 400,
+                restrictedToPaymentMeta: true,
+                policy,
+                error: 'No se detectaron cambios en Forma de Pago ni en Observación.'
+            };
+        }
+        if (policy.requiresReason && effectiveReason.length < 5) {
+            return {
+                valid: false,
+                statusCode: 400,
+                restrictedToPaymentMeta: true,
+                policy,
+                error: 'Debes indicar un motivo de modificación (mínimo 5 caracteres) para editar un pedido RECIBIDO o con vínculos financieros.'
             };
         }
 
         return {
             valid: true,
             restrictedToPaymentMeta: true,
-            parsed: {
-                forma_pago: formaPago,
-                observacion
-            }
+            policy,
+            changes,
+            reason: effectiveReason,
+            parsed
         };
     }
 
-    const fechaRaw = body.fecha !== undefined && String(body.fecha).trim() !== ''
+    const fechaRaw = editableFields.fecha && body.fecha !== undefined && String(body.fecha).trim() !== ''
         ? String(body.fecha).trim()
-        : formatOrderDateYMD(existingOrder.fecha);
+        : existingFecha;
     const fecha = /^\d{4}-\d{2}-\d{2}$/.test(fechaRaw)
         ? fechaRaw
         : (/^\d{2}\/\d{2}\/\d{4}$/.test(fechaRaw) ? formatOrderDateYMD(fechaRaw) : '');
     if (!fecha || isNaN(Date.parse(`${fecha}T00:00:00Z`))) {
-        return { valid: false, error: 'La fecha del pedido es inválida (use formato YYYY-MM-DD).' };
+        return { valid: false, statusCode: 400, error: 'La fecha del pedido es inválida (use formato YYYY-MM-DD).' };
     }
 
-    const numero = String(body.numero !== undefined ? body.numero : (existingOrder.numero || '')).trim();
+    const numero = editableFields.numero && body.numero !== undefined
+        ? String(body.numero).trim()
+        : String(existingOrder.numero || '').trim();
     if (!numero) {
-        return { valid: false, error: 'El número de orden del pedido es obligatorio.' };
+        return { valid: false, statusCode: 400, error: 'El número de orden del pedido es obligatorio.' };
     }
     if (numero.length > 15) {
-        return { valid: false, error: 'El número de orden no puede superar los 15 caracteres.' };
+        return { valid: false, statusCode: 400, error: 'El número de orden no puede superar los 15 caracteres.' };
     }
 
-    const idEstacion = String(body.id_estacion !== undefined ? body.id_estacion : (existingOrder.id_estacion || '')).trim();
+    const idEstacion = editableFields.id_estacion && body.id_estacion !== undefined
+        ? String(body.id_estacion).trim()
+        : String(existingOrder.id_estacion || '').trim();
     if (!idEstacion) {
-        return { valid: false, error: 'Debe seleccionar una estación válida.' };
+        return { valid: false, statusCode: 400, error: 'Debe seleccionar una estación válida.' };
     }
     if (idEstacion.length > 3) {
-        return { valid: false, error: 'El código de estación es inválido.' };
+        return { valid: false, statusCode: 400, error: 'El código de estación es inválido.' };
     }
 
     const pDiesel = parseOrderFloat(body.p_diesel, parseFloat(existingOrder.p_diesel) || 0);
@@ -345,12 +689,15 @@ function validateEditOrderPayload(body = {}, existingOrder = {}) {
     const pIon = parseOrderFloat(body.p_ion, parseFloat(existingOrder.p_ion) || 0);
 
     if ([pDiesel, pRegular, pSuper, pIon].some((v) => Number.isNaN(v) || v < 0)) {
-        return { valid: false, error: 'Las cantidades de combustible deben ser números mayores o iguales a 0.' };
+        return { valid: false, statusCode: 400, error: 'Las cantidades de combustible deben ser números mayores o iguales a 0.' };
     }
 
     const totalGalones = pDiesel + pRegular + pSuper + pIon;
     if (totalGalones <= 0) {
-        return { valid: false, error: 'El pedido debe incluir al menos un combustible con galones mayores a 0.' };
+        return { valid: false, statusCode: 400, error: 'El pedido debe incluir al menos un combustible con galones mayores a 0.' };
+    }
+    if (totalGalones > MAX_ORDER_GALLONS) {
+        return { valid: false, statusCode: 400, error: `El total de galones (${totalGalones.toLocaleString('en-US')}) excede el límite seguro de ${MAX_ORDER_GALLONS.toLocaleString('en-US')} gln por pedido.` };
     }
 
     const costoD = parseOrderFloat(body.costo_d, parseFloat(existingOrder.costo_d) || 0);
@@ -361,14 +708,37 @@ function validateEditOrderPayload(body = {}, existingOrder = {}) {
     const compartido = parseOrderFloat(body.compartido, parseFloat(existingOrder.compartido) || 0);
 
     if ([costoD, costoR, costoS, costoI, flete, compartido].some((v) => Number.isNaN(v) || v < 0)) {
-        return { valid: false, error: 'Los costos, flete y compartido deben ser valores numéricos mayores o iguales a 0.' };
+        return { valid: false, statusCode: 400, error: 'Los costos, flete y compartido deben ser valores numéricos mayores o iguales a 0.' };
+    }
+    if ([costoD, costoR, costoS, costoI].some((v) => v > MAX_UNIT_COST)) {
+        return { valid: false, statusCode: 400, error: `El costo unitario por galón no puede superar $${MAX_UNIT_COST.toFixed(2)}.` };
+    }
+    if (flete > MAX_FREIGHT_RATE) {
+        return { valid: false, statusCode: 400, error: `El flete por galón no puede superar $${MAX_FREIGHT_RATE.toFixed(2)}.` };
+    }
+
+    // Prevent zeroing out an active product's cost accidentally when it previously had a cost
+    const costRetentionChecks = [
+        ['Diésel', pDiesel, costoD, parseFloat(existingOrder.costo_d) || 0],
+        ['Regular', pRegular, costoR, parseFloat(existingOrder.costo_r) || 0],
+        ['Súper', pSuper, costoS, parseFloat(existingOrder.costo_s) || 0],
+        ['Ion Diésel', pIon, costoI, parseFloat(existingOrder.costo_i) || 0]
+    ];
+    for (const [label, qty, nextCost, prevCost] of costRetentionChecks) {
+        if (qty > 0 && prevCost > 0 && nextCost <= 0) {
+            return {
+                valid: false,
+                statusCode: 400,
+                error: `No puedes dejar el costo de ${label} en $0.00 mientras mantenga galones pedidos.`
+            };
+        }
     }
 
     const rawPipa = body.pipa !== undefined && body.pipa !== ''
         ? parseInt(body.pipa, 10)
         : (parseInt(existingOrder.pipa, 10) || (totalGalones >= 8000 ? 8000 : 4000));
     if (!Number.isFinite(rawPipa) || rawPipa < 0) {
-        return { valid: false, error: 'La capacidad de pipa es inválida.' };
+        return { valid: false, statusCode: 400, error: 'La capacidad de pipa es inválida.' };
     }
 
     let idCarrierLocal = existingOrder.id_carrier_local !== undefined ? existingOrder.id_carrier_local : null;
@@ -378,7 +748,7 @@ function validateEditOrderPayload(body = {}, existingOrder = {}) {
         } else {
             const parsedCarrier = parseInt(body.id_carrier_local, 10);
             if (!Number.isFinite(parsedCarrier) || parsedCarrier < 0) {
-                return { valid: false, error: 'El transportista seleccionado es inválido.' };
+                return { valid: false, statusCode: 400, error: 'El transportista seleccionado es inválido.' };
             }
             idCarrierLocal = parsedCarrier;
         }
@@ -388,37 +758,66 @@ function validateEditOrderPayload(body = {}, existingOrder = {}) {
     if (body.id_transportista !== undefined && body.id_transportista !== '' && body.id_transportista !== null) {
         const parsedTrans = parseInt(body.id_transportista, 10);
         if (!Number.isFinite(parsedTrans) || parsedTrans < 0) {
-            return { valid: false, error: 'El identificador de transportista es inválido.' };
+            return { valid: false, statusCode: 400, error: 'El identificador de transportista es inválido.' };
         }
         idTransportista = parsedTrans;
     } else if (idCarrierLocal) {
         idTransportista = idCarrierLocal;
     }
 
+    const parsed = {
+        fecha,
+        numero,
+        id_estacion: idEstacion,
+        forma_pago: formaPago,
+        observacion,
+        p_diesel: Math.round(pDiesel * 100) / 100,
+        p_regular: Math.round(pRegular * 100) / 100,
+        p_super: Math.round(pSuper * 100) / 100,
+        p_ion: Math.round(pIon * 100) / 100,
+        costo_d: Math.round(costoD * 100000) / 100000,
+        costo_r: Math.round(costoR * 100000) / 100000,
+        costo_s: Math.round(costoS * 100000) / 100000,
+        costo_i: Math.round(costoI * 100000) / 100000,
+        flete: Math.round(flete * 100000) / 100000,
+        pipa: rawPipa,
+        id_carrier_local: idCarrierLocal,
+        id_transportista: idTransportista,
+        compartido: Math.round(compartido * 100) / 100,
+        total_galones: Math.round(totalGalones * 100) / 100
+    };
+
+    const changes = computeOrderChanges(existingOrder, parsed, false);
+    if (Object.keys(changes).length === 0) {
+        return {
+            valid: false,
+            statusCode: 400,
+            restrictedToPaymentMeta: false,
+            policy,
+            error: 'No se detectaron cambios para guardar.'
+        };
+    }
+
+    const structuralKeys = ['p_diesel', 'p_regular', 'p_super', 'p_ion', 'costo_d', 'costo_r', 'costo_s', 'costo_i', 'flete', 'id_estacion', 'numero', 'fecha'];
+    const touchedStructural = structuralKeys.some((k) => Boolean(changes[k]));
+    const mustHaveReason = policy.requiresReason || touchedStructural;
+    if (mustHaveReason && effectiveReason.length < 5) {
+        return {
+            valid: false,
+            statusCode: 400,
+            restrictedToPaymentMeta: false,
+            policy,
+            error: 'Debes indicar el motivo de la modificación (mínimo 5 caracteres) al ajustar galones, costos, estación/orden o pedidos en estado VISTO.'
+        };
+    }
+
     return {
         valid: true,
         restrictedToPaymentMeta: false,
-        parsed: {
-            fecha,
-            numero,
-            id_estacion: idEstacion,
-            forma_pago: formaPago,
-            observacion,
-            p_diesel: Math.round(pDiesel * 100) / 100,
-            p_regular: Math.round(pRegular * 100) / 100,
-            p_super: Math.round(pSuper * 100) / 100,
-            p_ion: Math.round(pIon * 100) / 100,
-            costo_d: Math.round(costoD * 100000) / 100000,
-            costo_r: Math.round(costoR * 100000) / 100000,
-            costo_s: Math.round(costoS * 100000) / 100000,
-            costo_i: Math.round(costoI * 100000) / 100000,
-            flete: Math.round(flete * 100000) / 100000,
-            pipa: rawPipa,
-            id_carrier_local: idCarrierLocal,
-            id_transportista: idTransportista,
-            compartido: Math.round(compartido * 100) / 100,
-            total_galones: Math.round(totalGalones * 100) / 100
-        }
+        policy,
+        changes,
+        reason: effectiveReason,
+        parsed
     };
 }
 
@@ -593,26 +992,42 @@ router.get('/orders', authenticateToken, requirePermission(consultaPedidosPerms)
 
         const [rows] = await externalDb.query(query, params);
         const { formattedRows, summary } = buildOrdersSummary(rows || []);
+        const isAdmin = isAdminUser(req.user);
+        const canEdit = hasConsultaPedidosEditPermission(req.user);
+
+        // Detectar en bloque si algún pedido PENDIENTE/VISTO ya tiene vínculos financieros/costos en RRS
+        const nonReceivedIds = formattedRows
+            .filter((r) => String(r.estado || '').trim().toUpperCase() !== 'RECIBIDO')
+            .map((r) => r.id)
+            .slice(0, 200);
+        const linksMap = await loadOrderFinancialLinks(externalDb, nonReceivedIds);
+
         const enrichedRows = formattedRows.map((r) => {
             const carrierId = Number(r.id_carrier_local || r.id_transportista || 0);
+            const links = linksMap.get(Number(r.id)) || { vouchers: 0, movimientos: 0, costos: 0 };
             return {
                 ...r,
                 estacion_nombre: stationNameMap[String(r.id_estacion)] || resolveStationName(r.id_estacion),
-                carrier_nombre: carrierNameMap[carrierId] || null
+                carrier_nombre: carrierNameMap[carrierId] || null,
+                edit_policy: evaluateOrderEditPolicy(r, { isAdmin, links })
             };
         });
 
         res.json({
             data: enrichedRows,
             total: enrichedRows.length,
-            summary
+            summary,
+            capabilities: {
+                can_edit: canEdit,
+                is_admin: isAdmin
+            }
         });
     } catch (error) {
         sendSafeError(res, error, 'Error al consultar pedidos en RRS');
     }
 });
 
-// 2b. PUT /orders/:id — Edición de pedidos ingresados en web_pedidos (ADM-0034)
+// 2b. PUT /orders/:id — Edición controlada y mitigada de pedidos ingresados en web_pedidos (ADM-0034)
 router.put('/orders/:id', authenticateToken, requirePermission(editConsultaPedidosPerms), async (req, res) => {
     let conn = null;
     try {
@@ -632,13 +1047,33 @@ router.put('/orders/:id', authenticateToken, requirePermission(editConsultaPedid
         }
 
         const existingOrder = rows[0];
-        const validation = validateEditOrderPayload(req.body, existingOrder);
+        const isAdmin = isAdminUser(req.user);
+        const linksMap = await loadOrderFinancialLinks(conn, [orderId]);
+        const links = linksMap.get(orderId) || { vouchers: 0, movimientos: 0, costos: 0 };
+
+        const validation = validateEditOrderPayload(req.body, existingOrder, { isAdmin, links });
         if (!validation.valid) {
             await conn.rollback();
-            return res.status(400).json({ error: validation.error });
+            return res.status(validation.statusCode || 400).json({ error: validation.error, edit_policy: validation.policy || null });
         }
 
-        const { parsed, restrictedToPaymentMeta } = validation;
+        const { parsed, restrictedToPaymentMeta, policy, changes, reason } = validation;
+
+        // Prevenir duplicado de N° de orden + estación cuando se modifica numero o id_estacion
+        if (!restrictedToPaymentMeta && (changes.numero || changes.id_estacion)) {
+            const [dupRows] = await conn.query(
+                `SELECT id, estado FROM web_pedidos
+                 WHERE numero = ? AND id_estacion = ? AND id != ?
+                 LIMIT 1`,
+                [parsed.numero, parsed.id_estacion, orderId]
+            );
+            if (dupRows.length > 0) {
+                await conn.rollback();
+                return res.status(409).json({
+                    error: `Ya existe otro pedido (#${dupRows[0].id}, estado ${dupRows[0].estado}) con el N° de orden ${parsed.numero} para esa estación.`
+                });
+            }
+        }
 
         if (restrictedToPaymentMeta) {
             await conn.query(
@@ -692,9 +1127,9 @@ router.put('/orders/:id', authenticateToken, requirePermission(editConsultaPedid
                 ]
             );
 
-            // Sincronizar pedido temporal origen si aún existe en web_pedidos_temp
+            // Sincronizar pedido temporal origen solo si existe y NO es viaje compartido
             const origenId = parseInt(existingOrder.id_origen, 10) || 0;
-            if (origenId > 0) {
+            if (origenId > 0 && !policy.isShared) {
                 try {
                     await conn.query(
                         `UPDATE web_pedidos_temp
@@ -728,6 +1163,30 @@ router.put('/orders/:id', authenticateToken, requirePermission(editConsultaPedid
         const [updatedRows] = await conn.query('SELECT * FROM web_pedidos WHERE id = ?', [orderId]);
         await conn.commit();
 
+        // Registrar auditoría estructurada ANTES vs DESPUÉS en bitacora_logs
+        try {
+            const localDb = getDb();
+            if (localDb) {
+                logAction(
+                    localDb,
+                    req,
+                    'UPDATE',
+                    'operaciones.consulta-pedidos.edit',
+                    String(orderId),
+                    JSON.stringify({
+                        pedido_id: orderId,
+                        numero: updatedRows[0]?.numero || existingOrder.numero,
+                        estado: existingOrder.estado,
+                        policy_tier: policy.tier,
+                        motivo_cambio: reason || null,
+                        cambios: changes
+                    })
+                );
+            }
+        } catch (_) {
+            // Audit log write must never fail a committed response
+        }
+
         const updated = updatedRows[0] || { ...existingOrder, ...parsed };
         const [stations, carriers] = await Promise.all([
             loadStationsList(externalDb),
@@ -745,6 +1204,8 @@ router.put('/orders/:id', authenticateToken, requirePermission(editConsultaPedid
         res.json({
             success: true,
             restrictedToPaymentMeta: Boolean(restrictedToPaymentMeta),
+            policy_tier: policy.tier,
+            changes,
             message: restrictedToPaymentMeta
                 ? `Forma de pago y observación del pedido #${updated.numero || orderId} actualizadas exitosamente.`
                 : `Pedido #${updated.numero || orderId} actualizado exitosamente.`,
@@ -752,7 +1213,8 @@ router.put('/orders/:id', authenticateToken, requirePermission(editConsultaPedid
                 ...updated,
                 total_galones: totalGalones,
                 estacion_nombre: stationNameMap[String(updated.id_estacion)] || resolveStationName(updated.id_estacion),
-                carrier_nombre: carrierNameMap[carrierId] || null
+                carrier_nombre: carrierNameMap[carrierId] || null,
+                edit_policy: evaluateOrderEditPolicy(updated, { isAdmin, links })
             }
         });
     } catch (error) {
@@ -1204,7 +1666,11 @@ router.formatDateToDDMMYYYY = formatDateToDDMMYYYY;
 router.formatOrderDateYMD = formatOrderDateYMD;
 router.buildOrdersSummary = buildOrdersSummary;
 router.validateReceivePayload = validateReceivePayload;
+router.evaluateOrderEditPolicy = evaluateOrderEditPolicy;
+router.extractProtectedPaymentTokens = extractProtectedPaymentTokens;
+router.computeOrderChanges = computeOrderChanges;
 router.validateEditOrderPayload = validateEditOrderPayload;
+router.hasConsultaPedidosEditPermission = hasConsultaPedidosEditPermission;
 router.resolveStationName = resolveStationName;
 
 module.exports = router;

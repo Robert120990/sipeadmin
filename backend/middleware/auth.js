@@ -185,6 +185,7 @@ const resolveLiveUserAuthState = async (decodedUser) => {
                 role_id: live.role_id,
                 permissions: live.permissions,
                 status: live.status,
+                ver_cumpleanos_dashboard: live.ver_cumpleanos_dashboard,
                 tv: dbTv
             }
         };

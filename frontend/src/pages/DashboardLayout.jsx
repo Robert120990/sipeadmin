@@ -21,7 +21,8 @@ import {
     hasRoutePermission
 } from '../config/routeRegistry';
 import pkg from '../../package.json';
-import { getStoredUser } from '../utils/auth';
+import { getStoredUser, syncStoredUser, USER_UPDATED_EVENT } from '../utils/auth';
+import api from '../services/api';
 import { clearErrorLogs } from '../utils/errorDiagnostics';
 
 const MAX_OPEN_TABS = 12;
@@ -86,7 +87,33 @@ export default function DashboardLayout() {
     useEffect(() => {
         const syncUserFromStorage = () => setUser(getStoredUser());
         window.addEventListener('storage', syncUserFromStorage);
-        return () => window.removeEventListener('storage', syncUserFromStorage);
+        window.addEventListener(USER_UPDATED_EVENT, syncUserFromStorage);
+
+        let lastVerifyAt = 0;
+        const refreshLivePermissions = async (force = false) => {
+            const now = Date.now();
+            if (!force && now - lastVerifyAt < 60000) return;
+            lastVerifyAt = now;
+            try {
+                const res = await api.get('/auth/verify');
+                if (res.data?.valid && res.data?.user) {
+                    const changed = syncStoredUser(res.data.user);
+                    if (changed) setUser(getStoredUser());
+                }
+            } catch (_) {
+                // Silent fallback; global axios interceptor handles 401/403
+            }
+        };
+
+        refreshLivePermissions(true);
+        const handleWindowFocus = () => refreshLivePermissions(false);
+        window.addEventListener('focus', handleWindowFocus);
+
+        return () => {
+            window.removeEventListener('storage', syncUserFromStorage);
+            window.removeEventListener(USER_UPDATED_EVENT, syncUserFromStorage);
+            window.removeEventListener('focus', handleWindowFocus);
+        };
     }, []);
     const storageKey = useMemo(
         () => `sipe_admin_workspace_tabs_v1:${user?.id || user?.username || 'anon'}`,
