@@ -2642,7 +2642,7 @@ export default function PedidosCombustible() {
                     transportistas={transportistas}
                     portalOrders={portalOrders}
                     preciosCombustible={preciosCombustible}
-                    initialStation={selectedEstacion || 'TODAS'}
+                    initialStation="TODAS"
                     onLoadTripIntoForm={handleLoadPlannedTripIntoForm}
                     onTripScheduled={(trip) => {
                         if (selectedEstacion && String(selectedEstacion) === String(trip?.stationId)) {

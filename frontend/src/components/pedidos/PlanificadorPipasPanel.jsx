@@ -15,16 +15,18 @@ import {
     ListChecks,
     BarChart3,
     Sparkles,
-    Sliders
+    Sliders,
+    LayoutGrid
 } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../Toast';
 import { useConfirm } from '../ConfirmDialog';
 import ReportPreviewModal from '../ReportPreviewModal';
+import PlanificadorVisualMatrix from './PlanificadorVisualMatrix';
 import { loadXlsx, createPdfDocument } from '../../utils/lazyExport';
 import { sanitizeSpreadsheetRows } from '../../utils/exportSanitizer';
 import { FUEL_META } from '../../utils/pedidoSuggestionUtils';
-import { simulateFuelOrderPlan, getDateInfo } from '../../utils/pedidoPlannerUtils';
+import { simulateFuelOrderPlan, buildStationWeekMatrix, getDateInfo } from '../../utils/pedidoPlannerUtils';
 
 const HORIZON_OPTIONS = [
     { days: 7, label: '1 Semana (7 días)' },
@@ -111,7 +113,7 @@ export default function PlanificadorPipasPanel({
     const [noSundayDeliveries, setNoSundayDeliveries] = useState(false);
     const [avoidOverflow, setAvoidOverflow] = useState(true);
     const [showAdvanced, setShowAdvanced] = useState(false);
-    const [viewMode, setViewMode] = useState('lista'); // 'lista' | 'calendario' | 'resumen'
+    const [viewMode, setViewMode] = useState('visual'); // 'visual' | 'lista' | 'calendario' | 'resumen'
     const [selectedDayYmd, setSelectedDayYmd] = useState('');
 
     // Vista previa PDF Carta (ReportPreviewModal)
@@ -350,8 +352,38 @@ export default function PlanificadorPipasPanel({
                 27
             );
 
+            const visualMatrix = buildStationWeekMatrix(plan);
+            if (visualMatrix.rows.length > 0 && visualMatrix.weeks.length > 0) {
+                autoTable(doc, {
+                    startY: 31,
+                    head: [[
+                        'Estación',
+                        ...visualMatrix.weeks.map((w) => `${w.weekLabel}\n(${w.startLabel} - ${w.endLabel})`),
+                        `Total (${horizonDays}d)`
+                    ]],
+                    body: visualMatrix.rows.map((r) => [
+                        r.stationName,
+                        ...r.cellsByWeek.map((c) => {
+                            const lines = [];
+                            c.existing.forEach((ex) => {
+                                lines.push(`[Prog] ${ex.fecha.slice(5).split('-').reverse().join('/')} ${fmtNum(ex.totalGallons)}g`);
+                            });
+                            c.trips.forEach((t) => {
+                                lines.push(`${t.deliveryDayShort} ${t.deliveryLabelDM}: ${fmtNum(t.totalGallons)}g (${t.tanker.code})`);
+                            });
+                            return lines.length ? lines.join('\n') : '—';
+                        }),
+                        `${r.tripCount}p · ${fmtNum(r.totalGallons)}g\n${fmtMoney(r.totalCost)}`
+                    ]),
+                    styles: { fontSize: 7.2, cellPadding: 2, valign: 'top' },
+                    headStyles: { fillColor: [30, 58, 138], textColor: 255, fontStyle: 'bold' },
+                    margin: { left: 14, right: 14 }
+                });
+            }
+
+            const afterMatrixY = (doc.lastAutoTable?.finalY || 31) + 6;
             autoTable(doc, {
-                startY: 31,
+                startY: afterMatrixY,
                 head: [['Semana', 'Rango', 'Pipas', 'Prog.', 'Diésel', 'Regular', 'Súper', 'Ion', 'Total Gln', 'Inversión Est.']],
                 body: plan.weeklySummary.map((w) => [
                     w.weekLabel,
@@ -800,9 +832,10 @@ export default function PlanificadorPipasPanel({
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
                         <div style={{ display: 'inline-flex', padding: '3px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '8px', flexWrap: 'wrap', gap: '2px' }}>
                             {[
+                                { id: 'visual', label: 'Tablero Visual (Estaciones)', Icon: LayoutGrid },
                                 { id: 'lista', label: `Cronograma (${plan.trips.length})`, Icon: ListChecks },
-                                { id: 'calendario', label: 'Calendario Visual', Icon: Calendar },
-                                { id: 'resumen', label: 'Flujo Semanal y Estaciones', Icon: BarChart3 }
+                                { id: 'calendario', label: 'Calendario', Icon: Calendar },
+                                { id: 'resumen', label: 'Flujo Semanal', Icon: BarChart3 }
                             ].map((tab) => {
                                 const active = viewMode === tab.id;
                                 const TabIcon = tab.Icon;
@@ -838,6 +871,16 @@ export default function PlanificadorPipasPanel({
                             {useWeekdaySeasonality ? ' · Con estacionalidad Lun–Dom' : ' · Promedio diario fijo'}
                         </span>
                     </div>
+
+                    {/* VISTA 0 (DEFAULT): TABLERO VISUAL ORDENADO POR ESTACIÓN × SEMANA / DÍA */}
+                    {viewMode === 'visual' && (
+                        <PlanificadorVisualMatrix
+                            plan={plan}
+                            schedulingTripId={schedulingTripId}
+                            onLoadTripIntoForm={onLoadTripIntoForm}
+                            onScheduleDirect={handleScheduleDirect}
+                        />
+                    )}
 
                     {/* VISTA 1: CRONOGRAMA OPERATIVO DE PIPAS */}
                     {viewMode === 'lista' && (

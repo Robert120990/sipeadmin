@@ -651,3 +651,92 @@ export function simulateFuelOrderPlan({
         }
     };
 }
+
+/**
+ * Construye una matriz ordenada por Estación × Semana y Estación × Día a partir de un plan
+ * generado por `simulateFuelOrderPlan`, optimizada para visualización ejecutiva y reportes PDF.
+ */
+export function buildStationWeekMatrix(plan) {
+    if (!plan || !Array.isArray(plan.stationSummaries) || !Array.isArray(plan.calendarDays)) {
+        return { weeks: [], rows: [], dailyTotals: [] };
+    }
+
+    const weeks = (plan.weeklySummary || []).map((w) => ({
+        ...w,
+        days: plan.calendarDays.filter((d) => d.weekIndex === w.weekIndex)
+    }));
+
+    const rows = plan.stationSummaries.map((st) => {
+        const upper = String(st.stationName || '').toUpperCase();
+        const brand = upper.includes('PUMA') ? 'PUMA' : upper.includes('SHELL') ? 'SHELL' : 'OTRA';
+
+        const timelineByDate = new Map((st.dailyTimeline || []).map((t) => [t.date, t]));
+        const cellsByDay = {};
+
+        plan.calendarDays.forEach((d) => {
+            const trips = (d.trips || []).filter((t) => String(t.stationId) === String(st.stationId));
+            const existing = (d.existingOrders || []).filter((e) => String(e.stationId) === String(st.stationId));
+            const orderReminders = (d.orderReminders || []).filter((t) => String(t.stationId) === String(st.stationId));
+            cellsByDay[d.ymd] = {
+                date: d.ymd,
+                weekIndex: d.weekIndex,
+                trips,
+                existing,
+                orderReminders,
+                timeline: timelineByDate.get(d.ymd) || null,
+                totalGallons: round2(trips.reduce((s, t) => s + t.totalGallons, 0)),
+                totalCost: round2(trips.reduce((s, t) => s + t.estimatedCost, 0))
+            };
+        });
+
+        const cellsByWeek = weeks.map((w) => {
+            const trips = [];
+            const existing = [];
+            w.days.forEach((d) => {
+                const cell = cellsByDay[d.ymd];
+                if (!cell) return;
+                trips.push(...cell.trips);
+                existing.push(...cell.existing);
+            });
+            trips.sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate) || a.orderDate.localeCompare(b.orderDate));
+            existing.sort((a, b) => a.fecha.localeCompare(b.fecha));
+            return {
+                weekIndex: w.weekIndex,
+                trips,
+                existing,
+                tripCount: trips.length,
+                existingCount: existing.length,
+                totalGallons: round2(trips.reduce((s, t) => s + t.totalGallons, 0)),
+                existingGallons: round2(existing.reduce((s, e) => s + e.totalGallons, 0)),
+                totalCost: round2(trips.reduce((s, t) => s + t.estimatedCost, 0))
+            };
+        });
+
+        return {
+            stationId: st.stationId,
+            stationName: st.stationName,
+            brand,
+            tripCount: st.tripCount,
+            existingCount: st.existingCount,
+            totalGallons: st.totalGallons,
+            totalCost: st.totalCost,
+            nextOrderLabel: st.nextOrderLabel,
+            cellsByWeek,
+            cellsByDay
+        };
+    });
+
+    const dailyTotals = plan.calendarDays.map((d) => ({
+        date: d.ymd,
+        weekIndex: d.weekIndex,
+        dayShort: d.dayShort,
+        labelDM: d.labelDM,
+        tripCount: (d.trips || []).length,
+        existingCount: (d.existingOrders || []).length,
+        orderRemindersCount: (d.orderReminders || []).length,
+        totalGallons: round2(d.totalGallons || 0),
+        totalCost: round2(d.totalCost || 0)
+    }));
+
+    return { weeks, rows, dailyTotals };
+}

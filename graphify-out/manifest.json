@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797823406.969227,
-    "seen": 1797828116.5122173,
-    "ast_hash": "c236caac77018f5c4dd0ff51e72ed676",
+    "mtime": 1797828145.1549253,
+    "seen": 1797828417.9256845,
+    "ast_hash": "5ee21ff4393867cdf7ec7bd2ff891e46",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -858,9 +858,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/PedidosCombustible.jsx": {
-    "mtime": 1797828044.2551074,
-    "seen": 1797828116.5122173,
-    "ast_hash": "207dcda9e516f58bdce677a0b64cdbc4",
+    "mtime": 1797828385.7407866,
+    "seen": 1797828417.9256845,
+    "ast_hash": "1f5706d6b81dff859ea5140ce4524315",
     "semantic_hash": ""
   },
   "frontend/src/pages/PedidosProgramadosConsulta.jsx": {
@@ -2742,21 +2742,27 @@
     "semantic_hash": ""
   },
   "backend/test/pedidoPlanner.test.js": {
-    "mtime": 1797828078.692874,
-    "seen": 1797828116.5122173,
-    "ast_hash": "4f0e3da546f64347aa826056744b409d",
+    "mtime": 1797828385.8558042,
+    "seen": 1797828417.9256845,
+    "ast_hash": "4ec09b8d21798638d47872f606356861",
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/PlanificadorPipasPanel.jsx": {
-    "mtime": 1797828006.499993,
-    "seen": 1797828116.5122173,
-    "ast_hash": "c0c2f30c3203c9db7596ec31c5f5cfbb",
+    "mtime": 1797828385.6278868,
+    "seen": 1797828417.9256845,
+    "ast_hash": "54d5826efb49db103a254d9b575268c1",
     "semantic_hash": ""
   },
   "frontend/src/utils/pedidoPlannerUtils.js": {
-    "mtime": 1797827890.953267,
-    "seen": 1797828116.5122173,
-    "ast_hash": "fb2eb7c5667250970768ad0b0875beaa",
+    "mtime": 1797828344.533079,
+    "seen": 1797828417.9256845,
+    "ast_hash": "4f697b5904661eda2f2f828a600c1fda",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/pedidos/PlanificadorVisualMatrix.jsx": {
+    "mtime": 1797828344.7747087,
+    "seen": 1797828417.9256845,
+    "ast_hash": "d576cd00012dd2c287cbe50a2ff192e3",
     "semantic_hash": ""
   }
 }

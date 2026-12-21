@@ -224,11 +224,45 @@ describe('Planificador IA de Pipas (Horizonte Semanal 7d y Mensual 30d)', () => 
 
         const repoRoot = path.resolve(__dirname, '../..');
         const panelSrc = fs.readFileSync(path.join(repoRoot, 'frontend/src/components/pedidos/PlanificadorPipasPanel.jsx'), 'utf8');
+        const matrixSrc = fs.readFileSync(path.join(repoRoot, 'frontend/src/components/pedidos/PlanificadorVisualMatrix.jsx'), 'utf8');
         const pageSrc = fs.readFileSync(path.join(repoRoot, 'frontend/src/pages/PedidosCombustible.jsx'), 'utf8');
 
         assert.ok(panelSrc.includes('ReportPreviewModal'), 'Debe previsualizar PDF Carta con ReportPreviewModal');
         assert.ok(panelSrc.includes('table-responsive'), 'Las tablas deben usar .table-responsive');
         assert.ok(panelSrc.includes('useConfirm') && panelSrc.includes('useToast'), 'Debe usar useConfirm y useToast');
+        assert.ok(panelSrc.includes('PlanificadorVisualMatrix') && panelSrc.includes("useState('visual')"), 'PlanificadorPipasPanel debe mostrar PlanificadorVisualMatrix por defecto');
+        assert.ok(matrixSrc.includes('buildStationWeekMatrix') && matrixSrc.includes('table-responsive') && matrixSrc.includes('Estaciones × Semanas') && matrixSrc.includes('Estaciones × Días'), 'PlanificadorVisualMatrix debe soportar vistas Estaciones × Semanas y Estaciones × Días');
         assert.ok(pageSrc.includes('PlanificadorPipasPanel') && pageSrc.includes("setActiveTab('planificador')"), 'PedidosCombustible debe integrar la pestaña Planificador IA');
+    });
+
+    it('debe construir matriz Estación × Semana y Estación × Día consistente con totales del plan mensual', async () => {
+        const { simulateFuelOrderPlan, buildStationWeekMatrix } = await loadModule();
+
+        const plan30 = simulateFuelOrderPlan({
+            stationsData: sampleStations,
+            startDate: '2026-12-21',
+            horizonDays: 30,
+            pipas: [PIPA_8000, PIPA_4000],
+            carriers: sampleCarriers,
+            preciosCombustible: samplePrices
+        });
+
+        const matrix = buildStationWeekMatrix(plan30);
+        assert.strictEqual(matrix.rows.length, 2);
+        assert.strictEqual(matrix.weeks.length, 5);
+        assert.strictEqual(matrix.dailyTotals.length, 30);
+
+        const sumRowTrips = matrix.rows.reduce((s, r) => s + r.tripCount, 0);
+        const sumWeekCellTrips = matrix.rows.reduce(
+            (s, r) => s + r.cellsByWeek.reduce((ws, c) => ws + c.tripCount, 0),
+            0
+        );
+        const sumDayTrips = matrix.dailyTotals.reduce((s, d) => s + d.tripCount, 0);
+
+        assert.strictEqual(sumRowTrips, plan30.totals.totalTrips);
+        assert.strictEqual(sumWeekCellTrips, plan30.totals.totalTrips);
+        assert.strictEqual(sumDayTrips, plan30.totals.totalTrips);
+        assert.strictEqual(matrix.rows[0].brand, 'PUMA');
+        assert.strictEqual(matrix.rows[1].brand, 'SHELL');
     });
 });
