@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "backend/routes/bancos.js": {
-    "mtime": 1797549026.3492057,
-    "seen": 1797549441.710658,
-    "ast_hash": "9b4f875f3b117fec97ad2e09fbfdbf71",
+    "mtime": 1797869984.4293132,
+    "seen": 1797870249.245012,
+    "ast_hash": "089147bb33278d4f19c295f40c3a12b4",
     "semantic_hash": ""
   },
   "backend/routes/bitacora.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797868637.8465436,
-    "seen": 1797868773.1173294,
-    "ast_hash": "3e2d563040cffb12510e64d6500b806c",
+    "mtime": 1797869508.037399,
+    "seen": 1797870249.245012,
+    "ast_hash": "2914dab8b7e54820911adfe91693bf71",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -852,9 +852,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/MovimientosBancarios.jsx": {
-    "mtime": 1796944909.399,
-    "seen": 1797082712.4983766,
-    "ast_hash": "96ad026e2658fd49c32cdf44ed6b03aa",
+    "mtime": 1797869984.272741,
+    "seen": 1797870249.245012,
+    "ast_hash": "6d858dd211925dd46eef29c5df7cd585",
     "semantic_hash": ""
   },
   "frontend/src/pages/PedidosCombustible.jsx": {
@@ -1884,9 +1884,9 @@
     "semantic_hash": ""
   },
   "backend/test/bancosM1B.test.js": {
-    "mtime": 1796054977.8372118,
-    "seen": 1796771221.8301573,
-    "ast_hash": "0811daafd0830faba0317e8c0bf0bf94",
+    "mtime": 1797870039.987676,
+    "seen": 1797870249.245012,
+    "ast_hash": "da3cdebb9126015c39fdb5d71cdb4842",
     "semantic_hash": ""
   },
   "backend/test/bancosM1C.test.js": {
