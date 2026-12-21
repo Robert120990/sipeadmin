@@ -102,7 +102,7 @@ async function loadTransferCounterpartsByGroups(dbOrConn, groupIds = [], exclude
         const [rows] = await withRetry(() => dbOrConn.query(
             `SELECT mb.id, mb.transfer_group_id, mb.cuenta_bancaria_id, mb.empresa_id,
                     mb.fecha, mb.fecha_aplicado, mb.documento, mb.concepto,
-                    mb.monto, mb.cargo, mb.abono,
+                    mb.monto, mb.cargo, mb.abono, mb.es_contabilizado,
                     cb.numero AS numero_cuenta, cb.nombre AS cuenta_nombre, cb.banco_id,
                     b.descripcion AS banco_nombre,
                     e.codigo AS empresa_codigo, e.nombre AS empresa_nombre
@@ -140,7 +140,8 @@ async function loadTransferCounterpartsByGroups(dbOrConn, groupIds = [], exclude
                 fecha_aplicado: r.fecha_aplicado || null,
                 fecha_aplicado_ymd: r.fecha_aplicado ? parseStrictDBDate(r.fecha_aplicado) : null,
                 fecha_aplicado_display: r.fecha_aplicado ? toDisplayDate(r.fecha_aplicado) : null,
-                conciliado: Boolean(r.fecha_aplicado)
+                conciliado: Boolean(r.fecha_aplicado),
+                es_contabilizado: Boolean(r.es_contabilizado)
             });
         }
     } catch (_) {
@@ -149,7 +150,24 @@ async function loadTransferCounterpartsByGroups(dbOrConn, groupIds = [], exclude
     return map;
 }
 
-function findMirrorTransferSuggestions({ cuentaId, cuentaEmpresaId, localMovs = [], otherMovs = [] }) {
+function extractAccountMentionTokens(text) {
+    const upper = String(text || '').toUpperCase();
+    const pairTokens = new Set();
+    const hashTokens = new Set();
+    const pairMatches = [...upper.matchAll(/(?:^|\b(?:DE|DESDE)\s+|#|\b)(\d{4})\s*(?:A|PARA|HACIA|->|\/)\s*#?(\d{4})\b/g)];
+    for (const pm of pairMatches) {
+        pairTokens.add(pm[1]);
+        pairTokens.add(pm[2]);
+    }
+    const hashMatches = [...upper.matchAll(/#(\d{4})\b/g)];
+    for (const hm of hashMatches) {
+        hashTokens.add(hm[1]);
+    }
+    const allTokens = new Set([...pairTokens, ...hashTokens]);
+    return { pairTokens, hashTokens, allTokens };
+}
+
+function findMirrorTransferSuggestions({ cuentaId, cuentaEmpresaId, cuentaNumero = null, localMovs = [], otherMovs = [], otrasCuentasInternas = [] }) {
     const unlinkedLocal = (localMovs || []).filter(m => m && m.origen_tipo === 'MOV' && !m.transfer_group_id);
     const unlinkedOther = (otherMovs || []).filter(m =>
         m && !m.transfer_group_id && !m.deleted_at && Number(m.cuenta_bancaria_id) !== Number(cuentaId)
@@ -158,6 +176,17 @@ function findMirrorTransferSuggestions({ cuentaId, cuentaEmpresaId, localMovs = 
 
     const normDoc = (v) => String(v || '').trim().replace(/^0+/, '').toUpperCase();
     const digitsOnly = (v) => String(v || '').replace(/\D+/g, '');
+    const curDigits = digitsOnly(cuentaNumero);
+    const curLast4 = curDigits.length >= 4 ? curDigits.slice(-4) : null;
+    const knownLast4Set = new Set();
+    for (const m of unlinkedOther) {
+        const d = digitsOnly(m.numero_cuenta);
+        if (d.length >= 4) knownLast4Set.add(d.slice(-4));
+    }
+    for (const c of (otrasCuentasInternas || [])) {
+        const d = digitsOnly(c.numero);
+        if (d.length >= 4) knownLast4Set.add(d.slice(-4));
+    }
     const usedOtherIds = new Set();
     const suggestions = [];
 
@@ -171,6 +200,10 @@ function findMirrorTransferSuggestions({ cuentaId, cuentaEmpresaId, localMovs = 
         const lConcepto = String(local.concepto || '').toUpperCase();
         const lDigits = digitsOnly(lConcepto);
         const lHasKw = TRANSFER_KEYWORD_RE.test(lConcepto);
+        const lMentions = extractAccountMentionTokens(lConcepto);
+        const lExplicitOtherTokens = [...lMentions.allTokens].filter(tok =>
+            tok !== curLast4 && knownLast4Set.has(tok)
+        );
 
         const candidates = [];
         for (const other of unlinkedOther) {
@@ -183,6 +216,23 @@ function findMirrorTransferSuggestions({ cuentaId, cuentaEmpresaId, localMovs = 
             const diffDays = getYmdDayDiffLocal(lYmd, oYmd);
             if (diffDays > 5) continue;
 
+            const oDigits = digitsOnly(other.numero_cuenta);
+            const oLast4 = oDigits.length >= 4 ? oDigits.slice(-4) : null;
+            const oConcepto = String(other.concepto || '').toUpperCase();
+
+            // Si el movimiento local menciona explícitamente otra cuenta interna (ej. "1900 A 7147"), descartar cuentas distintas
+            if (lExplicitOtherTokens.length > 0 && (!oLast4 || !lExplicitOtherTokens.includes(oLast4))) {
+                continue;
+            }
+            // Si el concepto de la contraparte nombra explícitamente dos cuentas #XXXX ... #YYYY y ninguna coincide con la cuenta actual, descartar
+            if (curLast4) {
+                const oMentions = extractAccountMentionTokens(oConcepto);
+                const oOtherTokens = [...oMentions.allTokens].filter(tok => tok !== oLast4 && knownLast4Set.has(tok));
+                if (oOtherTokens.length > 0 && !oMentions.allTokens.has(curLast4)) {
+                    continue;
+                }
+            }
+
             let score = 0;
             const reasons = [];
             const oDoc = normDoc(other.documento);
@@ -190,12 +240,10 @@ function findMirrorTransferSuggestions({ cuentaId, cuentaEmpresaId, localMovs = 
                 score += 50;
                 reasons.push(`misma ref #${other.documento}`);
             }
-            const oDigits = digitsOnly(other.numero_cuenta);
             if (oDigits.length >= 6 && lDigits.includes(oDigits)) {
                 score += 35;
                 reasons.push(`menciona cta #${other.numero_cuenta}`);
             }
-            const oConcepto = String(other.concepto || '').toUpperCase();
             if (lHasKw || TRANSFER_KEYWORD_RE.test(oConcepto)) {
                 score += 20;
                 reasons.push('concepto de transferencia');
@@ -328,7 +376,7 @@ async function loadStatementMatchingContext(db, cuentaId, options = {}) {
         ? options.lookbackDays
         : 180;
     const [[cuenta]] = await withRetry(() => db.query(
-        `SELECT cb.id, cb.empresa_id, cb.banco_id, cb.activa, b.codigo as banco_codigo, b.descripcion as banco_nombre
+        `SELECT cb.id, cb.empresa_id, cb.banco_id, cb.activa, cb.numero, b.codigo as banco_codigo, b.descripcion as banco_nombre
          FROM cuentas_bancarias cb
          LEFT JOIN bancos b ON cb.banco_id = b.id
          WHERE cb.id = ? LIMIT 1`,
@@ -424,6 +472,7 @@ async function loadStatementMatchingContext(db, cuentaId, options = {}) {
              LEFT JOIN bancos b ON cb.banco_id = b.id
              LEFT JOIN empresas e ON mb.empresa_id = e.id
              WHERE mb.cuenta_bancaria_id != ?
+               AND mb.transfer_group_id IS NULL
                AND mb.deleted_at IS NULL
                AND mb.fecha >= DATE_SUB(CURDATE(), INTERVAL 120 DAY)
              ORDER BY mb.fecha DESC, mb.id DESC
@@ -500,6 +549,7 @@ module.exports = {
     getRowDirectionValue,
     getYmdDayDiffLocal,
     loadTransferCounterpartsByGroups,
+    extractAccountMentionTokens,
     findMirrorTransferSuggestions,
     canManageConciliacion,
     canManageConciliacionReglas,

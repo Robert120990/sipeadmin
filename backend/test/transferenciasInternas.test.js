@@ -9,6 +9,7 @@ const jwt = require('jsonwebtoken');
 const dbModule = require('../db');
 const { JWT_SECRET, invalidateUserAuthCache, restoreUser } = require('../middleware/auth');
 const { parseAndMatchBankStatement } = require('../services/bankStatementParserService');
+const { findMirrorTransferSuggestions } = require('../routes/conciliacion/conciliacionShared');
 
 function createTransferenciasMockDb() {
     const createInitialState = () => ({
@@ -293,11 +294,17 @@ function createTransferenciasMockDb() {
             const gid = String(params[0] || '');
             return [state.movimientos_bancarios.filter(m => m.transfer_group_id === gid && !m.deleted_at)];
         }
-        if (sl.startsWith('update movimientos_bancarios set deleted_at = now()') && sl.includes('where transfer_group_id = ?')) {
+        if ((sl.startsWith('update movimientos_bancarios set deleted_at = now()') || sl.startsWith('update movimientos_bancarios set fecha_aplicado = null, conciliado_by = null, conciliado_at = null, deleted_at = now()')) && sl.includes('where transfer_group_id = ?')) {
             const [deletedBy, motivo, gid] = params;
+            const clearAplicado = sl.includes('fecha_aplicado = null');
             let count = 0;
             for (const m of state.movimientos_bancarios) {
                 if (m.transfer_group_id === gid && !m.deleted_at) {
+                    if (clearAplicado) {
+                        m.fecha_aplicado = null;
+                        m.conciliado_by = null;
+                        m.conciliado_at = null;
+                    }
                     m.deleted_at = '2026-10-20 12:00:00';
                     m.deleted_by = deletedBy;
                     m.motivo_eliminacion = motivo;
@@ -306,6 +313,35 @@ function createTransferenciasMockDb() {
                 }
             }
             return [{ affectedRows: count }];
+        }
+        if ((sl.startsWith('update movimientos_bancarios set deleted_at = now()') || sl.startsWith('update movimientos_bancarios set fecha_aplicado = null, conciliado_by = null, conciliado_at = null, deleted_at = now()')) && sl.includes('where id = ?')) {
+            const [deletedBy, motivo, rawId] = params;
+            const clearAplicado = sl.includes('fecha_aplicado = null');
+            const targetId = Number(rawId);
+            let count = 0;
+            for (const m of state.movimientos_bancarios) {
+                if (Number(m.id) === targetId && !m.deleted_at) {
+                    if (clearAplicado) {
+                        m.fecha_aplicado = null;
+                        m.conciliado_by = null;
+                        m.conciliado_at = null;
+                    }
+                    m.deleted_at = '2026-10-20 12:00:00';
+                    m.deleted_by = deletedBy;
+                    m.motivo_eliminacion = motivo;
+                    m.version++;
+                    count++;
+                }
+            }
+            return [{ affectedRows: count }];
+        }
+        if (sl.includes("from conciliacion_cruces where cuenta_bancaria_id = ? and estado = 'activo'")) {
+            const ctaId = Number(params[0]);
+            return [state.conciliacion_cruces.filter(c => Number(c.cuenta_bancaria_id) === ctaId && c.estado === 'ACTIVO')];
+        }
+        if (sl.includes('from conciliacion_cruce_items where cruce_id in')) {
+            const ids = new Set(params.map(Number));
+            return [state.conciliacion_cruce_items.filter(ci => ids.has(Number(ci.cruce_id)))];
         }
 
         // Conciliacion counterparts & unlinked other-account mirrors
@@ -1141,6 +1177,305 @@ describe('Transferencias Internas e Identificación en Conciliación Bancaria', 
             assert.equal(parsedShort.transacciones[1].tipo_remesa_codigo, 'TR');
 
             assert.equal(parsedShort.transacciones[2].transferencia_interna_detectada, null);
+        });
+
+        it('ADM-0039: ignora espejos ya vinculados y descarta cuentas distintas cuando la descripción nombra otra cuenta', () => {
+            const parsed = parseAndMatchBankStatement({
+                rawData: [
+                    ['FECHA', 'DOCUMENTO', 'DESCRIPCION', 'DEBITO', 'CREDITO'],
+                    ['19/12/2026', '54016', '1900 A 7147', '0', '700.00'],
+                    ['19/12/2026', '55249', '1897 A 7147', '0', '2000.00'],
+                    ['19/12/2026', '55999', 'TRANSFERENCIA RECIBIDA', '0', '950.00']
+                ],
+                pendientes: [],
+                cuentaId: 579,
+                cuentaNumero: '15510057147',
+                empresaId: 50,
+                otrasCuentasInternas: [
+                    { id: 529, empresa_id: 54, empresa_codigo: 'E-2', empresa_nombre: 'RRS', banco_nombre: 'PROMERICA', numero: '10000033001897', nombre: 'PISTA 1897' },
+                    { id: 541, empresa_id: 50, empresa_codigo: 'E-1', empresa_nombre: 'CDS', banco_nombre: 'PROMERICA', numero: '10000033001900', nombre: 'PISTA 1900' }
+                ],
+                movimientosOtrasCuentas: [
+                    // #1897 cargo $700 dirigido a #1900 (NO a #7147)
+                    {
+                        id: 1725476,
+                        cuenta_bancaria_id: 529,
+                        empresa_id: 54,
+                        banco_nombre: 'PROMERICA',
+                        numero_cuenta: '10000033001897',
+                        fecha: '2026-12-18',
+                        documento: '610263954',
+                        concepto: 'TRANSFERENCIA DE RRS #1897 PARA CDS #1900 / TRASLADO DE FONDOS',
+                        monto: 700,
+                        cargo: 700,
+                        abono: 0,
+                        transfer_group_id: null
+                    },
+                    // #1897 cargo $2000 YA vinculado a TFB000000000001
+                    {
+                        id: 1725545,
+                        cuenta_bancaria_id: 529,
+                        empresa_id: 54,
+                        banco_nombre: 'PROMERICA',
+                        numero_cuenta: '10000033001897',
+                        fecha: '2026-12-19',
+                        documento: '610620612',
+                        concepto: 'TRASLADO DE FONDOS',
+                        monto: 2000,
+                        cargo: 2000,
+                        abono: 0,
+                        transfer_group_id: 'TFB000000000001'
+                    },
+                    // #1897 cargo $950 dirigido explícitamente a #1900 (no debe emparejarse con #7147 aunque #7147 no nombre cuenta)
+                    {
+                        id: 1725999,
+                        cuenta_bancaria_id: 529,
+                        empresa_id: 54,
+                        banco_nombre: 'PROMERICA',
+                        numero_cuenta: '10000033001897',
+                        fecha: '2026-12-19',
+                        documento: '610999999',
+                        concepto: 'TRANSFERENCIA DE RRS #1897 PARA CDS #1900',
+                        monto: 950,
+                        cargo: 950,
+                        abono: 0,
+                        transfer_group_id: null
+                    }
+                ]
+            });
+
+            // 1900 A 7147 ($700) no debe emparejarse con #1897; debe detectar cuenta #1900
+            assert.equal(parsed.transacciones[0].transferencia_interna_detectada?.tipo, 'NUMERO_CUENTA_INTERNA');
+            assert.equal(parsed.transacciones[0].transferencia_interna_detectada?.cuenta_contraparte_id, 541);
+
+            // 1897 A 7147 ($2000) no debe sugerir #1725545 ya vinculado; debe caer a cuenta #1897
+            assert.equal(parsed.transacciones[1].transferencia_interna_detectada?.tipo, 'NUMERO_CUENTA_INTERNA');
+            assert.equal(parsed.transacciones[1].transferencia_interna_detectada?.cuenta_contraparte_id, 529);
+            assert.equal(parsed.transacciones[1].transferencia_interna_detectada?.movimiento_espejo_id, null);
+
+            // TRANSFERENCIA RECIBIDA ($950) en #7147 no debe emparejarse con cargo dirigido a #1900
+            assert.equal(parsed.transacciones[2].transferencia_interna_detectada, null);
+        });
+
+        it('ADM-0039: CREAR_Y_VINCULAR_ESPEJO rechaza 400 cuando monto o dirección difieren del movimiento espejo', async () => {
+            const resMonto = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_Y_VINCULAR_ESPEJO',
+                    cuenta_bancaria_id: 1,
+                    movimiento_contraparte_id: 11, // ABONO $1,250.00 en cuenta 2
+                    fecha: '2026-10-15',
+                    fecha_aplicado: '2026-10-15',
+                    monto: 700,
+                    aplicar_inmediatamente: true
+                }
+            });
+            assert.equal(resMonto.status, 400);
+            assert.match(resMonto.data.message, /no coincide con el movimiento espejo/i);
+
+            const resDir = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_Y_VINCULAR_ESPEJO',
+                    cuenta_bancaria_id: 1,
+                    movimiento_contraparte_id: 11, // ABONO $1,250.00 en cuenta 2
+                    direccion_actual: 'ABONO',
+                    fecha: '2026-10-15',
+                    fecha_aplicado: '2026-10-15',
+                    monto: 1250,
+                    aplicar_inmediatamente: true
+                }
+            });
+            assert.equal(resDir.status, 400);
+            assert.match(resDir.data.message, /no es compatible con el movimiento espejo/i);
+        });
+
+        it('ADM-0039: findMirrorTransferSuggestions no descarta por años 2025/2026 y usa otrasCuentasInternas para descartar destinos ajenos', () => {
+            // 1) "PERIODO 2025/2026" no debe descartar un espejo válido en otra cuenta
+            const validSuggestions = findMirrorTransferSuggestions({
+                cuentaId: 579,
+                cuentaEmpresaId: 50,
+                cuentaNumero: '15510057147',
+                otrasCuentasInternas: [
+                    { id: 529, numero: '10000033001897' },
+                    { id: 541, numero: '10000033001900' }
+                ],
+                localMovs: [
+                    {
+                        id: 901,
+                        origen_tipo: 'MOV',
+                        fecha_ymd: '2026-12-19',
+                        documento: 'TF-2026',
+                        concepto: 'TRANSFERENCIA PERIODO 2025/2026',
+                        monto: 500,
+                        cargo: 500,
+                        abono: 0,
+                        transfer_group_id: null
+                    }
+                ],
+                otherMovs: [
+                    {
+                        id: 902,
+                        cuenta_bancaria_id: 541,
+                        empresa_id: 50,
+                        banco_nombre: 'PROMERICA',
+                        numero_cuenta: '10000033001900',
+                        fecha: '2026-12-19',
+                        documento: 'TF-2026',
+                        concepto: 'TRANSFERENCIA RECIBIDA',
+                        monto: 500,
+                        cargo: 0,
+                        abono: 500,
+                        transfer_group_id: null,
+                        deleted_at: null
+                    }
+                ]
+            });
+            assert.equal(validSuggestions.length, 1);
+            assert.equal(validSuggestions[0].movimiento_local_id, 901);
+            assert.equal(validSuggestions[0].movimiento_contraparte_id, 902);
+
+            // 2) Candidato en #1897 dirigido a #1900 debe descartarse en #7147 aunque #1900 no tenga movimientos en otherMovs
+            const rejectedSuggestions = findMirrorTransferSuggestions({
+                cuentaId: 579,
+                cuentaEmpresaId: 50,
+                cuentaNumero: '15510057147',
+                otrasCuentasInternas: [
+                    { id: 529, numero: '10000033001897' },
+                    { id: 541, numero: '10000033001900' }
+                ],
+                localMovs: [
+                    {
+                        id: 910,
+                        origen_tipo: 'MOV',
+                        fecha_ymd: '2026-12-19',
+                        documento: '55001',
+                        concepto: 'TRANSFERENCIA RECIBIDA',
+                        monto: 700,
+                        cargo: 0,
+                        abono: 700,
+                        transfer_group_id: null
+                    }
+                ],
+                otherMovs: [
+                    {
+                        id: 911,
+                        cuenta_bancaria_id: 529,
+                        empresa_id: 54,
+                        banco_nombre: 'PROMERICA',
+                        numero_cuenta: '10000033001897',
+                        fecha: '2026-12-18',
+                        documento: '610263954',
+                        concepto: 'TRANSFERENCIA DE RRS #1897 PARA CDS #1900 / TRASLADO DE FONDOS',
+                        monto: 700,
+                        cargo: 700,
+                        abono: 0,
+                        transfer_group_id: null,
+                        deleted_at: null
+                    }
+                ]
+            });
+            assert.equal(rejectedSuggestions.length, 0);
+        });
+
+        it('ADM-0040: DELETE /movimientos/:id exige desconciliar_y_eliminar para conciliados, respeta cruces y período cerrado', async () => {
+            const st = mockDb.getState();
+            st.movimientos_bancarios.push({
+                id: 500,
+                empresa_id: 1,
+                cuenta_bancaria_id: 1,
+                fecha: '2026-10-16',
+                fecha_aplicado: '2026-10-16',
+                documento: 'CONC-500',
+                concepto: 'MOV CONCILIADO DE PRUEBA',
+                monto: 150,
+                cargo: 150,
+                abono: 0,
+                tipo_remesa_id: 2,
+                es_contabilizado: 0,
+                transfer_group_id: null,
+                version: 1,
+                deleted_at: null
+            });
+
+            // Sin flag -> 409
+            const blocked = await reqJson('DELETE', '/api/bancos/movimientos/500', {
+                body: { motivo: 'Prueba' }
+            });
+            assert.equal(blocked.status, 409);
+
+            // En cruce activo -> 409 incluso con flag
+            st.conciliacion_cruces.push({ id: 77, cuenta_bancaria_id: 1, estado: 'ACTIVO' });
+            st.conciliacion_cruce_items.push({ id: 1, cruce_id: 77, origen_tipo: 'MOV', entidad_id: 500 });
+            const cruceBlocked = await reqJson('DELETE', '/api/bancos/movimientos/500', {
+                body: { motivo: 'Prueba cruce', desconciliar_y_eliminar: true }
+            });
+            assert.equal(cruceBlocked.status, 409);
+            assert.match(cruceBlocked.data.message, /Cruce Agrupado #77/i);
+            st.conciliacion_cruces = [];
+            st.conciliacion_cruce_items = [];
+
+            // Período cerrado -> 423
+            st.conciliacion_periodos.push({ id: 90, cuenta_bancaria_id: 1, fecha_corte: '2026-10-31', estado: 'CERRADO' });
+            const closedBlocked = await reqJson('DELETE', '/api/bancos/movimientos/500', {
+                body: { motivo: 'Prueba cerrado', desconciliar_y_eliminar: true }
+            });
+            assert.equal(closedBlocked.status, 423);
+            st.conciliacion_periodos = [];
+
+            // Con flag válido -> 200, limpia fecha_aplicado, marca deleted_at y audita
+            const okDel = await reqJson('DELETE', '/api/bancos/movimientos/500', {
+                body: { motivo: 'Eliminar directo desde conciliados', desconciliar_y_eliminar: true }
+            });
+            assert.equal(okDel.status, 200);
+            const rowAfter = st.movimientos_bancarios.find(m => m.id === 500);
+            assert.equal(rowAfter.fecha_aplicado, null);
+            assert.ok(rowAfter.deleted_at);
+            assert.ok(st.bancos_auditoria_detalle.some(a => a.params.includes('UNRECONCILE_AND_SOFT_DELETE')));
+        });
+
+        it('ADM-0040: DELETE /transferencias/:gid con pierna conciliada requiere desconciliar_y_eliminar y borra ambas cuentas atómicamente', async () => {
+            const st = mockDb.getState();
+            const created = await reqJson('POST', '/api/bancos/conciliacion/vincular-transferencia-interna', {
+                body: {
+                    modo: 'CREAR_PAR_COMPLETO',
+                    cuenta_bancaria_id: 1,
+                    cuenta_contraparte_id: 3,
+                    direccion_actual: 'CARGO',
+                    fecha: '2026-10-20',
+                    fecha_aplicado: '2026-10-20',
+                    monto: 450,
+                    aplicar_inmediatamente: true,
+                    aplicar_contraparte: false
+                }
+            });
+            assert.equal(created.status, 201);
+            const gid = created.data.transfer_group_id;
+
+            // Sin flag -> 409
+            const blocked = await reqJson('DELETE', `/api/bancos/transferencias/${encodeURIComponent(gid)}`, {
+                body: { motivo: 'Prueba' }
+            });
+            assert.equal(blocked.status, 409);
+
+            // Período cerrado en cuenta contraparte -> 423
+            st.conciliacion_periodos.push({ id: 91, cuenta_bancaria_id: 3, fecha_corte: '2026-10-31', estado: 'CERRADO' });
+            const closedBlocked = await reqJson('DELETE', `/api/bancos/transferencias/${encodeURIComponent(gid)}`, {
+                body: { motivo: 'Prueba cerrado', desconciliar_y_eliminar: true }
+            });
+            assert.equal(closedBlocked.status, 423);
+            st.conciliacion_periodos = [];
+
+            // Con flag válido -> 200, ambas piernas desconciliadas y con deleted_at
+            const okDel = await reqJson('DELETE', `/api/bancos/transferencias/${encodeURIComponent(gid)}`, {
+                body: { motivo: 'Eliminar desde conciliados', desconciliar_y_eliminar: true }
+            });
+            assert.equal(okDel.status, 200);
+            const legs = st.movimientos_bancarios.filter(m => m.transfer_group_id === gid);
+            assert.equal(legs.length, 2);
+            for (const leg of legs) {
+                assert.equal(leg.fecha_aplicado, null);
+                assert.ok(leg.deleted_at);
+            }
+            assert.ok(st.bancos_auditoria_detalle.some(a => a.params.includes('UNRECONCILE_AND_SOFT_DELETE_TRANSFER')));
         });
     });
 

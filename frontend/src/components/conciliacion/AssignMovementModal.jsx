@@ -55,10 +55,16 @@ export default function AssignMovementModal({
     );
     const originAcc = assignFormData.tipo === 'CARGO' ? currentAccObj : selectedCpAcc;
     const destAcc = assignFormData.tipo === 'CARGO' ? selectedCpAcc : currentAccObj;
+    const mirrorDet = assignTargetRow?.transferencia_interna_detectada || null;
+    const mirrorExpectedMonto = Number(mirrorDet?.movimiento_espejo_monto ?? assignTargetRow?.monto ?? 0);
+    const mirrorExpectedDir = String(assignTargetRow?.tipo || '').toUpperCase();
     const hasValidEspejo = Boolean(
         assignFormData.movimiento_espejo_id &&
-        assignTargetRow?.transferencia_interna_detectada?.cuenta_contraparte_id &&
-        String(assignFormData.cuenta_contraparte_id) === String(assignTargetRow.transferencia_interna_detectada.cuenta_contraparte_id)
+        mirrorDet?.tipo === 'ESPEJO_OTRA_CUENTA' &&
+        mirrorDet?.cuenta_contraparte_id &&
+        String(assignFormData.cuenta_contraparte_id) === String(mirrorDet.cuenta_contraparte_id) &&
+        Math.abs(mirrorExpectedMonto - Number(assignFormData.monto || 0)) < 0.01 &&
+        (!mirrorExpectedDir || String(assignFormData.tipo || '').toUpperCase() === mirrorExpectedDir)
     );
 
     const handleMainConceptoMeta = (item) => {
@@ -165,7 +171,11 @@ export default function AssignMovementModal({
                             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                                 <button
                                     type="button"
-                                    onClick={() => setAssignFormData(prev => ({ ...prev, tipo: 'CARGO' }))}
+                                    onClick={() => setAssignFormData(prev => ({
+                                        ...prev,
+                                        tipo: 'CARGO',
+                                        usar_espejo_existente: (mirrorExpectedDir && mirrorExpectedDir !== 'CARGO') ? false : prev.usar_espejo_existente
+                                    }))}
                                     className={assignFormData.tipo === 'CARGO' ? 'btn-primary' : 'btn-secondary'}
                                     style={{
                                         flex: '1 1 140px',
@@ -180,7 +190,11 @@ export default function AssignMovementModal({
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setAssignFormData(prev => ({ ...prev, tipo: 'ABONO' }))}
+                                    onClick={() => setAssignFormData(prev => ({
+                                        ...prev,
+                                        tipo: 'ABONO',
+                                        usar_espejo_existente: (mirrorExpectedDir && mirrorExpectedDir !== 'ABONO') ? false : prev.usar_espejo_existente
+                                    }))}
                                     className={assignFormData.tipo === 'ABONO' ? 'btn-primary' : 'btn-secondary'}
                                     style={{
                                         flex: '1 1 140px',
@@ -395,7 +409,7 @@ export default function AssignMovementModal({
                                                 fontSize: '0.75rem'
                                             }}>
                                                 <span style={{ color: '#ede9fe' }}>
-                                                    Se detectó movimiento espejo #{assignFormData.movimiento_espejo_id} ({assignTargetRow?.transferencia_interna_detectada?.movimiento_espejo_fecha || ''}) en esta cuenta contraparte.
+                                                    Se detectó movimiento espejo #{assignFormData.movimiento_espejo_id} (${formatMoney(mirrorExpectedMonto)} · {mirrorDet?.movimiento_espejo_fecha || ''}) en esta cuenta contraparte.
                                                 </span>
                                                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', userSelect: 'none', fontWeight: 600 }}>
                                                     <input
@@ -435,7 +449,21 @@ export default function AssignMovementModal({
                                                 <select
                                                     required
                                                     value={assignFormData.cuenta_contraparte_id || ''}
-                                                    onChange={e => setAssignFormData(prev => ({ ...prev, cuenta_contraparte_id: e.target.value }))}
+                                                    onChange={e => {
+                                                        const nextCpId = e.target.value;
+                                                        setAssignFormData(prev => {
+                                                            const matchesMirrorAcc = Boolean(
+                                                                mirrorDet?.tipo === 'ESPEJO_OTRA_CUENTA' &&
+                                                                mirrorDet?.cuenta_contraparte_id &&
+                                                                String(nextCpId) === String(mirrorDet.cuenta_contraparte_id)
+                                                            );
+                                                            return {
+                                                                ...prev,
+                                                                cuenta_contraparte_id: nextCpId,
+                                                                usar_espejo_existente: matchesMirrorAcc ? prev.usar_espejo_existente : false
+                                                            };
+                                                        });
+                                                    }}
                                                     style={{ width: '100%', height: '36px', fontSize: '0.825rem' }}
                                                 >
                                                     <option value="">
@@ -637,82 +665,132 @@ export default function AssignMovementModal({
                     </form>
                 )}
 
-                {assignTab === 'VINCULAR' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                        <div style={{ position: 'relative' }}>
-                            <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                            <input
-                                type="text"
-                                placeholder="Filtrar pendientes por documento, concepto o monto..."
-                                value={linkSearchTerm}
-                                onChange={e => setLinkSearchTerm(e.target.value)}
-                                style={{ width: '100%', height: '36px', paddingLeft: '30px', fontSize: '0.825rem' }}
-                            />
-                        </div>
+                {assignTab === 'VINCULAR' && (() => {
+                    const targetMonto = Number(assignFormData.monto || 0);
+                    const targetDir = String(assignFormData.tipo || 'CARGO').toUpperCase();
+                    const hasAnyCompatiblePending = filteredPendientesForLink.some(p => {
+                        const esCargo = p.origen_tipo === 'CK' || Number(p.cargo || 0) > 0;
+                        const pDir = esCargo ? 'CARGO' : 'ABONO';
+                        const pMonto = Number(p.monto_display || p.monto || 0);
+                        return pDir === targetDir && Math.abs(pMonto - targetMonto) < 0.01;
+                    });
+                    return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                            <div style={{ position: 'relative' }}>
+                                <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+                                <input
+                                    type="text"
+                                    placeholder="Filtrar pendientes por documento, concepto o monto..."
+                                    value={linkSearchTerm}
+                                    onChange={e => setLinkSearchTerm(e.target.value)}
+                                    style={{ width: '100%', height: '36px', paddingLeft: '30px', fontSize: '0.825rem' }}
+                                />
+                            </div>
 
-                        <div className="table-responsive" style={{ maxHeight: '280px', overflowY: 'auto' }}>
-                            <table style={{ minWidth: '800px', width: '100%', fontSize: '0.8rem' }}>
-                                <thead>
-                                    <tr style={{ borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                                        <th style={{ padding: '0.45rem 0.5rem' }}>FECHA</th>
-                                        <th style={{ padding: '0.45rem 0.5rem' }}>TIPO</th>
-                                        <th style={{ padding: '0.45rem 0.5rem' }}>DOC</th>
-                                        <th style={{ padding: '0.45rem 0.5rem' }}>CONCEPTO</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>MONTO</th>
-                                        <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>ACCIÓN</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredPendientesForLink.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                                                No se encontraron documentos pendientes para vincular.
-                                            </td>
+                            {!hasAnyCompatiblePending && (
+                                <div style={{
+                                    padding: '0.55rem 0.75rem',
+                                    borderRadius: 'var(--border-radius)',
+                                    background: 'rgba(245, 158, 11, 0.12)',
+                                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    alignItems: 'center',
+                                    flexWrap: 'wrap',
+                                    gap: '0.5rem',
+                                    fontSize: '0.76rem',
+                                    color: '#fbbf24'
+                                }}>
+                                    <span>
+                                        No hay pendientes con el mismo monto (<strong>${formatMoney(targetMonto)}</strong>) y dirección (<strong>{targetDir}</strong>). Solo se permite vincular coincidencias exactas.
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setAssignTab('CREAR')}
+                                        className="btn-primary"
+                                        style={{ height: '28px', padding: '0 0.7rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                    >
+                                        <Plus size={13} /> Crear Nuevo Movimiento
+                                    </button>
+                                </div>
+                            )}
+
+                            <div className="table-responsive" style={{ maxHeight: '280px', overflowY: 'auto' }}>
+                                <table style={{ minWidth: '800px', width: '100%', fontSize: '0.8rem' }}>
+                                    <thead>
+                                        <tr style={{ borderBottom: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                                            <th style={{ padding: '0.45rem 0.5rem' }}>FECHA</th>
+                                            <th style={{ padding: '0.45rem 0.5rem' }}>TIPO</th>
+                                            <th style={{ padding: '0.45rem 0.5rem' }}>DOC</th>
+                                            <th style={{ padding: '0.45rem 0.5rem' }}>CONCEPTO</th>
+                                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>MONTO</th>
+                                            <th style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>ACCIÓN</th>
                                         </tr>
-                                    ) : (
-                                        filteredPendientesForLink.map((p, idx) => {
-                                            const matchesMonto = Math.abs(Number(p.monto_display || p.monto) - Number(assignFormData.monto)) < 0.01;
-                                            const matchesDoc = assignFormData.documento && String(p.documento || '').trim() === String(assignFormData.documento || '').trim();
-                                            const isHighlighted = matchesMonto || matchesDoc;
-                                            const esCargo = p.origen_tipo === 'CK' || Number(p.cargo || 0) > 0;
+                                    </thead>
+                                    <tbody>
+                                        {filteredPendientesForLink.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                                                    No se encontraron documentos pendientes para vincular.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            filteredPendientesForLink.map((p, idx) => {
+                                                const esCargo = p.origen_tipo === 'CK' || Number(p.cargo || 0) > 0;
+                                                const pDir = esCargo ? 'CARGO' : 'ABONO';
+                                                const matchesDir = pDir === targetDir;
+                                                const matchesMonto = Math.abs(Number(p.monto_display || p.monto || 0) - targetMonto) < 0.01;
+                                                const canLink = matchesDir && matchesMonto;
 
-                                            return (
-                                                <tr
-                                                    key={p.key || idx}
-                                                    style={{
-                                                        borderBottom: '1px solid rgba(255,255,255,0.05)',
-                                                        background: isHighlighted ? 'rgba(16, 185, 129, 0.1)' : 'transparent'
-                                                    }}
-                                                >
-                                                    <td style={{ padding: '0.45rem 0.5rem' }}>{p.fecha_display}</td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>{renderTipoBadge(p.tipo)}</td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: 'bold' }}>{p.documento || '-'}</td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.concepto}>
-                                                        {p.concepto}
-                                                    </td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 'bold', color: esCargo ? '#ef4444' : '#10b981' }}>
-                                                        ${formatMoney(p.monto_display || p.monto)}
-                                                    </td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                                                        <button
-                                                            type="button"
-                                                            disabled={submitting}
-                                                            onClick={() => onLinkPending(p)}
-                                                            className="btn-primary"
-                                                            style={{ padding: '3px 8px', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '3px', background: '#10b981' }}
-                                                        >
-                                                            <Check size={13} /> Vincular
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })
-                                    )}
-                                </tbody>
-                            </table>
+                                                return (
+                                                    <tr
+                                                        key={p.key || idx}
+                                                        style={{
+                                                            borderBottom: '1px solid rgba(255,255,255,0.05)',
+                                                            background: canLink ? 'rgba(16, 185, 129, 0.1)' : 'transparent',
+                                                            opacity: canLink ? 1 : 0.65
+                                                        }}
+                                                    >
+                                                        <td style={{ padding: '0.45rem 0.5rem' }}>{p.fecha_display}</td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>{renderTipoBadge(p.tipo)}</td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: 'bold' }}>{p.documento || '-'}</td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.concepto}>
+                                                            {p.concepto}
+                                                        </td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 'bold', color: esCargo ? '#ef4444' : '#10b981' }}>
+                                                            ${formatMoney(p.monto_display || p.monto)}
+                                                        </td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
+                                                            <button
+                                                                type="button"
+                                                                disabled={submitting || !canLink}
+                                                                onClick={() => onLinkPending(p)}
+                                                                className={canLink ? 'btn-primary' : 'btn-secondary'}
+                                                                title={canLink ? 'Vincular y conciliar este pendiente' : (!matchesMonto ? 'Solo se permite vincular pendientes del mismo monto exacto' : 'Solo se permite vincular pendientes con la misma dirección (CARGO/ABONO)')}
+                                                                style={{
+                                                                    padding: '3px 8px',
+                                                                    fontSize: '0.72rem',
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    gap: '3px',
+                                                                    background: canLink ? '#10b981' : undefined,
+                                                                    opacity: canLink ? 1 : 0.55,
+                                                                    cursor: canLink ? 'pointer' : 'not-allowed'
+                                                                }}
+                                                            >
+                                                                {canLink ? <><Check size={13} /> Vincular</> : (!matchesMonto ? 'Monto distinto' : 'Dir. opuesta')}
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
-                    </div>
-                )}
+                    );
+                })()}
             </div>
         </Modal>
     );

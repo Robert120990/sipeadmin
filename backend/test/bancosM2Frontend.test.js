@@ -367,10 +367,12 @@ describe('M2 Frontend — Contratos ConciliacionBancaria.jsx (M2C) y Regresión 
         const routeSrc = fs.readFileSync(path.resolve(__dirname, '../routes/conciliacion.js'), 'utf8');
 
         assert.match(concSrc, /\bUndo2\b/);
-        assert.match(concSrc, /handleDeletePendingMovement/);
+        assert.match(concSrc, /handleDeleteMovement/);
         assert.match(concSrc, /can_delete_movimiento/);
         assert.match(concSrc, /if\s*\(permFlags\.can_edit_monto\)\s*\{\s*payload\.monto\s*=\s*editFormData\.monto;/);
-        assert.match(concSrc, /title="Eliminar movimiento pendiente"/);
+        assert.match(concSrc, /Eliminar movimiento pendiente/);
+        assert.match(concSrc, /Eliminar transferencia interna en ambas cuentas/);
+        assert.match(concSrc, /Desconciliar y eliminar movimiento directamente/);
         assert.match(routeSrc, /can_delete_movimiento:\s*canDeleteMovimientoConciliacion\(req\.user\)/);
         assert.match(dbSrc, /LOWER\(r\.name\)\s*=\s*'asistente'/);
         assert.match(dbSrc, /edit_monto_conciliacion/);

@@ -6,6 +6,7 @@ const router = express.Router();
 const { getDb, withTransaction } = require('../db');
 const { authenticateToken, requirePermission } = require('../middleware/auth');
 const { sendSafeError } = require('../utils/errorHandler');
+const { canManageConciliacion, findActiveCruceForDocument } = require('./conciliacion/conciliacionShared');
 const { formatDateYMD, formatDisplayDMY, getElSalvadorTodayYMD } = require('../utils/dateSv');
 const { signUploadUrl } = require('../utils/uploadSigner');
 const { parseReceiptDataUrl, matchExtractedReceiptToCatalog } = require('../services/recordatoriosPagosService');
@@ -3473,6 +3474,10 @@ router.delete('/transferencias/:transferGroupId', authenticateToken, requirePerm
         return res.status(400).json({ message: 'Código de transferencia inválido.' });
     }
     const motivo = String(req.body?.motivo || req.query?.motivo || 'Eliminación de transferencia interna solicitada por usuario').trim().slice(0, 255);
+    const desconciliarYEliminar = Boolean(
+        req.body?.desconciliar_y_eliminar === true ||
+        String(req.query?.desconciliar_y_eliminar || '').toLowerCase() === 'true'
+    );
 
     try {
         const txResult = await withTransaction(async (conn) => {
@@ -3484,12 +3489,23 @@ router.delete('/transferencias/:transferGroupId', authenticateToken, requirePerm
                 return { errorStatus: 404, errorBody: { message: 'Transferencia interna no encontrada o ya eliminada.' } };
             }
 
+            let anyReconciled = false;
             for (const leg of legs) {
                 if (leg.es_contabilizado) {
                     return { errorStatus: 409, errorBody: { message: `No se puede eliminar la transferencia ${rawGroupId}: una de las cuentas ya está contabilizada.` } };
                 }
                 if (leg.fecha_aplicado) {
-                    return { errorStatus: 409, errorBody: { message: `No se puede eliminar la transferencia ${rawGroupId}: ya se encuentra conciliada. Desconcilie primero en Conciliación Bancaria.` } };
+                    anyReconciled = true;
+                    if (!desconciliarYEliminar) {
+                        return { errorStatus: 409, errorBody: { message: `No se puede eliminar la transferencia ${rawGroupId}: ya se encuentra conciliada. Desconcilie primero en Conciliación Bancaria.` } };
+                    }
+                    if (!canManageConciliacion(req.user)) {
+                        return { errorStatus: 403, errorBody: { message: 'No tienes permiso para desconciliar y eliminar transferencias conciliadas.' } };
+                    }
+                    const activeCruceId = await findActiveCruceForDocument(conn, leg.cuenta_bancaria_id, 'MOV', leg.id);
+                    if (activeCruceId) {
+                        return { errorStatus: 409, errorBody: { message: `La transferencia ${rawGroupId} pertenece al Cruce Agrupado #${activeCruceId}. Desconcilie el cruce primero desde la pestaña Cruces.` } };
+                    }
                 }
                 const lockCheck = await isDateInClosedPeriod(conn, leg.cuenta_bancaria_id, [leg.fecha, leg.fecha_aplicado]);
                 if (lockCheck.closed) {
@@ -3515,10 +3531,17 @@ router.delete('/transferencias/:transferGroupId', authenticateToken, requirePerm
                 } catch (_) { /* tabla opcional */ }
             }
 
-            await conn.query(
-                'UPDATE movimientos_bancarios SET deleted_at = NOW(), deleted_by = ?, motivo_eliminacion = ?, version = version + 1 WHERE transfer_group_id = ? AND deleted_at IS NULL',
-                [req.user?.id || null, motivo, rawGroupId]
-            );
+            if (anyReconciled) {
+                await conn.query(
+                    'UPDATE movimientos_bancarios SET fecha_aplicado = NULL, conciliado_by = NULL, conciliado_at = NULL, deleted_at = NOW(), deleted_by = ?, motivo_eliminacion = ?, version = version + 1 WHERE transfer_group_id = ? AND deleted_at IS NULL',
+                    [req.user?.id || null, motivo, rawGroupId]
+                );
+            } else {
+                await conn.query(
+                    'UPDATE movimientos_bancarios SET deleted_at = NOW(), deleted_by = ?, motivo_eliminacion = ?, version = version + 1 WHERE transfer_group_id = ? AND deleted_at IS NULL',
+                    [req.user?.id || null, motivo, rawGroupId]
+                );
+            }
 
             const affectedAccounts = [...new Set(legs.map(l => Number(l.cuenta_bancaria_id)).filter(Boolean))];
             for (const leg of legs) {
@@ -3526,7 +3549,7 @@ router.delete('/transferencias/:transferGroupId', authenticateToken, requirePerm
                     cuentaBancariaId: leg.cuenta_bancaria_id,
                     entidad: 'movimientos_bancarios',
                     entidadId: leg.id,
-                    accion: 'SOFT_DELETE_TRANSFER',
+                    accion: anyReconciled ? 'UNRECONCILE_AND_SOFT_DELETE_TRANSFER' : 'SOFT_DELETE_TRANSFER',
                     user: req.user,
                     ipAddress: req.ip,
                     motivo,
@@ -3534,6 +3557,7 @@ router.delete('/transferencias/:transferGroupId', authenticateToken, requirePerm
                         id: leg.id,
                         transfer_group_id: rawGroupId,
                         fecha: toDBDate(leg.fecha),
+                        fecha_aplicado: leg.fecha_aplicado ? toDBDate(leg.fecha_aplicado) : null,
                         documento: leg.documento,
                         monto: Number(leg.monto),
                         cargo: Number(leg.cargo),
@@ -3542,7 +3566,7 @@ router.delete('/transferencias/:transferGroupId', authenticateToken, requirePerm
                 });
             }
 
-            return { affectedAccounts, transferGroupId: rawGroupId };
+            return { affectedAccounts, transferGroupId: rawGroupId, anyReconciled };
         });
 
         if (txResult.errorStatus) {
@@ -3555,7 +3579,9 @@ router.delete('/transferencias/:transferGroupId', authenticateToken, requirePerm
         }
 
         res.json({
-            message: `Transferencia interna ${rawGroupId} eliminada exitosamente en ambas cuentas.`,
+            message: txResult.anyReconciled
+                ? `Transferencia interna ${rawGroupId} desconciliada y eliminada exitosamente en ambas cuentas.`
+                : `Transferencia interna ${rawGroupId} eliminada exitosamente en ambas cuentas.`,
             transfer_group_id: rawGroupId
         });
     } catch (error) {
@@ -3965,6 +3991,10 @@ router.delete('/movimientos/:id', authenticateToken, requirePermission(movimient
         return res.status(400).json({ message: 'ID de movimiento inválido.' });
     }
     const motivo = String(req.body?.motivo || req.query?.motivo || 'Eliminación solicitada por usuario').trim().slice(0, 255);
+    const desconciliarYEliminar = Boolean(
+        req.body?.desconciliar_y_eliminar === true ||
+        String(req.query?.desconciliar_y_eliminar || '').toLowerCase() === 'true'
+    );
 
     try {
         const txResult = await withTransaction(async (conn) => {
@@ -3984,8 +4014,18 @@ router.delete('/movimientos/:id', authenticateToken, requirePermission(movimient
             if (existing.es_contabilizado) {
                 return { errorStatus: 409, errorBody: { message: 'No se puede eliminar un movimiento contabilizado.' } };
             }
-            if (existing.fecha_aplicado) {
-                return { errorStatus: 409, errorBody: { message: 'No se puede eliminar un movimiento conciliado. Desconcilie primero en Conciliación Bancaria.' } };
+            const wasReconciled = Boolean(existing.fecha_aplicado);
+            if (wasReconciled) {
+                if (!desconciliarYEliminar) {
+                    return { errorStatus: 409, errorBody: { message: 'No se puede eliminar un movimiento conciliado. Desconcilie primero en Conciliación Bancaria.' } };
+                }
+                if (!canManageConciliacion(req.user)) {
+                    return { errorStatus: 403, errorBody: { message: 'No tienes permiso para desconciliar y eliminar movimientos conciliados.' } };
+                }
+                const activeCruceId = await findActiveCruceForDocument(conn, existing.cuenta_bancaria_id, 'MOV', id);
+                if (activeCruceId) {
+                    return { errorStatus: 409, errorBody: { message: `Este movimiento pertenece al Cruce Agrupado #${activeCruceId}. Desconcilie el cruce primero desde la pestaña Cruces.` } };
+                }
             }
 
             const lockCheck = await isDateInClosedPeriod(conn, existing.cuenta_bancaria_id, [existing.fecha, existing.fecha_aplicado]);
@@ -4015,22 +4055,30 @@ router.delete('/movimientos/:id', authenticateToken, requirePermission(movimient
                 }
             } catch (_) { /* tabla opcional */ }
 
-            await conn.query(
-                'UPDATE movimientos_bancarios SET deleted_at = NOW(), deleted_by = ?, motivo_eliminacion = ?, version = version + 1 WHERE id = ?',
-                [req.user?.id || null, motivo, id]
-            );
+            if (wasReconciled) {
+                await conn.query(
+                    'UPDATE movimientos_bancarios SET fecha_aplicado = NULL, conciliado_by = NULL, conciliado_at = NULL, deleted_at = NOW(), deleted_by = ?, motivo_eliminacion = ?, version = version + 1 WHERE id = ?',
+                    [req.user?.id || null, motivo, id]
+                );
+            } else {
+                await conn.query(
+                    'UPDATE movimientos_bancarios SET deleted_at = NOW(), deleted_by = ?, motivo_eliminacion = ?, version = version + 1 WHERE id = ?',
+                    [req.user?.id || null, motivo, id]
+                );
+            }
 
             await recordBankAudit(conn, {
                 cuentaBancariaId: existing.cuenta_bancaria_id,
                 entidad: 'movimientos_bancarios',
                 entidadId: id,
-                accion: 'SOFT_DELETE',
+                accion: wasReconciled ? 'UNRECONCILE_AND_SOFT_DELETE' : 'SOFT_DELETE',
                 user: req.user,
                 ipAddress: req.ip,
                 motivo,
                 before: {
                     id: existing.id,
                     fecha: toDBDate(existing.fecha),
+                    fecha_aplicado: existing.fecha_aplicado ? toDBDate(existing.fecha_aplicado) : null,
                     documento: existing.documento,
                     concepto: existing.concepto,
                     monto: Number(existing.monto),
@@ -4040,7 +4088,7 @@ router.delete('/movimientos/:id', authenticateToken, requirePermission(movimient
                 }
             });
 
-            return { cuentaBancariaId: existing.cuenta_bancaria_id };
+            return { cuentaBancariaId: existing.cuenta_bancaria_id, wasReconciled };
         });
 
         if (txResult.errorStatus) {
@@ -4050,7 +4098,11 @@ router.delete('/movimientos/:id', authenticateToken, requirePermission(movimient
         emitBankUpdate(req.io, 'movimientos_updated', { cuenta_bancaria_id: txResult.cuentaBancariaId, id });
         emitBankUpdate(req.io, 'conciliacion_updated', { cuenta_bancaria_id: txResult.cuentaBancariaId, id });
 
-        res.json({ message: 'Movimiento eliminado exitosamente (respaldado en auditoría)' });
+        res.json({
+            message: txResult.wasReconciled
+                ? 'Movimiento desconciliado y eliminado exitosamente (respaldado en auditoría)'
+                : 'Movimiento eliminado exitosamente (respaldado en auditoría)'
+        });
     } catch (error) {
         sendSafeError(res, error, 'Error al eliminar movimiento');
     }

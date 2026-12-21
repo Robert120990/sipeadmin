@@ -631,11 +631,23 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
                      LIMIT 300`,
                     [cuentaId, dateWindowMin, dateWindowMax]
                 ));
+                let otrasCuentasCatalog = [];
+                try {
+                    const [accRows] = await withRetry(() => db.query(
+                        'SELECT id, numero FROM cuentas_bancarias WHERE activa = 1 AND id != ?',
+                        [cuentaId]
+                    ));
+                    otrasCuentasCatalog = accRows || [];
+                } catch (_) {
+                    otrasCuentasCatalog = [];
+                }
                 sugerenciasEspejo = findMirrorTransferSuggestions({
                     cuentaId,
                     cuentaEmpresaId: cuenta.empresa_id,
+                    cuentaNumero: cuenta.numero,
                     localMovs: unlinkedLocalMovs,
-                    otherMovs: otherUnlinkedRows || []
+                    otherMovs: otherUnlinkedRows || [],
+                    otrasCuentasInternas: otrasCuentasCatalog
                 });
             }
         } catch (_) {
@@ -660,6 +672,7 @@ router.get('/data', authenticateToken, requirePermission(conciliacionViewPerms),
                     fecha_aplicado_ymd: r.fecha_aplicado_ymd,
                     fecha_aplicado_display: r.fecha_aplicado_display,
                     conciliado: localConc,
+                    es_contabilizado: Boolean(r.es_contabilizado),
                     documento: r.documento || '',
                     concepto: r.concepto || '',
                     direccion: Number(r.cargo || 0) > 0 ? 'CARGO' : 'ABONO',
@@ -1070,6 +1083,7 @@ router.post('/parse-extracto', express.json({ limit: '20mb' }), authenticateToke
             tiposRemesas: ctx.tiposRemesas,
             allTiposRemesas: ctx.allTiposRemesas,
             cuentaId,
+            cuentaNumero: ctx.cuenta.numero,
             empresaId: ctx.cuenta.empresa_id,
             bancoCodigo: ctx.cuenta.banco_codigo,
             otrasCuentasInternas: ctx.otrasCuentasInternas,
@@ -1095,6 +1109,7 @@ router.post('/parse-extracto', express.json({ limit: '20mb' }), authenticateToke
                     tiposRemesas: ctx.tiposRemesas,
                     allTiposRemesas: ctx.allTiposRemesas,
                     cuentaId,
+                    cuentaNumero: ctx.cuenta.numero,
                     empresaId: ctx.cuenta.empresa_id,
                     bancoCodigo: ctx.cuenta.banco_codigo,
                     otrasCuentasInternas: ctx.otrasCuentasInternas,
@@ -1172,6 +1187,7 @@ async function handleParseMultimodalStatement(req, res) {
             tiposRemesas: ctx.tiposRemesas,
             allTiposRemesas: ctx.allTiposRemesas,
             cuentaId,
+            cuentaNumero: ctx.cuenta.numero,
             empresaId: ctx.cuenta.empresa_id,
             bancoCodigo: ctx.cuenta.banco_codigo,
             otrasCuentasInternas: ctx.otrasCuentasInternas,

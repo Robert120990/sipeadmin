@@ -2395,6 +2395,83 @@ function extractAccountDigits(val) {
     return String(val || '').replace(/\D+/g, '');
 }
 
+function extractAccountMentionTokensLocal(textUpper) {
+    const upper = String(textUpper || '').toUpperCase();
+    const pairTokens = new Set();
+    const hashTokens = new Set();
+    const pairMatches = [...upper.matchAll(/(?:^|\b(?:DE|DESDE)\s+|#|\b)(\d{4})\s*(?:A|PARA|HACIA|->|\/)\s*#?(\d{4})\b/g)];
+    for (const pm of pairMatches) {
+        pairTokens.add(pm[1]);
+        pairTokens.add(pm[2]);
+    }
+    const hashMatches = [...upper.matchAll(/#(\d{4})\b/g)];
+    for (const hm of hashMatches) {
+        hashTokens.add(hm[1]);
+    }
+    return { pairTokens, hashTokens, allTokens: new Set([...pairTokens, ...hashTokens]) };
+}
+
+function resolveExplicitCounterpartAccountIds(textUpper, otrasCuentasInternas = [], cuentaId = null, uniqueLast6Map = null) {
+    const ids = new Set();
+    if (!Array.isArray(otrasCuentasInternas) || otrasCuentasInternas.length === 0) return ids;
+    const upper = String(textUpper || '').toUpperCase();
+    const descDigits = extractAccountDigits(upper);
+    const hasTransferKw = INTERNAL_TRANSFER_KEYWORD_RE.test(upper) || /\bACH\b/i.test(upper);
+
+    const last6Map = uniqueLast6Map || (() => {
+        const counts = new Map();
+        for (const c of otrasCuentasInternas) {
+            const d = extractAccountDigits(c.numero);
+            if (d.length >= 6) {
+                const l6 = d.slice(-6);
+                counts.set(l6, (counts.get(l6) || 0) + 1);
+            }
+        }
+        return counts;
+    })();
+
+    const last4EntriesMap = new Map();
+    for (const c of otrasCuentasInternas) {
+        if (cuentaId && Number(c.id) === Number(cuentaId)) continue;
+        const d = extractAccountDigits(c.numero);
+        if (d.length >= 4) {
+            const l4 = d.slice(-4);
+            if (!last4EntriesMap.has(l4)) last4EntriesMap.set(l4, []);
+            last4EntriesMap.get(l4).push(c);
+        }
+    }
+
+    for (const c of otrasCuentasInternas) {
+        if (cuentaId && Number(c.id) === Number(cuentaId)) continue;
+        const cDigits = extractAccountDigits(c.numero);
+        if (cDigits.length < 6) continue;
+        const fullMatch = descDigits.includes(cDigits);
+        const last6 = cDigits.slice(-6);
+        const uniqueLast6Match = !fullMatch && hasTransferKw && last6Map.get(last6) === 1 && descDigits.includes(last6);
+        if (fullMatch || uniqueLast6Match) {
+            ids.add(Number(c.id));
+        }
+    }
+
+    const { pairTokens, hashTokens } = extractAccountMentionTokensLocal(upper);
+    for (const tok of pairTokens) {
+        const hits = last4EntriesMap.get(tok) || [];
+        if (hits.length === 1) {
+            ids.add(Number(hits[0].id));
+        }
+    }
+    if (hasTransferKw) {
+        for (const tok of hashTokens) {
+            const hits = last4EntriesMap.get(tok) || [];
+            if (hits.length === 1) {
+                ids.add(Number(hits[0].id));
+            }
+        }
+    }
+
+    return ids;
+}
+
 /**
  * Identifica si una fila de extracto bancario corresponde a una transferencia interna:
  * 1) Ya vinculada en libros (`VINCULADA`)
@@ -2405,6 +2482,7 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
     if (!tx) return null;
     const {
         cuentaId = null,
+        cuentaNumero = null,
         empresaId = null,
         otrasCuentasInternas = [],
         movimientosOtrasCuentas = [],
@@ -2429,9 +2507,12 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
     const txYmd = tx.fecha_ymd || parseBankDate(tx.fecha)?.ymd || null;
     const descDigits = extractAccountDigits(txDescUpper);
     const hasTransferKw = INTERNAL_TRANSFER_KEYWORD_RE.test(txDescUpper) || /\bACH\b/i.test(txDescUpper);
+    const curDigits = extractAccountDigits(cuentaNumero);
+    const curLast4 = curDigits.length >= 4 ? curDigits.slice(-4) : null;
+    const isUnmatchedOrDiffAlert = !tx.match || tx.matchType === 'ALERTA_DIFERENCIA_MONTO';
 
     // 1. Fila cuyo cruce en libros ya tiene transfer_group_id
-    if (tx.match && tx.match.origen_tipo === 'MOV' && tx.match.transfer_group_id) {
+    if (tx.match && tx.matchType !== 'ALERTA_DIFERENCIA_MONTO' && tx.match.origen_tipo === 'MOV' && tx.match.transfer_group_id) {
         const gid = tx.match.transfer_group_id;
         const cp = getCounterpartByGroup(gid);
         return {
@@ -2456,15 +2537,22 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
         };
     }
 
-    // 2. Fila sin cruce: buscar movimiento espejo en otra cuenta interna (dirección opuesta + mismo monto + ±5 días)
-    if (!tx.match && Array.isArray(movimientosOtrasCuentas) && movimientosOtrasCuentas.length > 0 && txMonto > 0) {
+    // 2. Fila sin cruce: buscar movimiento espejo libre en otra cuenta interna (dirección opuesta + mismo monto + ±5 días)
+    if (isUnmatchedOrDiffAlert && Array.isArray(movimientosOtrasCuentas) && movimientosOtrasCuentas.length > 0 && txMonto > 0) {
         const oppositeDir = txDir === 'CARGO' ? 'ABONO' : 'CARGO';
+        const explicitTxTargetIds = resolveExplicitCounterpartAccountIds(txDescUpper, otrasCuentasInternas, cuentaId, uniqueLast6Map);
+        const knownLast4Set = new Set();
+        for (const c of (otrasCuentasInternas || [])) {
+            const d = extractAccountDigits(c.numero);
+            if (d.length >= 4) knownLast4Set.add(d.slice(-4));
+        }
         const candidates = [];
 
         for (const m of movimientosOtrasCuentas) {
             if (!m || usedMirrorIds.has(Number(m.id))) continue;
             if (cuentaId && Number(m.cuenta_bancaria_id) === Number(cuentaId)) continue;
             if (m.paired_with_current_account) continue;
+            if (m.transfer_group_id && String(m.transfer_group_id).trim() !== '') continue;
 
             const mDir = getNormalizedPendingDir(m);
             if (mDir !== oppositeDir) continue;
@@ -2476,6 +2564,24 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
             const diffDays = txYmd && mYmd ? getYmdDaysDiff(txYmd, mYmd) : 999;
             if (diffDays > 5) continue;
 
+            // Si el texto del extracto nombra explícitamente otra cuenta interna distinta, descartar este candidato
+            if (explicitTxTargetIds.size > 0 && !explicitTxTargetIds.has(Number(m.cuenta_bancaria_id))) {
+                continue;
+            }
+
+            const cpAccDigits = extractAccountDigits(m.numero_cuenta);
+            const cpLast4 = cpAccDigits.length >= 4 ? cpAccDigits.slice(-4) : null;
+            const mConceptoUpper = String(m.concepto || '').toUpperCase();
+
+            // Si el concepto del candidato nombra explícitamente otra cuenta interna y ninguna coincide con la cuenta actual, descartar
+            if (curLast4) {
+                const mMentions = extractAccountMentionTokensLocal(mConceptoUpper);
+                const mOtherKnownTokens = [...mMentions.allTokens].filter(tok => tok !== cpLast4 && knownLast4Set.has(tok));
+                if (mOtherKnownTokens.length > 0 && !mMentions.allTokens.has(curLast4)) {
+                    continue;
+                }
+            }
+
             let score = 0;
             const reasons = [];
             const mDoc = normDoc(m.documento);
@@ -2483,18 +2589,12 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
                 score += 50;
                 reasons.push(`misma referencia #${m.documento}`);
             }
-            if (m.transfer_group_id && txDescUpper.includes(String(m.transfer_group_id).toUpperCase())) {
-                score += 50;
-                reasons.push(`correlativo ${m.transfer_group_id}`);
-            }
 
-            const cpAccDigits = extractAccountDigits(m.numero_cuenta);
             if (cpAccDigits.length >= 6 && descDigits.includes(cpAccDigits)) {
                 score += 35;
                 reasons.push(`mención de cuenta #${m.numero_cuenta}`);
             }
 
-            const mConceptoUpper = String(m.concepto || '').toUpperCase();
             if (hasTransferKw || INTERNAL_TRANSFER_KEYWORD_RE.test(mConceptoUpper)) {
                 score += 20;
                 reasons.push('descripción de transferencia');
@@ -2509,7 +2609,7 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
             }
 
             if (score >= 15) {
-                candidates.push({ m, score, diffDays, reasons });
+                candidates.push({ m, mMonto, score, diffDays, reasons });
             }
         }
 
@@ -2531,6 +2631,7 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
                 cuenta_nombre: m.cuenta_nombre || '',
                 intercompany: Boolean(empresaId && m.empresa_id && Number(m.empresa_id) !== Number(empresaId)),
                 movimiento_espejo_id: Number(m.id),
+                movimiento_espejo_monto: best.mMonto,
                 movimiento_espejo_documento: m.documento || '',
                 movimiento_espejo_fecha: parseBankDate(m.fecha)?.display || null,
                 movimiento_espejo_fecha_ymd: getNormalizedPendingDateYMD(m),
@@ -2542,7 +2643,7 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
     }
 
     // 3. Sin cruce ni espejo: detectar si la descripción menciona otra cuenta bancaria interna
-    if (!tx.match && Array.isArray(otrasCuentasInternas) && otrasCuentasInternas.length > 0 && descDigits.length >= 4) {
+    if (isUnmatchedOrDiffAlert && Array.isArray(otrasCuentasInternas) && otrasCuentasInternas.length > 0 && descDigits.length >= 4) {
         const last6Map = uniqueLast6Map || (() => {
             const counts = new Map();
             for (const c of otrasCuentasInternas) {
@@ -2635,6 +2736,7 @@ function runDeterministicMatchingAndEnrichment({
     tiposRemesas = [],
     allTiposRemesas = [],
     cuentaId = null,
+    cuentaNumero = null,
     empresaId = null,
     bancoCodigo = null,
     otrasCuentasInternas = [],
@@ -2795,6 +2897,7 @@ function runDeterministicMatchingAndEnrichment({
     const enriched = rulesResult.transacciones.map((tx) => {
         const transferDetection = detectInternalTransferForStatementRow(tx, {
             cuentaId,
+            cuentaNumero,
             empresaId,
             otrasCuentasInternas,
             movimientosOtrasCuentas,
@@ -2912,6 +3015,7 @@ async function extractBankStatementWithGemini({
     tiposRemesas = [],
     allTiposRemesas = [],
     cuentaId = null,
+    cuentaNumero = null,
     empresaId = null,
     bancoCodigo = null,
     otrasCuentasInternas = [],
@@ -3123,6 +3227,7 @@ async function extractBankStatementWithGemini({
         tiposRemesas,
         allTiposRemesas,
         cuentaId,
+        cuentaNumero,
         empresaId,
         bancoCodigo,
         otrasCuentasInternas,
@@ -3153,6 +3258,7 @@ function parseAndMatchBankStatement({
     tiposRemesas = [],
     allTiposRemesas = [],
     cuentaId = null,
+    cuentaNumero = null,
     empresaId = null,
     bancoCodigo = null,
     otrasCuentasInternas = [],
@@ -3431,6 +3537,7 @@ function parseAndMatchBankStatement({
         tiposRemesas,
         allTiposRemesas,
         cuentaId,
+        cuentaNumero,
         empresaId,
         bancoCodigo,
         otrasCuentasInternas,

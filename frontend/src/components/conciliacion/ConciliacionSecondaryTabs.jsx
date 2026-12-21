@@ -1,5 +1,5 @@
 import React from 'react';
-import { Paperclip, X, Sparkles, Link2, ArrowRightLeft, Plus, Lock, Unlink } from 'lucide-react';
+import { Paperclip, X, Sparkles, Link2, ArrowRightLeft, Plus, Lock, Unlink, Trash2 } from 'lucide-react';
 
 export default function ConciliacionSecondaryTabs({
     activeTab,
@@ -11,11 +11,13 @@ export default function ConciliacionSecondaryTabs({
     resumen,
     submitting,
     canManageConciliacion = true,
+    canDeleteMovimiento = false,
     onOpenReceiptLightbox,
     onVincularControlPago,
     onVincularEspejoExistente,
     onConciliarSingle,
     onDesconciliarCruce,
+    onDeleteTransferencia,
     onNavigateNuevaTransferencia,
     onNavigateVerContraparte,
     formatMoney,
@@ -241,7 +243,23 @@ export default function ConciliacionSecondaryTabs({
                                         No hay transferencias internas vinculadas en el rango seleccionado.
                                     </td>
                                 </tr>
-                            ) : filteredTransferenciasVinculadas.map(t => (
+                            ) : filteredTransferenciasVinculadas.map(t => {
+                                const isClosedTr = Boolean(
+                                    resumen.periodo_cerrado_hasta && (
+                                        (t.fecha_ymd && t.fecha_ymd <= resumen.periodo_cerrado_hasta) ||
+                                        (t.fecha_aplicado_ymd && t.fecha_aplicado_ymd <= resumen.periodo_cerrado_hasta)
+                                    )
+                                );
+                                const needsConcPerm = Boolean(t.conciliado || t.transfer_contraparte?.conciliado);
+                                const canDeleteTr = Boolean(
+                                    canDeleteMovimiento &&
+                                    (!needsConcPerm || canManageConciliacion) &&
+                                    !t.es_contabilizado &&
+                                    !t.transfer_contraparte?.es_contabilizado &&
+                                    !isClosedTr &&
+                                    onDeleteTransferencia
+                                );
+                                return (
                                 <tr key={`${t.transfer_group_id}-${t.id}`} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
                                     <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: 700 }}>
                                         <div>{t.transfer_group_id}</div>
@@ -331,10 +349,23 @@ export default function ConciliacionSecondaryTabs({
                                                     Ver Contraparte
                                                 </button>
                                             )}
+                                            {canDeleteTr && (
+                                                <button
+                                                    type="button"
+                                                    disabled={submitting}
+                                                    onClick={() => onDeleteTransferencia({ ...t, es_transferencia_interna: true, origen_tipo: 'MOV' })}
+                                                    className="icon-btn"
+                                                    title={needsConcPerm ? `Desconciliar y eliminar transferencia ${t.transfer_group_id} en ambas cuentas` : `Eliminar transferencia ${t.transfer_group_id} en ambas cuentas`}
+                                                    style={{ padding: '4px', color: '#ef4444' }}
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            )}
                                         </div>
                                     </td>
                                 </tr>
-                            ))}
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>

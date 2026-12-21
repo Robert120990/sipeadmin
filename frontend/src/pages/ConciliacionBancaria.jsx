@@ -1253,25 +1253,87 @@ export default function ConciliacionBancaria() {
         }
     };
 
-    const handleDeletePendingMovement = async (item) => {
+    const handleDeleteMovement = async (item) => {
         if (submitting || !item || item.origen_tipo !== 'MOV') return;
-        const ok = await confirm(
-            `¿Estás seguro de eliminar el movimiento pendiente "${item.documento || item.concepto}" por $${formatMoney(item.monto_display || item.monto)}? Esta acción lo dará de baja del libro bancario.`,
-            { variant: 'danger' }
-        );
+        const isTransfer = Boolean(item.es_transferencia_interna && item.transfer_group_id);
+
+        if (isTransfer) {
+            const anyConciliado = Boolean(
+                item.fecha_aplicado ||
+                item.fecha_aplicado_ymd ||
+                item.conciliado ||
+                item.transfer_contraparte?.conciliado
+            );
+            const cpLabel = item.transfer_contraparte?.numero_cuenta
+                ? ` (${item.transfer_contraparte.banco_nombre || ''} #${item.transfer_contraparte.numero_cuenta})`.trim()
+                : '';
+            const montoStr = formatMoney(item.monto_display || item.monto || 0);
+            const msg = anyConciliado
+                ? `Esta transferencia interna ${item.transfer_group_id} por $${montoStr}${cpLabel} tiene movimientos conciliados. ¿Deseas desconciliarla y eliminarla en ambas cuentas?`
+                : `¿Estás seguro de eliminar la transferencia interna ${item.transfer_group_id} por $${montoStr}${cpLabel}? Esta acción dará de baja ambos lados en las dos cuentas.`;
+            const ok = await confirm(msg, { variant: 'danger' });
+            if (!ok) return;
+
+            setSubmitting(true);
+            try {
+                const res = await api.delete(`/bancos/transferencias/${encodeURIComponent(item.transfer_group_id)}`, {
+                    data: {
+                        motivo: anyConciliado
+                            ? 'Desconciliada y eliminada desde Conciliación Bancaria'
+                            : 'Eliminada desde Conciliación Bancaria',
+                        desconciliar_y_eliminar: anyConciliado
+                    }
+                });
+                if (item.key) {
+                    setSelectedPendingKeys(prev => {
+                        if (!prev.has(item.key)) return prev;
+                        const next = new Set(prev);
+                        next.delete(item.key);
+                        return next;
+                    });
+                }
+                addToast(res.data?.message || `Transferencia ${item.transfer_group_id} eliminada correctamente`, 'success');
+                fetchData({ preserveSelection: true });
+            } catch (err) {
+                addToast(err.response?.data?.message || 'Error al eliminar la transferencia interna', 'error');
+            } finally {
+                setSubmitting(false);
+            }
+            return;
+        }
+
+        if (item.cruce_id) {
+            addToast(`Este movimiento pertenece al Cruce Agrupado #${item.cruce_id}. Desconcilie el cruce primero desde la pestaña Cruces.`, 'warning');
+            return;
+        }
+
+        const isReconciled = Boolean(item.fecha_aplicado || item.fecha_aplicado_ymd);
+        const appliedDateLabel = item.fecha_aplicado_display || formatYmdToDisplay(item.fecha_aplicado_ymd) || '';
+        const montoStr = formatMoney(item.monto_display || item.monto || 0);
+        const confirmMsg = isReconciled
+            ? `Este movimiento ya está conciliado${appliedDateLabel ? ` (aplicado el ${appliedDateLabel})` : ''}. ¿Deseas desconciliarlo y eliminar "${item.documento || item.concepto}" por $${montoStr} directamente del libro bancario?`
+            : `¿Estás seguro de eliminar el movimiento pendiente "${item.documento || item.concepto}" por $${montoStr}? Esta acción lo dará de baja del libro bancario.`;
+        const ok = await confirm(confirmMsg, { variant: 'danger' });
         if (!ok) return;
 
         setSubmitting(true);
         try {
             const res = await api.delete(`/bancos/movimientos/${item.id}`, {
-                data: { motivo: 'Eliminado desde Conciliación Bancaria (Pendientes)' }
+                data: {
+                    motivo: isReconciled
+                        ? 'Desconciliado y eliminado desde Conciliación Bancaria (Conciliados)'
+                        : 'Eliminado desde Conciliación Bancaria (Pendientes)',
+                    desconciliar_y_eliminar: isReconciled
+                }
             });
-            setSelectedPendingKeys(prev => {
-                if (!prev.has(item.key)) return prev;
-                const next = new Set(prev);
-                next.delete(item.key);
-                return next;
-            });
+            if (item.key) {
+                setSelectedPendingKeys(prev => {
+                    if (!prev.has(item.key)) return prev;
+                    const next = new Set(prev);
+                    next.delete(item.key);
+                    return next;
+                });
+            }
             addToast(res.data?.message || 'Movimiento eliminado correctamente', 'success');
             fetchData({ preserveSelection: true });
         } catch (err) {
@@ -1820,10 +1882,12 @@ export default function ConciliacionBancaria() {
                 modo: 'CREAR_Y_VINCULAR_ESPEJO',
                 cuenta_bancaria_id: Number(selectedCuentaId),
                 movimiento_contraparte_id: det.movimiento_espejo_id,
+                direccion_actual: t.tipo || undefined,
                 fecha: t.fecha_ymd || todayStr,
                 fecha_aplicado: t.fecha_ymd || fechaAplicadoInput || todayStr,
                 documento: t.documento || '',
                 concepto: t.concepto_limpio || t.descripcion || '',
+                monto: Number(t.monto || 0),
                 cod_cta: t.cod_cta || '',
                 num_partida: t.num_partida || '',
                 aplicar_inmediatamente: true
@@ -2270,13 +2334,14 @@ export default function ConciliacionBancaria() {
 
         const baseConcepto = row?.concepto_limpio || row?.conceptoSugerido || row?.descripcion || '';
         const det = row?.transferencia_interna_detectada || null;
-        const detectedFromText = det?.cuenta_contraparte_id
-            ? null
-            : detectCounterpartAccountFromText(baseConcepto, cuentas, selectedCuentaId);
-        const suggestedCounterpartId = det?.cuenta_contraparte_id
-            ? String(det.cuenta_contraparte_id)
-            : (detectedFromText?.id ? String(detectedFromText.id) : '');
-        const hasEspejoId = det?.tipo === 'ESPEJO_OTRA_CUENTA' && det?.movimiento_espejo_id;
+        const skipSuggestedEspejo = overrides?.usar_espejo_existente === false;
+        const detectedFromText = detectCounterpartAccountFromText(baseConcepto, cuentas, selectedCuentaId);
+        const suggestedCounterpartId = skipSuggestedEspejo
+            ? (detectedFromText?.id ? String(detectedFromText.id) : (det?.tipo === 'NUMERO_CUENTA_INTERNA' && det?.cuenta_contraparte_id ? String(det.cuenta_contraparte_id) : ''))
+            : (det?.cuenta_contraparte_id
+                ? String(det.cuenta_contraparte_id)
+                : (detectedFromText?.id ? String(detectedFromText.id) : ''));
+        const hasEspejoId = !skipSuggestedEspejo && det?.tipo === 'ESPEJO_OTRA_CUENTA' && det?.movimiento_espejo_id;
         const isTransferSelected = overrides?.es_transferencia_interna !== undefined
             ? Boolean(overrides.es_transferencia_interna)
             : (isTransferRemesaCode(chosenCod) || Boolean(det?.cuenta_contraparte_id));
@@ -2393,16 +2458,27 @@ export default function ConciliacionBancaria() {
         try {
             let res;
             if (isInternalTransfer) {
-                const useMirror = Boolean(assignFormData.usar_espejo_existente && assignFormData.movimiento_espejo_id);
+                const detMirror = assignTargetRow?.transferencia_interna_detectada;
+                const mirrorMontoVal = Number(detMirror?.movimiento_espejo_monto ?? assignTargetRow?.monto ?? 0);
+                const useMirror = Boolean(
+                    assignFormData.usar_espejo_existente &&
+                    assignFormData.movimiento_espejo_id &&
+                    detMirror?.tipo === 'ESPEJO_OTRA_CUENTA' &&
+                    String(assignFormData.cuenta_contraparte_id) === String(detMirror?.cuenta_contraparte_id || '') &&
+                    Math.abs(mirrorMontoVal - Number(assignFormData.monto || 0)) < 0.01 &&
+                    (!assignTargetRow?.tipo || String(assignFormData.tipo || '').toUpperCase() === String(assignTargetRow.tipo).toUpperCase())
+                );
                 const payload = useMirror
                     ? {
                         modo: 'CREAR_Y_VINCULAR_ESPEJO',
                         cuenta_bancaria_id: Number(selectedCuentaId),
                         movimiento_contraparte_id: Number(assignFormData.movimiento_espejo_id),
+                        direccion_actual: assignFormData.tipo,
                         fecha: assignFormData.fecha,
                         fecha_aplicado: assignFormData.aplicar_inmediatamente ? (assignFormData.fecha_aplicado || assignFormData.fecha || todayStr) : null,
                         documento: assignFormData.documento || '',
                         concepto: assignFormData.concepto || '',
+                        monto: Number(assignFormData.monto),
                         cod_cta: assignFormData.cod_cta || null,
                         num_partida: assignFormData.num_partida || null,
                         aplicar_inmediatamente: Boolean(assignFormData.aplicar_inmediatamente)
@@ -2507,6 +2583,18 @@ export default function ConciliacionBancaria() {
             addToast('Selecciona un documento pendiente para vincular', 'warning');
             return;
         }
+        const pendingDir = (pendingItem.origen_tipo === 'CK' || Number(pendingItem.cargo || 0) > 0) ? 'CARGO' : 'ABONO';
+        const targetDir = String(assignFormData.tipo || 'CARGO').toUpperCase();
+        if (pendingDir !== targetDir) {
+            addToast('La dirección (CARGO/ABONO) del pendiente no coincide con el movimiento a vincular.', 'warning');
+            return;
+        }
+        const pendingMonto = Number(pendingItem.monto_display || pendingItem.monto || 0);
+        const targetMonto = Number(assignFormData.monto || 0);
+        if (Math.abs(pendingMonto - targetMonto) >= 0.01) {
+            addToast(`Los montos no coinciden ($${formatMoney(targetMonto)} vs $${formatMoney(pendingMonto)}). Solo se permite vincular pendientes del mismo monto exacto.`, 'warning');
+            return;
+        }
         setSubmitting(true);
         try {
             const res = await api.post('/bancos/conciliacion/aplicar', {
@@ -2539,6 +2627,11 @@ export default function ConciliacionBancaria() {
                     }
                 };
                 setParsedExtract({ ...parsedExtract, transacciones: updatedTx });
+                setSelectedExtractIndices(prev => {
+                    const next = new Set(prev);
+                    next.delete(assignTargetIndex);
+                    return next;
+                });
             }
 
             setShowAssignModal(false);
@@ -2568,6 +2661,15 @@ export default function ConciliacionBancaria() {
 
         if (withDiffAlert.length > 0) {
             addToast(`Hay ${withDiffAlert.length} fila(s) con alerta de diferencia de monto. Revíselas con "Asignar" antes de procesar el lote.`, 'warning');
+            return;
+        }
+
+        const newTransfersUnilateral = withoutMatch.filter(t => isTransferRemesaCode(t.tipo_remesa_codigo));
+        if (newTransfersUnilateral.length > 0) {
+            addToast(
+                `Hay ${newTransfersUnilateral.length} transferencia(s) nueva(s) sin vincular. Use "Crear Transf.", "Nueva Transf." o "Destino / Ref" en cada una para registrar ambas cuentas (origen y destino).`,
+                'warning'
+            );
             return;
         }
 
@@ -2626,15 +2728,25 @@ export default function ConciliacionBancaria() {
     };
 
     const filteredPendientesForLink = useMemo(() => {
-        if (!linkSearchTerm) return pendientes;
-        const q = linkSearchTerm.toLowerCase();
-        return pendientes.filter(p =>
-            String(p.documento || '').toLowerCase().includes(q) ||
-            String(p.concepto || '').toLowerCase().includes(q) ||
-            String(p.beneficiario || '').toLowerCase().includes(q) ||
-            String(p.monto_display || '').includes(q)
-        );
-    }, [pendientes, linkSearchTerm]);
+        const targetMonto = Number(assignFormData.monto || 0);
+        const targetDir = String(assignFormData.tipo || 'CARGO').toUpperCase();
+        const base = !linkSearchTerm
+            ? [...pendientes]
+            : pendientes.filter(p => {
+                const q = linkSearchTerm.toLowerCase();
+                return String(p.documento || '').toLowerCase().includes(q) ||
+                    String(p.concepto || '').toLowerCase().includes(q) ||
+                    String(p.beneficiario || '').toLowerCase().includes(q) ||
+                    String(p.monto_display || '').includes(q);
+            });
+        return base.sort((a, b) => {
+            const aDir = (a.origen_tipo === 'CK' || Number(a.cargo || 0) > 0) ? 'CARGO' : 'ABONO';
+            const bDir = (b.origen_tipo === 'CK' || Number(b.cargo || 0) > 0) ? 'CARGO' : 'ABONO';
+            const aExact = aDir === targetDir && Math.abs(Number(a.monto_display || a.monto || 0) - targetMonto) < 0.01 ? 1 : 0;
+            const bExact = bDir === targetDir && Math.abs(Number(b.monto_display || b.monto || 0) - targetMonto) < 0.01 ? 1 : 0;
+            return bExact - aExact;
+        });
+    }, [pendientes, linkSearchTerm, assignFormData.monto, assignFormData.tipo]);
 
     const editTipoRemesaOptions = useMemo(() => {
         if (!selectedItem || selectedItem.origen_tipo === 'CK') return [];
@@ -4077,11 +4189,13 @@ export default function ConciliacionBancaria() {
                     resumen={resumen}
                     submitting={submitting}
                     canManageConciliacion={permFlags.can_manage_conciliacion}
+                    canDeleteMovimiento={permFlags.can_delete_movimiento}
                     onOpenReceiptLightbox={openReceiptLightbox}
                     onVincularControlPago={handleVincularControlPago}
                     onVincularEspejoExistente={handleVincularEspejoExistente}
                     onConciliarSingle={(t) => handleConciliarTransferenciaPendiente(t, { preferCounterpartyDate: true })}
                     onDesconciliarCruce={handleDesconciliarCruce}
+                    onDeleteTransferencia={handleDeleteMovement}
                     onNavigateNuevaTransferencia={() => navigateToBancosTarget(navigate, 'transferencias', currentCuenta ? {
                         empresaId: currentCuenta.empresa_codigo || currentCuenta.empresa_id,
                         cuentaId: currentCuenta.id,
@@ -4355,17 +4469,30 @@ export default function ConciliacionBancaria() {
                                                         </span>
                                                     )}
                                                     {activeTab === 'MOVIMIENTOS' ? (
-                                                        !isRowClosed && (
-                                                            <button
-                                                                onClick={() => handleDesconciliar(row)}
-                                                                disabled={submitting}
-                                                                className="icon-btn"
-                                                                title={row.cruce_id ? `Desconciliar Cruce Agrupado #${row.cruce_id} (devuelve a Pendientes)` : 'Desconciliar (devuelve a Pendientes; no elimina el movimiento)'}
-                                                                style={{ padding: '4px', color: '#f59e0b' }}
-                                                            >
-                                                                {row.cruce_id ? <Unlink size={15} /> : <Undo2 size={15} />}
-                                                            </button>
-                                                        )
+                                                        <>
+                                                            {!isRowClosed && (
+                                                                <button
+                                                                    onClick={() => handleDesconciliar(row)}
+                                                                    disabled={submitting}
+                                                                    className="icon-btn"
+                                                                    title={row.cruce_id ? `Desconciliar Cruce Agrupado #${row.cruce_id} (devuelve a Pendientes)` : 'Desconciliar (devuelve a Pendientes; no elimina el movimiento)'}
+                                                                    style={{ padding: '4px', color: '#f59e0b' }}
+                                                                >
+                                                                    {row.cruce_id ? <Unlink size={15} /> : <Undo2 size={15} />}
+                                                                </button>
+                                                            )}
+                                                            {permFlags.can_delete_movimiento && permFlags.can_manage_conciliacion && row.origen_tipo === 'MOV' && !row.es_contabilizado && !row.transfer_contraparte?.es_contabilizado && !isRowClosed && !row.cruce_id && (
+                                                                <button
+                                                                    onClick={() => handleDeleteMovement(row)}
+                                                                    disabled={submitting}
+                                                                    className="icon-btn"
+                                                                    title={row.es_transferencia_interna ? 'Desconciliar y eliminar transferencia interna en ambas cuentas' : 'Desconciliar y eliminar movimiento directamente'}
+                                                                    style={{ padding: '4px', color: '#ef4444' }}
+                                                                >
+                                                                    <Trash2 size={15} />
+                                                                </button>
+                                                            )}
+                                                        </>
                                                     ) : (
                                                         <>
                                                             {isAppliedAfterCutoff ? (
@@ -4406,12 +4533,16 @@ export default function ConciliacionBancaria() {
                                                                     <Check size={15} />
                                                                 </button>
                                                             ) : null}
-                                                            {permFlags.can_delete_movimiento && !isAppliedAfterCutoff && row.origen_tipo === 'MOV' && !row.es_contabilizado && !isRowClosed && !row.es_transferencia_interna && (
+                                                            {permFlags.can_delete_movimiento && !isAppliedAfterCutoff && row.origen_tipo === 'MOV' && !row.es_contabilizado && !row.transfer_contraparte?.es_contabilizado && !isRowClosed && !row.cruce_id && (!row.transfer_contraparte?.conciliado || permFlags.can_manage_conciliacion) && (
                                                                 <button
-                                                                    onClick={() => handleDeletePendingMovement(row)}
+                                                                    onClick={() => handleDeleteMovement(row)}
                                                                     disabled={submitting}
                                                                     className="icon-btn"
-                                                                    title="Eliminar movimiento pendiente"
+                                                                    title={row.es_transferencia_interna
+                                                                        ? (row.transfer_contraparte?.conciliado
+                                                                            ? 'Desconciliar contraparte y eliminar transferencia interna en ambas cuentas'
+                                                                            : 'Eliminar transferencia interna en ambas cuentas')
+                                                                        : 'Eliminar movimiento pendiente'}
                                                                     style={{ padding: '4px', color: '#ef4444' }}
                                                                 >
                                                                     <Trash2 size={15} />
@@ -5018,17 +5149,29 @@ export default function ConciliacionBancaria() {
                                                             </div>
                                                         ) : (
                                                             <div style={{ display: 'flex', gap: '4px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                                                                {t.transferencia_interna_detectada?.tipo === 'ESPEJO_OTRA_CUENTA' && (
-                                                                    <button
-                                                                        type="button"
-                                                                        disabled={submitting}
-                                                                        onClick={() => handleConciliarYCrearEspejoDesdeExtracto(t, idx)}
-                                                                        className="btn-primary"
-                                                                        style={{ padding: '4px 8px', fontSize: '0.71rem', background: '#7c3aed', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
-                                                                        title="Crear en esta cuenta, conciliar y vincular con movimiento espejo de la otra cuenta"
-                                                                    >
-                                                                        <Link2 size={12} /> Vincular y Conciliar
-                                                                    </button>
+                                                                {permFlags.can_manage_conciliacion && t.transferencia_interna_detectada?.tipo === 'ESPEJO_OTRA_CUENTA' && (
+                                                                    <>
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={submitting}
+                                                                            onClick={() => handleConciliarYCrearEspejoDesdeExtracto(t, idx)}
+                                                                            className="btn-primary"
+                                                                            style={{ padding: '4px 8px', fontSize: '0.71rem', background: '#7c3aed', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                                                                            title="Crear en esta cuenta, conciliar y vincular con movimiento espejo de la otra cuenta"
+                                                                        >
+                                                                            <Link2 size={12} /> Vincular y Conciliar
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={submitting}
+                                                                            onClick={() => handleOpenAssignModal(t, idx, { es_transferencia_interna: true, usar_espejo_existente: false })}
+                                                                            className="btn-secondary"
+                                                                            style={{ padding: '4px 8px', fontSize: '0.71rem', borderColor: 'rgba(139, 92, 246, 0.5)', color: '#c4b5fd', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                                                                            title="Ignorar el espejo sugerido y crear una nueva transferencia bilateral en ambas cuentas"
+                                                                        >
+                                                                            <ArrowRightLeft size={12} /> Nueva Transf.
+                                                                        </button>
+                                                                    </>
                                                                 )}
                                                                 {permFlags.can_manage_conciliacion && t.transferencia_interna_detectada?.tipo === 'NUMERO_CUENTA_INTERNA' && (
                                                                     <button
@@ -5042,7 +5185,7 @@ export default function ConciliacionBancaria() {
                                                                         <ArrowRightLeft size={12} /> Crear Transf.
                                                                     </button>
                                                                 )}
-                                                                {isTransferRemesaCode(t.tipo_remesa_codigo) && (
+                                                                {isTransferRemesaCode(t.tipo_remesa_codigo) && t.transferencia_interna_detectada?.tipo !== 'ESPEJO_OTRA_CUENTA' && (
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => handleOpenAssignModal(t, idx, { es_transferencia_interna: true })}

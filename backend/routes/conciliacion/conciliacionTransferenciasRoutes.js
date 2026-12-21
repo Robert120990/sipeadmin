@@ -230,9 +230,27 @@ router.post('/vincular-transferencia-interna', authenticateToken, requirePermiss
 
                 const cpDir = getRowDirectionValue(cpMov);
                 const localDir = cpDir === 'CARGO' ? 'ABONO' : 'CARGO';
+                if (direccion_actual !== undefined && direccion_actual !== null && String(direccion_actual).trim() !== '') {
+                    const reqDir = String(direccion_actual).trim().toUpperCase();
+                    if (reqDir !== localDir) {
+                        return abortTx(
+                            400,
+                            `La dirección seleccionada (${reqDir}) no es compatible con el movimiento espejo #${cpId} (${cpDir}). Debe ser ${localDir}.`
+                        );
+                    }
+                }
                 const montoExacto = round2(Number(cpMov.monto || cpMov.cargo || cpMov.abono || 0));
                 if (montoExacto <= 0) {
                     return abortTx(400, 'El monto del movimiento espejo no es válido.');
+                }
+                if (monto !== undefined && monto !== null && monto !== '') {
+                    const parsedMontoCheck = parseStrictPositiveAmount(monto);
+                    if (parsedMontoCheck === null || Math.abs(parsedMontoCheck - montoExacto) >= 0.01) {
+                        return abortTx(
+                            400,
+                            `El monto ingresado ($${(parsedMontoCheck || 0).toFixed(2)}) no coincide con el movimiento espejo #${cpId} ($${montoExacto.toFixed(2)}). La vinculación requiere exactamente el mismo monto en ambas cuentas.`
+                        );
+                    }
                 }
 
                 const dbFecha = parseStrictDBDate(fecha || cpMov.fecha || getElSalvadorTodayYMD());
