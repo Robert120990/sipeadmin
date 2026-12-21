@@ -2354,4 +2354,52 @@ describe('Sub-Milestone M1B: Bancos CRUD, Kardex, Consultas Nativas, Transferenc
         assert.strictEqual(safeEval.hasAlerts, false);
         assert.strictEqual(safeEval.severity, 'ok');
     });
+
+    it('Regresión: movimiento estándar con is_transferencia: false y cuenta_debitar_id residual NO se trata como transferencia', async () => {
+        const resOk = await apiCall('POST', '/api/bancos/movimientos', {
+            userId: 2,
+            body: {
+                id_empresa: '001',
+                cuenta_bancaria_id: 1,
+                cuenta_debitar_id: 1, // campo residual simulado de UI/OCR previo
+                fecha: '2026-12-18',
+                fecha_aplicado: '2026-12-18',
+                documento: '3902605',
+                concepto: 'DEPOSITO DELIVERY HERO DMART REFERENCIA: 3902605',
+                monto: 76.44,
+                tipo: 'ABONO',
+                cod_remesa: 'NA',
+                is_transferencia: false
+            }
+        });
+        assert.strictEqual(resOk.status, 201, `Se esperaba 201, se obtuvo ${resOk.status}: ${JSON.stringify(resOk.data)}`);
+        assert.ok(resOk.data.id > 0);
+        const created = mockDb.getState().movimientos_bancarios.find(m => Number(m.id) === Number(resOk.data.id));
+        assert.ok(created, 'El movimiento debe persistir como registro estándar');
+        assert.strictEqual(Number(created.abono), 76.44);
+        assert.strictEqual(Number(created.cargo), 0);
+        assert.strictEqual(created.transfer_group_id || null, null);
+
+        // POST /movimientos/transferencia (forceTransfer: true) DEBE seguir exigiendo ambas cuentas aunque llegue is_transferencia: false
+        const resForceTransfer = await apiCall('POST', '/api/bancos/movimientos/transferencia', {
+            userId: 2,
+            body: {
+                cuenta_debitar_id: 1,
+                fecha: '2026-12-18',
+                documento: 'TR-FAIL-1',
+                monto: 50.00,
+                is_transferencia: false
+            }
+        });
+        assert.strictEqual(resForceTransfer.status, 400);
+        assert.ok(String(resForceTransfer.data?.message || '').includes('Cuenta a Debitar como la Cuenta a Acreditar'));
+
+        // Guard estático sobre MovimientosBancarios.jsx
+        const movSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'pages', 'MovimientosBancarios.jsx'), 'utf8');
+        assert.ok(!movSrc.includes('cuenta_debitar_id: preCuentaId'), 'handleOpenModal no debe prellenar cuenta_debitar_id en nuevos movimientos');
+        assert.ok(movSrc.includes('cuenta_debitar_id: _unusedDeb'), 'handleSubmit debe omitir cuenta_debitar_id en movimientos estándar');
+        assert.ok(movSrc.includes('cuenta_acreditar_id: _unusedCred'), 'handleSubmit debe omitir cuenta_acreditar_id en movimientos estándar');
+        assert.ok(movSrc.includes('nextDebId = \'\';'), 'handleRemesaChange debe limpiar nextDebId al cambiar a no-transferencia');
+        assert.ok(movSrc.includes('matched?.corr || matched?.id || \'\''), 'CierreContableModal debe recibir corr o id');
+    });
 });

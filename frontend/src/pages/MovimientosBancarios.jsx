@@ -588,6 +588,8 @@ export default function MovimientosBancarios() {
             id_empresa,
             numero_cuenta: '',
             cuenta_bancaria_id: '',
+            cuenta_debitar_id: '',
+            cuenta_acreditar_id: '',
             cod_remesa: ''
         }));
         if (id_empresa) {
@@ -663,6 +665,11 @@ export default function MovimientosBancarios() {
             const debAcc = findMatchingCuenta(cuentas, { cuentaId: nextDebId });
             const credAcc = findMatchingCuenta(cuentas, { cuentaId: nextCredId });
             autoConcepto = buildTransferConcept(debAcc, credAcc, autoConcepto, dirtyFieldsRef.current);
+        } else {
+            nextDebId = '';
+            nextCredId = '';
+            setModalDebResumen(null);
+            setModalCredResumen(null);
         }
 
         setFormData(prev => ({
@@ -750,9 +757,7 @@ export default function MovimientosBancarios() {
         if (an.cod_remesa_sugerido && nextRemesas.some(r => r.id === an.cod_remesa_sugerido)) {
             if (canApply('cod_remesa', !cur.cod_remesa, true)) {
                 patch.cod_remesa = an.cod_remesa_sugerido;
-                if (an.tipo_sugerido || an.direccion) {
-                    patch.tipo = String(an.tipo_sugerido || an.direccion).toUpperCase().trim();
-                }
+                patch.tipo = resolveMovementTipo(an.cod_remesa_sugerido, an.tipo_sugerido || an.direccion || cur.tipo);
                 markOcrOwned('cod_remesa');
                 filledFields.push('tipo mov.');
             } else {
@@ -768,6 +773,9 @@ export default function MovimientosBancarios() {
                 markOcrOwned('cuenta_debitar_id');
                 loadModalLegResumen('deb', effectiveCuentaId);
             }
+        } else if (!isTransferTipo(effectiveCodRemesa)) {
+            patch.cuenta_debitar_id = '';
+            patch.cuenta_acreditar_id = '';
         }
 
         const rawMonto = an.monto ?? an.monto_usd;
@@ -1092,7 +1100,7 @@ export default function MovimientosBancarios() {
                 id_empresa: String(movement.id_empresa || ''),
                 numero_cuenta: String(movement.numero_cuenta || ''),
                 cuenta_bancaria_id: resolvedCuentaId,
-                cuenta_debitar_id: resolvedCuentaId,
+                cuenta_debitar_id: '',
                 cuenta_acreditar_id: '',
                 fecha: formatDateForInput(movement.fecha),
                 fecha_aplicado: formatDateForInput(movement.fecha_aplicado),
@@ -1131,7 +1139,7 @@ export default function MovimientosBancarios() {
                 id_empresa: preEmpresa,
                 numero_cuenta: preNumero,
                 cuenta_bancaria_id: preCuentaId,
-                cuenta_debitar_id: preCuentaId,
+                cuenta_debitar_id: '',
                 cuenta_acreditar_id: '',
                 fecha: getSvTodayYMD(),
                 fecha_aplicado: '',
@@ -1180,13 +1188,13 @@ export default function MovimientosBancarios() {
             id_empresa: resolvedEmpresa,
             numero_cuenta: String(movement.numero_cuenta || acc?.numero || ''),
             cuenta_bancaria_id: resolvedCuentaId,
-            cuenta_debitar_id: resolvedCuentaId,
+            cuenta_debitar_id: isTransferTipo(movement.cod_remesa) ? resolvedCuentaId : '',
             cuenta_acreditar_id: '',
             fecha: getSvTodayYMD(),
             fecha_aplicado: '',
             documento: '',
             concepto: movement.concepto || '',
-            monto: movement.monto ?? '',
+            monto: (Math.max(Number(movement.cargo || 0), Number(movement.abono || 0)) || movement.monto) ?? '',
             tipo: Number(movement.cargo || 0) > 0 ? 'CARGO' : 'ABONO',
             cod_remesa: movement.cod_remesa || '',
             cod_cta: movement.cod_cta || '',
@@ -1349,9 +1357,14 @@ export default function MovimientosBancarios() {
 
         setSubmitting(true);
         try {
+            const {
+                cuenta_debitar_id: _unusedDeb,
+                cuenta_acreditar_id: _unusedCred,
+                ...baseStandardData
+            } = formData;
             if (editingMovement) {
                 const scalarPayload = {
-                    ...formData,
+                    ...baseStandardData,
                     tipo: calculatedTipo,
                     is_transferencia: false,
                     version: editingMovement.version
@@ -1391,7 +1404,7 @@ export default function MovimientosBancarios() {
                 addToast('Transferencia entre cuentas registrada con éxito', 'success');
             } else {
                 const dataToSubmit = {
-                    ...formData,
+                    ...baseStandardData,
                     cuenta_bancaria_id: formData.cuenta_bancaria_id ? Number(formData.cuenta_bancaria_id) : undefined,
                     tipo: calculatedTipo,
                     is_transferencia: false,
@@ -3071,7 +3084,10 @@ export default function MovimientosBancarios() {
                 open={showCierreContable}
                 onClose={() => setShowCierreContable(false)}
                 cuentas={cuentas}
-                initialCuentaId={(cuentas.find((c) => String(c.numero_cuenta || c.numero) === String(filters.numero_cuenta))?.id) || ''}
+                initialCuentaId={(() => {
+                    const matched = cuentas.find((c) => String(c.numero_cuenta || c.numero) === String(filters.numero_cuenta));
+                    return matched?.corr || matched?.id || '';
+                })()}
                 initialFechaDesde={filters.desde}
                 initialFechaHasta={filters.hasta}
                 onContabilizado={() => fetchMovements()}

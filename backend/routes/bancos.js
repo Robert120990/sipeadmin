@@ -2452,8 +2452,15 @@ router.post('/movimientos/analizar-comprobante', authenticateToken, requirePermi
 
         const metodo = normUpper(aiResult.metodo_pago);
         const tipoDoc = normUpper(aiResult.tipo_documento);
+        const conceptHint = normUpper(`${aiResult.concepto || ''} ${ctx.descripcion || ''}`);
         let codRemesaSugerido = 'NC';
-        if (tipoDoc.includes('DEPOSITO') || tipoDoc.includes('REMESA') || metodo === 'DEPOSITO' || metodo === 'EFECTIVO') {
+        if (
+            tipoDoc.includes('DEPOSITO') ||
+            tipoDoc.includes('REMESA') ||
+            metodo === 'DEPOSITO' ||
+            metodo === 'EFECTIVO' ||
+            (tipoDoc.includes('BOLETA') && /\b(DEPOSITO|REMESA|ABONO)\b/.test(conceptHint) && !/\b(CARGO|DEBITO|RETIRO)\b/.test(conceptHint))
+        ) {
             codRemesaSugerido = 'RM';
         } else if (metodo === 'TRANSFERENCIA' || tipoDoc.includes('TRANSFER')) {
             codRemesaSugerido = 'TR';
@@ -2659,10 +2666,13 @@ async function handleCreateMovementOrTransfer(req, res, { forceTransfer = false 
     const hasTransferLegFields = Boolean(
         numero_cuenta_debitar || cuenta_debitar_id || numero_cuenta_acreditar || cuenta_acreditar_id
     );
-    const isTransfer = forceTransfer || Boolean(
-        is_transferencia ||
-        hasTransferLegFields ||
-        ((cod_remesa === 'TR' || cod_remesa === 'TRANSFERENCIA') && !cuenta_bancaria_id && !numero_cuenta)
+    const isExplicitNonTransfer = is_transferencia === false || is_transferencia === 'false' || is_transferencia === 0;
+    const isTransfer = forceTransfer || (
+        !isExplicitNonTransfer && Boolean(
+            is_transferencia ||
+            hasTransferLegFields ||
+            ((cod_remesa === 'TR' || cod_remesa === 'TRANSFERENCIA') && !cuenta_bancaria_id && !numero_cuenta)
+        )
     );
 
     const parsedMonto = parseStrictPositiveAmount(monto);
