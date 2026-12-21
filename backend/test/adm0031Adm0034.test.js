@@ -8,6 +8,7 @@ const express = require('express');
 
 const bancosRouter = require('../routes/bancos');
 const consultaPedidosRouter = require('../routes/consultaPedidos');
+const authRouter = require('../routes/auth');
 
 const {
     validateEditOrderPayload,
@@ -270,7 +271,11 @@ describe('ADM-0034: Edición Mitigada de Pedidos Ingresados en Consulta de Pedid
         assert.strictEqual(hasConsultaPedidosEditPermission({ role_id: 2, permissions: ['/dashboard/operaciones/consulta-pedidos'] }), false);
     });
 
-    it('debe proteger con autenticación (401) GET /carriers y PUT /orders/:id', async () => {
+    it('debe proteger con autenticación (401) GET /api/verify, GET /carriers y PUT /orders/:id', async () => {
+        await withTestServer('/api', authRouter, async (baseUrl) => {
+            const verifyRes = await fetch(`${baseUrl}/api/verify`);
+            assert.strictEqual(verifyRes.status, 401);
+        });
         await withTestServer('/api/operaciones/consulta-pedidos', consultaPedidosRouter, async (baseUrl) => {
             const carriersRes = await fetch(`${baseUrl}/api/operaciones/consulta-pedidos/carriers`);
             assert.strictEqual(carriersRes.status, 401);
@@ -297,7 +302,7 @@ describe('ADM-0034: Edición Mitigada de Pedidos Ingresados en Consulta de Pedid
         assert.ok(dbSrc.includes("'edit_consulta_pedidos'"), 'Debe existir seed de edit_consulta_pedidos en backend/db.js');
         assert.ok(dbSrc.includes("'/dashboard/bancos/busqueda-movimientos'"), 'Debe existir seed de /dashboard/bancos/busqueda-movimientos en backend/db.js');
         assert.ok(authUtilSrc.includes('syncStoredUser') && authUtilSrc.includes('USER_UPDATED_EVENT'), 'auth.js debe exponer syncStoredUser');
-        assert.ok(layoutSrc.includes("/auth/verify") && layoutSrc.includes('syncStoredUser'), 'DashboardLayout debe sincronizar permisos vivos con /auth/verify');
+        assert.ok(layoutSrc.includes("api.get('/verify')") && layoutSrc.includes('syncStoredUser'), 'DashboardLayout debe sincronizar permisos vivos con /api/verify');
         assert.ok(pageSrc.includes('ConsultaPedidoEditModal') && pageSrc.includes('onDoubleClick') && pageSrc.includes('serverCapabilities'), 'ConsultaPedidos debe integrar ConsultaPedidoEditModal, doble clic y capabilities del servidor');
         assert.ok(modalSrc.includes('form-grid form-grid-3') && modalSrc.includes('table-responsive') && modalSrc.includes('expected_estado') && modalSrc.includes('motivo_cambio'), 'ConsultaPedidoEditModal debe cumplir reglas responsive, bloqueo optimista y motivo de cambio');
     });

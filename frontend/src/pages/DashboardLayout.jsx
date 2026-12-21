@@ -95,7 +95,7 @@ export default function DashboardLayout() {
             if (!force && now - lastVerifyAt < 60000) return;
             lastVerifyAt = now;
             try {
-                const res = await api.get('/auth/verify');
+                const res = await api.get('/verify');
                 if (res.data?.valid && res.data?.user) {
                     const changed = syncStoredUser(res.data.user);
                     if (changed) setUser(getStoredUser());

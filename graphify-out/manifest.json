@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797549491.0311172,
-    "seen": 1797823188.596664,
-    "ast_hash": "762c153ec22e554b2b6cbe08881d167e",
+    "mtime": 1797823208.9060345,
+    "seen": 1797823394.1523192,
+    "ast_hash": "3b055230f965f7f442994e2e94d1590e",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/DashboardLayout.jsx": {
-    "mtime": 1797823108.8972845,
-    "seen": 1797823188.596664,
-    "ast_hash": "c5b8028559418829225deb4b12a9aee4",
+    "mtime": 1797823353.7506907,
+    "seen": 1797823394.1523192,
+    "ast_hash": "cdd6350682a7ef942f28a83ecb6578ee",
     "semantic_hash": ""
   },
   "frontend/src/pages/DiferenciasCombustible.jsx": {
@@ -2724,9 +2724,9 @@
     "semantic_hash": ""
   },
   "backend/test/adm0031Adm0034.test.js": {
-    "mtime": 1797823143.0209727,
-    "seen": 1797823188.596664,
-    "ast_hash": "b436667a1db833db23d2a80cb8c07316",
+    "mtime": 1797823353.8890784,
+    "seen": 1797823394.1523192,
+    "ast_hash": "ccdd12dcc0182d079e3f033c56c8832d",
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/ConsultaPedidoEditModal.jsx": {
