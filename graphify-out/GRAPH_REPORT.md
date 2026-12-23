@@ -1,17 +1,17 @@
-# Graph Report - SIPEOFI  (2026-12-21)
+# Graph Report - SIPEOFI  (2026-12-23)
 
 ## Corpus Check
-- 425 files · ~1,272,273 words
+- 425 files · ~1,272,868 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 3, .example 2, .bat 2)
 
 ## Summary
-- 4568 nodes · 13077 edges · 166 communities (158 shown, 8 thin omitted)
+- 4568 nodes · 13080 edges · 166 communities (158 shown, 8 thin omitted)
 - Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 892 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `c158fc4d`
+- Built from commit: `3e264d76`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -187,7 +187,7 @@
 7. `escapeHtml()` - 91 edges
 8. `ReportPreviewModal()` - 84 edges
 9. `api` - 78 edges
-10. `useConfirm()` - 75 edges
+10. `useConfirm()` - 77 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `4. Nuevas Funciones y Endpoints en Backend (API Gateway para Agentes IA)` --references--> `getUserEffectivePermissions()`  [INFERRED]

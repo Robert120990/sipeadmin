@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1797872006.9087603,
-    "seen": 1797891748.0750847,
-    "ast_hash": "b530d7c1c8ef22835a745db64bc21a20",
+    "mtime": 1798043595.990141,
+    "seen": 1798044053.739256,
+    "ast_hash": "3af5326b289daa52a93f0a28c1a5cc13",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -1692,9 +1692,9 @@
     "semantic_hash": ""
   },
   "backend/routes/consultaPedidos.js": {
-    "mtime": 1797823006.8827474,
-    "seen": 1797823188.596664,
-    "ast_hash": "976f7c710f586ecc14370be661706dae",
+    "mtime": 1798044009.711443,
+    "seen": 1798044053.737575,
+    "ast_hash": "f3eb90d06bde169fb5847cea3454e156",
     "semantic_hash": ""
   },
   "backend/routes/nasBackup.js": {
@@ -1716,9 +1716,9 @@
     "semantic_hash": ""
   },
   "backend/test/consultaPedidos.test.js": {
-    "mtime": 1797549413.1022818,
-    "seen": 1797549441.710658,
-    "ast_hash": "f5623e2ff91bccfc3b9cc5e7b6f7405c",
+    "mtime": 1798044010.1223063,
+    "seen": 1798044053.739256,
+    "ast_hash": "983c9a0d81c2b6ed6c16920887284856",
     "semantic_hash": ""
   },
   "backend/test/localLlmFallback.test.js": {
@@ -1776,9 +1776,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConsultaPedidos.jsx": {
-    "mtime": 1797823109.2419991,
-    "seen": 1797823188.596664,
-    "ast_hash": "acf8a800fa4fd5631982a5b05a195b11",
+    "mtime": 1798044129.7393553,
+    "seen": 1798044166.3577244,
+    "ast_hash": "8505454a77b3fd2e943804544a163c1f",
     "semantic_hash": ""
   },
   "frontend/src/pages/ControlNAS.jsx": {
@@ -2724,15 +2724,15 @@
     "semantic_hash": ""
   },
   "backend/test/adm0031Adm0034.test.js": {
-    "mtime": 1797823353.8890784,
-    "seen": 1797823394.1523192,
-    "ast_hash": "ccdd12dcc0182d079e3f033c56c8832d",
+    "mtime": 1798044010.268565,
+    "seen": 1798044053.737575,
+    "ast_hash": "e44648c7c3fb81ff9b1eb6b672229a25",
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/ConsultaPedidoEditModal.jsx": {
-    "mtime": 1797823109.5693026,
-    "seen": 1797823188.596664,
-    "ast_hash": "11c9fe5f0b271c8fff37d4ba4d073d7f",
+    "mtime": 1798044009.8419034,
+    "seen": 1798044053.739256,
+    "ast_hash": "fec02e7f85a74fb091f8b25c824500cf",
     "semantic_hash": ""
   },
   "frontend/src/pages/BusquedaMovimientosGeneral.jsx": {
