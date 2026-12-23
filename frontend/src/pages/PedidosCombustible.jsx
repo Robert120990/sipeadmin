@@ -461,10 +461,11 @@ export default function PedidosCombustible() {
                     const resFecha = await api.get('/operaciones/fecha-servidor-global');
                     const fa = resFecha.data?.fecha_ayer;
                     const fp = resFecha.data?.fecha_actual;
-                    if (fa) {
-                        setFechaServidor(fa);
-                        setFechaConsulta(fa);
-                        setFechaPedido(fp || fa);
+                    if (fp || fa) {
+                        const serverToday = fp || fa;
+                        setFechaServidor(serverToday);
+                        setFechaConsulta(fa || serverToday);
+                        setFechaPedido(serverToday);
                     } else {
                         setFechaServidor(fechaHoy);
                         setFechaConsulta(fechaHoy);
@@ -1298,10 +1299,15 @@ export default function PedidosCombustible() {
         const headerBg = isSecondary ? 'rgba(14, 165, 233, 0.12)' : 'rgba(37,99,235,0.08)';
         const borderTheme = isSecondary ? 'rgba(14, 165, 233, 0.4)' : 'var(--border)';
 
+        const shiftDateFmt = metaInfo?.fecha ? fmtDateArray(metaInfo.fecha) : '';
+        const labelDatePart = metaInfo?.fechaHoraLabel ? String(metaInfo.fechaHoraLabel).split('•')[0].trim() : '';
+        const labelDiffersFromShift = Boolean(shiftDateFmt && labelDatePart && shiftDateFmt !== labelDatePart);
         const dataTimestampText = metaInfo?.fechaHoraLabel
-            ? `${metaInfo.fechaHoraLabel}${metaInfo.turno ? ` (T${metaInfo.turno})` : ''}`
-            : (metaInfo?.fecha
-                ? `${fmtDateArray(metaInfo.fecha)}${metaInfo.turno ? ` (T${metaInfo.turno})` : ''}`
+            ? (labelDiffersFromShift
+                ? `${shiftDateFmt}${metaInfo.turno ? ` (T${metaInfo.turno})` : ''} · Act. ${metaInfo.fechaHoraLabel}`
+                : `${metaInfo.fechaHoraLabel}${metaInfo.turno ? ` (T${metaInfo.turno})` : ''}`)
+            : (shiftDateFmt
+                ? `${shiftDateFmt}${metaInfo.turno ? ` (T${metaInfo.turno})` : ''}`
                 : '');
         const timestampTooltip = metaInfo?.fechaCierreLabel && metaInfo.fechaCierreLabel !== metaInfo.fechaHoraLabel
             ? `Últ. actualización de datos: ${metaInfo.fechaHoraLabel} | Cierre de turno${metaInfo.turno ? ` T${metaInfo.turno}` : ''}: ${metaInfo.fechaCierreLabel}`
@@ -2686,7 +2692,15 @@ export default function PedidosCombustible() {
                             >
                                 <Clock size={14} />
                                 <span>
-                                    DATOS AL DIA: {datosMeta.fechaHoraLabel || fmtDateArray(fechaConsulta)}{turnoConsulta ? ` (T${turnoConsulta})` : ''}
+                                    {(() => {
+                                        const shiftFmt = fmtDateArray(fechaConsulta);
+                                        const lblDate = datosMeta.fechaHoraLabel ? String(datosMeta.fechaHoraLabel).split('•')[0].trim() : '';
+                                        const turnoTag = turnoConsulta ? ` (T${turnoConsulta})` : '';
+                                        if (datosMeta.fechaHoraLabel && shiftFmt && lblDate && shiftFmt !== lblDate) {
+                                            return `DATOS AL DIA: ${shiftFmt}${turnoTag} · Act. ${datosMeta.fechaHoraLabel}`;
+                                        }
+                                        return `DATOS AL DIA: ${datosMeta.fechaHoraLabel || shiftFmt}${turnoTag}`;
+                                    })()}
                                 </span>
                             </div>
                             <button

@@ -1,5 +1,6 @@
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -326,6 +327,29 @@ describe('Validación integral ADM-0015 / ADM-0020 / ADM-0021 / ADM-0022', () =>
                     todayDate: '2026-12-12'
                 },
                 expected: { durDiasRedondeados: 3, startDate: '2026-12-13', endDate: '2026-12-15', dayName: 'MARTES', dayCompleted: true }
+            },
+            // Caso real 21/12/2026 (Shell 14 Avenida: closeout 1481 del dom 20/12 editado el lun 21/12 09:14 AM)
+            {
+                name: 'Shell 14 Avenida cierre ayer 20/12 T1 con hoy=21/12, Regular 3.4469 (3d) => mié 23',
+                input: {
+                    baseDate: '2026-12-20',
+                    duracionDias: 3.4469,
+                    turno: '1',
+                    fechaHoraCierre: '2026-12-20 18:22:32',
+                    todayDate: '2026-12-21'
+                },
+                expected: { durDiasRedondeados: 3, startDate: '2026-12-21', endDate: '2026-12-23', dayName: 'MIÉRCOLES', dayCompleted: true }
+            },
+            {
+                name: 'Shell 14 Avenida cierre ayer 20/12 T1 con hoy=21/12, Diesel 4.2593 (4d) => jue 24',
+                input: {
+                    baseDate: '2026-12-20',
+                    duracionDias: 4.2593,
+                    turno: '1',
+                    fechaHoraCierre: '2026-12-20 18:22:32',
+                    todayDate: '2026-12-21'
+                },
+                expected: { durDiasRedondeados: 4, startDate: '2026-12-21', endDate: '2026-12-24', dayName: 'JUEVES', dayCompleted: true }
             }
         ];
 
@@ -335,5 +359,16 @@ describe('Validación integral ADM-0015 / ADM-0020 / ADM-0021 / ADM-0022', () =>
             assert.deepEqual(esmRes, c.expected, `ESM falló en: ${c.name}`);
             assert.deepEqual(cjsRes, c.expected, `CJS falló en: ${c.name}`);
         }
+
+        // Guarda estática: PedidosCombustible debe guardar fecha_actual (hoy) en fechaServidor, nunca fecha_ayer
+        const pageSrc = fs.readFileSync(path.resolve(__dirname, '../../frontend/src/pages/PedidosCombustible.jsx'), 'utf8');
+        assert.ok(
+            !pageSrc.includes('setFechaServidor(fa);'),
+            'PedidosCombustible no debe asignar fecha_ayer (fa) a fechaServidor porque desfasa 1 día la proyección de duración'
+        );
+        assert.ok(
+            pageSrc.includes('const serverToday = fp || fa;') && pageSrc.includes('setFechaServidor(serverToday);'),
+            'PedidosCombustible debe almacenar fecha_actual en fechaServidor para alinear todayDate con la carga inicial y Actualizar'
+        );
     });
 });
