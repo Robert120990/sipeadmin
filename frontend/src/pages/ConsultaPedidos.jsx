@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { useToast } from '../components/Toast';
+import { useConfirm } from '../components/ConfirmDialog';
 import Modal from '../components/Modal';
 import { formatDateDMY } from '../utils/date';
 import { getStoredUser, USER_UPDATED_EVENT } from '../utils/auth';
@@ -55,6 +56,7 @@ const NUMERIC_FILTER_HINT = 'Buscar galones (ej. 4000, >0, >=3000, <5000, 1000-5
 
 export default function ConsultaPedidos() {
     const { addToast } = useToast();
+    const { confirm } = useConfirm();
 
     const [stations, setStations] = useState([]);
     const [carriers, setCarriers] = useState([]);
@@ -205,12 +207,33 @@ export default function ConsultaPedidos() {
             const res = await api.patch(`/operaciones/consulta-pedidos/orders/${confirmSeenOrder.id}/seen`);
             addToast(res.data?.message || 'Pedido marcado como visto exitosamente', 'success');
             if (selectedOrder && selectedOrder.id === confirmSeenOrder.id) {
-                setSelectedOrder((prev) => (prev ? { ...prev, estado: 'VISTO' } : null));
+                setSelectedOrder((prev) => (prev ? { ...prev, estado: 'VISTO', edit_policy: null } : null));
             }
             setConfirmSeenOrder(null);
             fetchOrders(false);
         } catch (err) {
             addToast(err.response?.data?.error || 'Error al marcar pedido como visto', 'error');
+        } finally {
+            setMarkingSeen(false);
+        }
+    };
+
+    const handleRevertSeen = async (order) => {
+        if (!order || markingSeen) return;
+        const ok = await confirm(
+            `¿Devolver el pedido #${order.numero || order.id} (${order.estacion_nombre || order.id_estacion}) de VISTO a PENDIENTE?`
+        );
+        if (!ok) return;
+        try {
+            setMarkingSeen(true);
+            const res = await api.patch(`/operaciones/consulta-pedidos/orders/${order.id}/unseen`);
+            addToast(res.data?.message || 'Pedido devuelto a estado PENDIENTE', 'success');
+            if (selectedOrder && selectedOrder.id === order.id) {
+                setSelectedOrder((prev) => (prev ? { ...prev, estado: 'PENDIENTE', edit_policy: null } : null));
+            }
+            fetchOrders(false);
+        } catch (err) {
+            addToast(err.response?.data?.error || 'Error al devolver pedido a pendiente', 'error');
         } finally {
             setMarkingSeen(false);
         }
@@ -861,13 +884,29 @@ export default function ConsultaPedidos() {
                                                     </button>
                                                 )}
 
+                                                {est === 'VISTO' && canEditOrders && !order.edit_policy?.hasFinancialLinks && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleRevertSeen(order);
+                                                        }}
+                                                        disabled={markingSeen}
+                                                        className="icon-btn"
+                                                        title="Devolver pedido de VISTO a PENDIENTE"
+                                                        style={{ padding: '4px', color: '#f59e0b' }}
+                                                    >
+                                                        <RotateCcw size={13} />
+                                                    </button>
+                                                )}
+
                                                 {canEditOrders && (() => {
                                                     const isMetaOnly = est === 'RECIBIDO' || Boolean(order.edit_policy?.restrictedToPaymentMeta);
                                                     const editTitle = order.edit_policy?.summary || (
                                                         est === 'RECIBIDO'
                                                             ? 'Pedido RECIBIDO: solo permite complementar forma de pago y observación'
                                                             : est === 'VISTO'
-                                                                ? 'Pedido VISTO: permite recortes de galones, costos/flete y forma de pago'
+                                                                ? 'Pedido VISTO: permite editar fecha, N° de orden, galones, costos/flete y forma de pago'
                                                                 : 'Editar pedido ingresado (recortes, transporte, costos o forma de pago)'
                                                     );
                                                     return (

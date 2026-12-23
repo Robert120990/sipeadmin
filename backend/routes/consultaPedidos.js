@@ -343,7 +343,7 @@ function evaluateOrderEditPolicy(order = {}, options = {}) {
     }
 
     if (estado === 'VISTO') {
-        warnings.push('La estación ya marcó este pedido como VISTO. Fecha, N° de orden y estación quedan protegidos; puedes ajustar recortes de galones, costos/flete y forma de pago.');
+        warnings.push('Pedido en estado VISTO (sin descarga ni vínculos financieros). Puedes ajustar fecha, N° de orden (salvo viaje compartido), galones, costos/flete y forma de pago con motivo obligatorio; la estación queda protegida.');
         return {
             tier: 'VISTO_CONTROLLED',
             estado,
@@ -353,8 +353,8 @@ function evaluateOrderEditPolicy(order = {}, options = {}) {
             restrictedToPaymentMeta: false,
             requiresReason: true,
             editableFields: {
-                fecha: isAdmin,
-                numero: isAdmin && !isShared,
+                fecha: true,
+                numero: !isShared,
                 id_estacion: isAdmin && !isShared,
                 id_carrier_local: true,
                 pipa: true,
@@ -367,7 +367,7 @@ function evaluateOrderEditPolicy(order = {}, options = {}) {
             warnings,
             summary: isAdmin
                 ? 'Pedido VISTO (Admin): edición operativa habilitada con motivo obligatorio y registro en bitácora.'
-                : 'Pedido VISTO: permite recortes de galones, costos, transporte/flete y forma de pago (requiere motivo del cambio).'
+                : 'Pedido VISTO: permite editar fecha, N° de orden, galones, costos, transporte/flete y forma de pago (requiere motivo del cambio).'
         };
     }
 
@@ -584,7 +584,7 @@ function validateEditOrderPayload(body = {}, existingOrder = {}, options = {}) {
         } else if (policy.tier === 'LINKED_META_ONLY') {
             contextMsg = `Este pedido ya tiene vínculos financieros/costos en RRS; solo se permite actualizar Forma de Pago y Observación (bloqueado: ${attemptedLocked.join(', ')}).`;
         } else if (policy.tier === 'VISTO_CONTROLLED') {
-            contextMsg = `El pedido ya está en estado VISTO por la estación; no se puede cambiar ${attemptedLocked.join(', ')} (solo recortes de galones, costos, transporte/flete y forma de pago).`;
+            contextMsg = `El pedido ya está en estado VISTO; no se puede cambiar ${attemptedLocked.join(', ')} (solo Admin puede reasignar estación y en viajes compartidos el N° de orden queda protegido).`;
         } else if (policy.isShared) {
             contextMsg = `Este pedido pertenece a un viaje compartido; no se puede cambiar ${attemptedLocked.join(', ')}.`;
         }
@@ -1260,6 +1260,92 @@ router.patch('/orders/:id/seen', authenticateToken, requirePermission(consultaPe
         });
     } catch (error) {
         sendSafeError(res, error, 'Error al marcar pedido como visto');
+    }
+});
+
+// 3b. PATCH /orders/:id/unseen — Revertir pedido de VISTO a PENDIENTE si no tiene vínculos financieros (ADM-0041)
+router.patch('/orders/:id/unseen', authenticateToken, requirePermission(editConsultaPedidosPerms), async (req, res) => {
+    let conn = null;
+    try {
+        const orderId = parseInt(req.params.id, 10);
+        if (!Number.isFinite(orderId) || orderId <= 0) {
+            return res.status(400).json({ error: 'Identificador de pedido inválido.' });
+        }
+
+        const externalDb = await getExternalDb();
+        conn = await externalDb.getConnection();
+        await conn.beginTransaction();
+
+        const [orders] = await conn.query(
+            'SELECT * FROM web_pedidos WHERE id = ? FOR UPDATE',
+            [orderId]
+        );
+        if (!orders.length) {
+            await conn.rollback();
+            return res.status(404).json({ error: 'Pedido no encontrado.' });
+        }
+
+        const order = orders[0];
+        const estadoActual = String(order.estado || '').trim().toUpperCase();
+        if (estadoActual === 'RECIBIDO') {
+            await conn.rollback();
+            return res.status(400).json({ error: 'El pedido ya fue recibido y no puede devolverse a PENDIENTE.' });
+        }
+        if (estadoActual !== 'VISTO') {
+            await conn.rollback();
+            return res.status(400).json({ error: 'Solo los pedidos en estado VISTO pueden devolverse a PENDIENTE.' });
+        }
+
+        const linksMap = await loadOrderFinancialLinks(conn, [orderId]);
+        const links = linksMap.get(orderId) || { vouchers: 0, movimientos: 0, costos: 0 };
+        if (links.vouchers > 0 || links.movimientos > 0 || links.costos > 0) {
+            await conn.rollback();
+            return res.status(409).json({
+                error: 'No se puede devolver a PENDIENTE porque el pedido ya tiene vínculos financieros o costos registrados en RRS.'
+            });
+        }
+
+        await conn.query(
+            "UPDATE web_pedidos SET estado = 'PENDIENTE' WHERE id = ?",
+            [orderId]
+        );
+        await conn.commit();
+
+        try {
+            const localDb = getDb();
+            if (localDb) {
+                logAction(
+                    localDb,
+                    req,
+                    'UPDATE',
+                    'operaciones.consulta-pedidos.orders.unseen',
+                    String(orderId),
+                    JSON.stringify({
+                        pedido_id: orderId,
+                        numero: order.numero,
+                        id_estacion: order.id_estacion,
+                        estado_anterior: 'VISTO',
+                        estado_nuevo: 'PENDIENTE'
+                    })
+                );
+            }
+        } catch (_) {
+            // Audit log write must never fail a committed response
+        }
+
+        res.json({
+            success: true,
+            message: `Pedido #${order.numero || orderId} devuelto a estado PENDIENTE exitosamente.`
+        });
+    } catch (error) {
+        if (conn) {
+            try { await conn.rollback(); } catch (_) { /* ignore */ }
+        }
+        sendSafeError(res, error, 'Error al devolver pedido a pendiente');
+    } finally {
+        if (conn) {
+            conn.release();
+        }
     }
 });
 

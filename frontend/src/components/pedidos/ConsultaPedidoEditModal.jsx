@@ -26,6 +26,7 @@ const FUEL_ROWS = [
 ];
 
 const QUICK_REASONS = [
+    'Reprogramación de fecha / N° de orden',
     'Recorte de galones en terminal',
     'Agregar forma de pago',
     'Ajuste de flete o pipa',
@@ -115,11 +116,13 @@ function buildFallbackPolicy(order, isAdmin) {
             restrictedToPaymentMeta: false,
             requiresReason: true,
             isShared,
-            warnings: ['La estación ya marcó este pedido como VISTO. Fecha, N° de orden y estación quedan protegidos; puedes ajustar recortes de galones, costos/flete y forma de pago.'],
-            summary: 'Pedido VISTO: permite recortes de galones, costos, transporte/flete y forma de pago.',
+            warnings: ['Pedido en estado VISTO (sin descarga ni vínculos financieros). Puedes ajustar fecha, N° de orden (salvo viaje compartido), galones, costos/flete y forma de pago con motivo obligatorio; la estación queda protegida.'],
+            summary: isAdmin
+                ? 'Pedido VISTO (Admin): edición operativa habilitada con motivo obligatorio y registro en bitácora.'
+                : 'Pedido VISTO: permite editar fecha, N° de orden, galones, costos, transporte/flete y forma de pago (requiere motivo del cambio).',
             editableFields: {
-                fecha: Boolean(isAdmin),
-                numero: Boolean(isAdmin) && !isShared,
+                fecha: true,
+                numero: !isShared,
                 id_estacion: Boolean(isAdmin) && !isShared,
                 id_carrier_local: true,
                 pipa: true,

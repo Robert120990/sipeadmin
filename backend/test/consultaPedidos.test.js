@@ -136,7 +136,7 @@ describe('Consulta de Pedidos (RRS) - Helpers y Contratos', () => {
         assert.strictEqual(okCheque.parsed.cheques.length, 1);
     });
 
-    it('debe exponer las 11 rutas HTTP esperadas en el router', () => {
+    it('debe exponer las 12 rutas HTTP esperadas en el router', () => {
         const signatures = consultaPedidosRouter.stack
             .filter((layer) => layer.route)
             .map((layer) => `${Object.keys(layer.route.methods).join(',').toUpperCase()} ${layer.route.path}`);
@@ -147,6 +147,7 @@ describe('Consulta de Pedidos (RRS) - Helpers y Contratos', () => {
             'GET /orders',
             'PUT /orders/:id',
             'PATCH /orders/:id/seen',
+            'PATCH /orders/:id/unseen',
             'GET /banks',
             'GET /bank-accounts',
             'GET /vouchers/validate',

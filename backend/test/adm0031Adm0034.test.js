@@ -100,10 +100,15 @@ describe('ADM-0034: Edición Mitigada de Pedidos Ingresados en Consulta de Pedid
         assert.strictEqual(vistoUserPolicy.tier, 'VISTO_CONTROLLED');
         assert.strictEqual(vistoUserPolicy.editableFields.gallons, true);
         assert.strictEqual(vistoUserPolicy.editableFields.forma_pago, true);
+        assert.strictEqual(vistoUserPolicy.editableFields.fecha, true);
+        assert.strictEqual(vistoUserPolicy.editableFields.numero, true);
         assert.strictEqual(vistoUserPolicy.editableFields.id_estacion, false);
-        assert.strictEqual(vistoUserPolicy.editableFields.numero, false);
-        assert.strictEqual(vistoUserPolicy.editableFields.fecha, false);
         assert.strictEqual(vistoUserPolicy.requiresReason, true);
+
+        const vistoSharedPolicy = evaluateOrderEditPolicy({ ...pendingOrder, estado: 'VISTO', compartido: 8500 }, { isAdmin: false });
+        assert.strictEqual(vistoSharedPolicy.editableFields.fecha, true);
+        assert.strictEqual(vistoSharedPolicy.editableFields.numero, false);
+        assert.strictEqual(vistoSharedPolicy.editableFields.id_estacion, false);
 
         const linkedPolicy = evaluateOrderEditPolicy(
             { ...pendingOrder, estado: 'VISTO' },
@@ -152,16 +157,20 @@ describe('ADM-0034: Edición Mitigada de Pedidos Ingresados en Consulta de Pedid
         assert.ok(res.changes.p_super && res.changes.p_super.before === 2000 && res.changes.p_super.after === 1000);
     });
 
-    it('debe mitigar estado VISTO: permite recortes y forma de pago, bloquea cambio de estación/orden para no-Admin', () => {
+    it('debe mitigar estado VISTO (ADM-0041): permite fecha, N° de orden, recortes y forma de pago con motivo; bloquea estación para no-Admin y orden en compartido', () => {
         const vistoOrder = { ...pendingOrder, estado: 'VISTO' };
 
         const okCut = validateEditOrderPayload({
             expected_estado: 'VISTO',
+            fecha: '2026-12-23',
+            numero: '30257035-R',
             p_super: 1300,
             forma_pago: 'SHELL CHALCHUAPA - $38,246.75 - PROM#1897',
-            motivo_cambio: 'Recorte de terminal y forma de pago Chalchuapa'
+            motivo_cambio: 'Reprogramación de fecha a día 23 y recorte en terminal'
         }, vistoOrder, { isAdmin: false });
         assert.strictEqual(okCut.valid, true);
+        assert.strictEqual(okCut.parsed.fecha, '2026-12-23');
+        assert.strictEqual(okCut.parsed.numero, '30257035-R');
         assert.strictEqual(okCut.parsed.p_super, 1300);
 
         const blockedStation = validateEditOrderPayload({
@@ -171,6 +180,14 @@ describe('ADM-0034: Edición Mitigada de Pedidos Ingresados en Consulta de Pedid
         }, vistoOrder, { isAdmin: false });
         assert.strictEqual(blockedStation.valid, false);
         assert.match(blockedStation.error, /VISTO/i);
+
+        const blockedSharedNumero = validateEditOrderPayload({
+            expected_estado: 'VISTO',
+            numero: '99999',
+            motivo_cambio: 'Intento cambiar orden en viaje compartido'
+        }, { ...vistoOrder, compartido: 8500 }, { isAdmin: false });
+        assert.strictEqual(blockedSharedNumero.valid, false);
+        assert.match(blockedSharedNumero.error, /VISTO/i);
 
         const missingReason = validateEditOrderPayload({
             expected_estado: 'VISTO',
@@ -286,6 +303,11 @@ describe('ADM-0034: Edición Mitigada de Pedidos Ingresados en Consulta de Pedid
                 body: JSON.stringify({ forma_pago: 'TEST' })
             });
             assert.strictEqual(putRes.status, 401);
+
+            const unseenRes = await fetch(`${baseUrl}/api/operaciones/consulta-pedidos/orders/1/unseen`, {
+                method: 'PATCH'
+            });
+            assert.strictEqual(unseenRes.status, 401);
         });
     });
 
@@ -304,6 +326,7 @@ describe('ADM-0034: Edición Mitigada de Pedidos Ingresados en Consulta de Pedid
         assert.ok(authUtilSrc.includes('syncStoredUser') && authUtilSrc.includes('USER_UPDATED_EVENT'), 'auth.js debe exponer syncStoredUser');
         assert.ok(layoutSrc.includes("api.get('/verify')") && layoutSrc.includes('syncStoredUser'), 'DashboardLayout debe sincronizar permisos vivos con /api/verify');
         assert.ok(pageSrc.includes('ConsultaPedidoEditModal') && pageSrc.includes('onDoubleClick') && pageSrc.includes('serverCapabilities'), 'ConsultaPedidos debe integrar ConsultaPedidoEditModal, doble clic y capabilities del servidor');
+        assert.ok(pageSrc.includes('useConfirm') && pageSrc.includes('/unseen'), 'ConsultaPedidos debe usar useConfirm y soportar revertir VISTO a PENDIENTE vía /unseen');
         assert.ok(modalSrc.includes('form-grid form-grid-3') && modalSrc.includes('table-responsive') && modalSrc.includes('expected_estado') && modalSrc.includes('motivo_cambio'), 'ConsultaPedidoEditModal debe cumplir reglas responsive, bloqueo optimista y motivo de cambio');
     });
 });
