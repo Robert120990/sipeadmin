@@ -49,6 +49,28 @@ const MAX_DELIVERY_CACHE = 200;
 const ipHits = new Map();
 const seenDeliveries = new Map();
 
+function logWebhook(level, statusCode, reason, meta = {}) {
+    const parts = [
+        `[${new Date().toISOString()}]`,
+        '[Webhook]',
+        `status=${statusCode}`,
+        `reason=${reason}`
+    ];
+    for (const [k, v] of Object.entries(meta)) {
+        if (v !== undefined && v !== null && v !== '') {
+            parts.push(`${k}=${String(v).replace(/\s+/g, '_')}`);
+        }
+    }
+    const line = parts.join(' ');
+    if (level === 'error') {
+        console.error(line);
+    } else if (level === 'warn') {
+        console.warn(line);
+    } else {
+        console.log(line);
+    }
+}
+
 function isRateLimited(ip) {
     const now = Date.now();
     const entry = ipHits.get(ip);
@@ -138,12 +160,14 @@ const server = http.createServer((req, res) => {
     }
 
     if (req.method !== 'POST') {
+        logWebhook('warn', 405, 'method_not_allowed', { method: req.method, path: reqPath, ip: req.socket?.remoteAddress });
         res.writeHead(405, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Method Not Allowed' }));
     }
 
     const clientIp = req.socket?.remoteAddress || 'unknown';
     if (isRateLimited(clientIp)) {
+        logWebhook('warn', 429, 'rate_limited', { ip: clientIp, path: reqPath });
         res.writeHead(429, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Too Many Requests' }));
     }
@@ -157,6 +181,7 @@ const server = http.createServer((req, res) => {
         totalBytes += chunk.length;
         if (totalBytes > MAX_PAYLOAD_BYTES) {
             payloadTooLarge = true;
+            logWebhook('warn', 413, 'payload_too_large', { ip: clientIp, bytes: totalBytes });
             if (!res.headersSent) {
                 res.writeHead(413, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ error: 'Payload Too Large' }));
@@ -171,15 +196,19 @@ const server = http.createServer((req, res) => {
         if (payloadTooLarge) return;
         const rawBody = Buffer.concat(chunks);
         const body = rawBody.toString('utf8');
-        const sig = req.headers['x-hub-signature-256'] || '';
+        const sig = String(req.headers['x-hub-signature-256'] || '');
         const ghEvent = String(req.headers['x-github-event'] || '').toLowerCase();
+        const deliveryId = String(req.headers['x-github-delivery'] || '').trim();
+        const forwardedFor = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || clientIp;
 
         if (!SECRET) {
+            logWebhook('error', 503, 'missing_server_secret', { ip: forwardedFor, event: ghEvent, delivery: deliveryId });
             res.writeHead(503, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ error: 'Webhook secret not configured on server' }));
         }
 
         if (!sig) {
+            logWebhook('warn', 401, 'missing_signature_header', { ip: forwardedFor, event: ghEvent, delivery: deliveryId, bytes: rawBody.length });
             res.writeHead(401, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ error: 'Missing x-hub-signature-256 header' }));
         }
@@ -191,21 +220,31 @@ const server = http.createServer((req, res) => {
             const digestBuffer = Buffer.from(digest, 'utf8');
 
             if (sigBuffer.length !== digestBuffer.length || !crypto.timingSafeEqual(sigBuffer, digestBuffer)) {
+                logWebhook('warn', 401, 'invalid_signature', {
+                    ip: forwardedFor,
+                    event: ghEvent,
+                    delivery: deliveryId,
+                    sigLen: sigBuffer.length,
+                    expectedLen: digestBuffer.length,
+                    bytes: rawBody.length
+                });
                 res.writeHead(401, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ error: 'Invalid signature' }));
             }
         } catch (cryptoErr) {
+            logWebhook('warn', 400, 'signature_verification_error', { ip: forwardedFor, event: ghEvent, delivery: deliveryId });
             res.writeHead(400, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ error: 'Signature verification failed' }));
         }
 
         if (ghEvent !== 'push') {
+            logWebhook('info', 200, 'ignored_event', { ip: forwardedFor, event: ghEvent || 'missing', delivery: deliveryId });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ message: `Ignored GitHub event '${ghEvent || 'missing'}'. Only 'push' triggers deploy.` }));
         }
 
-        const deliveryId = String(req.headers['x-github-delivery'] || '').trim();
         if (deliveryId && isDuplicateDelivery(deliveryId)) {
+            logWebhook('info', 200, 'duplicate_delivery', { ip: forwardedFor, delivery: deliveryId });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ message: 'Duplicate delivery ignored' }));
         }
@@ -216,17 +255,20 @@ const server = http.createServer((req, res) => {
             const targetRef = `refs/heads/${BRANCH}`;
 
             if (payload.deleted) {
+                logWebhook('info', 200, 'ignored_branch_deletion', { ref, delivery: deliveryId });
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ message: `Ignored branch deletion event for ${ref}.` }));
             }
 
             if (ref !== targetRef) {
+                logWebhook('info', 200, 'ignored_ref', { ref: ref || 'empty', targetRef, delivery: deliveryId });
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ message: `Ignored push to ${ref}. Watching ${targetRef}.` }));
             }
 
             if (isDeploying) {
                 pendingDeploy = true;
+                logWebhook('info', 202, 'queued_followup_deploy', { ref, delivery: deliveryId });
                 res.writeHead(202, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ message: 'Deployment in progress; follow-up deploy queued' }));
             }
@@ -234,9 +276,10 @@ const server = http.createServer((req, res) => {
             res.writeHead(202, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ message: 'Deployment started' }));
 
-            console.log(`[${new Date().toISOString()}] GitHub Webhook triggered for ${BRANCH}. Running deploy.sh...`);
+            logWebhook('info', 202, 'deploy_triggered', { ref, delivery: deliveryId, after: String(payload.after || '').slice(0, 8) });
             runDeploy();
         } catch (err) {
+            logWebhook('warn', 400, 'invalid_json_payload', { ip: forwardedFor, delivery: deliveryId, message: err.message });
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: `Bad Request: ${err.message}` }));
         }
