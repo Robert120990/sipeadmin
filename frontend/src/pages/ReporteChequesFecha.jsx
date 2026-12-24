@@ -143,15 +143,17 @@ export default function ReporteChequesFecha() {
     const [hasta, setHasta] = useState(initialRange.hasta);
     const [excluirAnulados, setExcluirAnulados] = useState(false);
     const [excluirReservados, setExcluirReservados] = useState(false);
+    const [excluirNoEmitidos, setExcluirNoEmitidos] = useState(false);
 
     const filtersRef = useRef({
         selectedCuentaId: '',
         desde: initialRange.desde,
         hasta: initialRange.hasta,
         excluirAnulados: false,
-        excluirReservados: false
+        excluirReservados: false,
+        excluirNoEmitidos: false
     });
-    filtersRef.current = { selectedCuentaId, desde, hasta, excluirAnulados, excluirReservados };
+    filtersRef.current = { selectedCuentaId, desde, hasta, excluirAnulados, excluirReservados, excluirNoEmitidos };
 
     // Results & R3.3 Aging Filter state
     const [cheques, setCheques] = useState([]);
@@ -175,6 +177,7 @@ export default function ReporteChequesFecha() {
         const targetHasta = overrides.hasta ?? cur.hasta;
         const targetExclAnul = overrides.excluirAnulados ?? cur.excluirAnulados;
         const targetExclRes = overrides.excluirReservados ?? cur.excluirReservados;
+        const targetExclNoEmit = overrides.excluirNoEmitidos ?? cur.excluirNoEmitidos;
 
         if (!targetCuentaId) {
             addToast('Seleccione una cuenta bancaria', 'warning');
@@ -196,7 +199,8 @@ export default function ReporteChequesFecha() {
                 desde: targetDesde,
                 hasta: targetHasta,
                 excluir_anulados: targetExclAnul,
-                excluir_reservados: targetExclRes
+                excluir_reservados: targetExclRes,
+                excluir_no_emitidos: targetExclNoEmit
             };
             const res = await api.get('/cheques/reporte-fecha', { params });
             setCheques(res.data || []);
@@ -679,6 +683,15 @@ export default function ReporteChequesFecha() {
                             />
                             <span>Ocultar Reservados</span>
                         </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.8rem', userSelect: 'none' }}>
+                            <input
+                                type="checkbox"
+                                checked={excluirNoEmitidos}
+                                onChange={(e) => setExcluirNoEmitidos(e.target.checked)}
+                                style={{ width: '16px', height: '16px', margin: 0, cursor: 'pointer' }}
+                            />
+                            <span>Ocultar No Emitidos</span>
+                        </label>
                     </div>
                 </form>
             </div>
@@ -874,7 +887,9 @@ export default function ReporteChequesFecha() {
                                                 <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600 }}>
                                                     {c.cheque || c.llave}
                                                 </td>
-                                                <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>{c.fecha}</td>
+                                                <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
+                                                    {c.fecha || <span style={{ color: '#f59e0b', fontStyle: 'italic' }}>Sin fecha</span>}
+                                                </td>
                                                 <td style={{ padding: '0.45rem 0.5rem', fontWeight: 500 }}>{c.a_nombre}</td>
                                                 <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 600, color: isAnulado ? 'var(--text-muted)' : 'var(--primary)', whiteSpace: 'nowrap' }}>
                                                     ${formatMonto(c.valor)}

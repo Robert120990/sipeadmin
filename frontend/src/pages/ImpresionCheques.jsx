@@ -257,6 +257,15 @@ export default function ImpresionCheques() {
             return;
         }
 
+        const noEmitidosSel = selectedCheques.filter(c => Boolean(c.fue_noemitido));
+        if (noEmitidosSel.length > 0) {
+            addToast(
+                `No puede imprimir cheques marcados como No Emitido (${noEmitidosSel.map(c => `#${c.cheque || c.llave}`).slice(0, 5).join(', ')}). Complételos primero en Bancos → Cheques.`,
+                'warning'
+            );
+            return;
+        }
+
         const reimpresos = selectedCheques.filter(c => Number(c.veces_impreso || 0) > 0);
         if (reimpresos.length > 0) {
             const listaNumeros = reimpresos.slice(0, 10).map(c => `#${c.cheque || c.llave}`).join(', ') +
@@ -327,6 +336,10 @@ export default function ImpresionCheques() {
         if (printing) return;
         if (!currentFormato) {
             addToast('Debe seleccionar un formato de impresión válido', 'warning');
+            return;
+        }
+        if (cheque.fue_noemitido) {
+            addToast(`El cheque #${cheque.cheque || cheque.llave} figura como No Emitido. Complételo en Bancos → Cheques antes de imprimir.`, 'warning');
             return;
         }
 
@@ -647,7 +660,8 @@ export default function ImpresionCheques() {
                                     {visibleCheques.map(c => {
                                         const isSelected = selectedIds.includes(c.id);
                                         const isAnulado = Boolean(c.cheque_anulado);
-                                        const isReservado = Boolean(c.es_reservado || c.fue_noemitido);
+                                        const isNoEmitido = Boolean(c.fue_noemitido);
+                                        const isReservado = Boolean(c.es_reservado);
 
                                         return (
                                             <tr
@@ -670,7 +684,9 @@ export default function ImpresionCheques() {
                                                 <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600 }}>
                                                     {c.cheque || c.llave}
                                                 </td>
-                                                <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>{c.fecha}</td>
+                                                <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
+                                                    {c.fecha || <span style={{ color: '#f59e0b', fontStyle: 'italic' }}>Sin fecha</span>}
+                                                </td>
                                                 <td style={{ padding: '0.45rem 0.5rem', fontWeight: 500 }}>{c.a_nombre}</td>
                                                 <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--primary)' }}>
                                                     ${formatMonto(c.valor)}
@@ -683,6 +699,10 @@ export default function ImpresionCheques() {
                                                         {isAnulado ? (
                                                             <span style={{ padding: '0.15rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#ef4444' }}>
                                                                 Anulado
+                                                            </span>
+                                                        ) : isNoEmitido ? (
+                                                            <span style={{ padding: '0.15rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', backgroundColor: 'rgba(107, 114, 128, 0.18)', color: '#9ca3af' }}>
+                                                                No Emitido
                                                             </span>
                                                         ) : isReservado ? (
                                                             <span style={{ padding: '0.15rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}>

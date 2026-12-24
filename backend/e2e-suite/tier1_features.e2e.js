@@ -1274,4 +1274,234 @@ describe('Tier 1 — Opaque-Box Feature Coverage (R2–R7, F2–F29)', () => {
             assert.match(mibotModalSrc, /incluir_adjuntos|attachment_ids/);
         });
     });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // AREA 6: Cheques No Emitidos (fecha NULL), Pestañas, BUSCA y Completar/Emitir (F29–F31)
+    // ─────────────────────────────────────────────────────────────────────────
+    describe('Area 6 — Gestión de No Emitidos, BUSCA sin fechas y Completar / Emitir (F29–F31)', () => {
+        it('F29: Cheques No Emitidos con fecha NULL — creación, inclusión automática en pestaña NO_EMITIDOS, BUSCA ignora fechas y reporte-fecha excluye No Emitidos', async () => {
+            // 1. Crear cheque No Emitido sin fecha (como SIPE de escritorio)
+            const noEmitRes = await harness.request('POST', '/api/cheques', {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: null,
+                    cheque: '385908',
+                    valor: 0,
+                    a_nombre: 'PRODUCTOS ALIMENTICIOS DIANA, S.A. DE C.V.',
+                    concepto: '***** CHEQUE NO EMITIDO *****',
+                    fue_noemitido: true
+                }
+            });
+            assert.equal(noEmitRes.status, 201);
+
+            // 2. Crear un No Emitido CON fecha en octubre y un Reservado histórico en mayo
+            const noEmitDated = await harness.request('POST', '/api/cheques', {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: '2026-10-18',
+                    cheque: '385909',
+                    valor: 0,
+                    a_nombre: 'LA CONSTANCIA',
+                    concepto: '***** CHEQUE NO EMITIDO *****',
+                    fue_noemitido: true
+                }
+            });
+            assert.equal(noEmitDated.status, 201);
+
+            const oldReservado = await harness.request('POST', '/api/cheques', {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: '2025-05-10',
+                    cheque: '385999',
+                    valor: 0,
+                    a_nombre: 'RESERVADO VIEJO',
+                    concepto: 'RESERVA',
+                    es_reservado: true
+                }
+            });
+            assert.equal(oldReservado.status, 201);
+
+            // 3. En pestaña TODOS con filtro de octubre, el fecha=NULL queda excluido del rango
+            const todosOct = await harness.request(
+                'GET',
+                '/api/cheques?cuenta_bancaria_id=1&desde=2026-10-01&hasta=2026-10-31&estado=TODOS',
+                { userId: 2 }
+            );
+            assert.equal(todosOct.status, 200);
+            assert.equal(todosOct.data.some((c) => c.cheque === '385908'), false);
+
+            // 4. En pestaña NO_EMITIDOS con mismo filtro de fechas, incluye fecha IS NULL automáticamente arriba
+            const tabNoEmit = await harness.request(
+                'GET',
+                '/api/cheques?cuenta_bancaria_id=1&desde=2026-10-01&hasta=2026-10-31&estado=NO_EMITIDOS',
+                { userId: 2 }
+            );
+            assert.equal(tabNoEmit.status, 200);
+            assert.equal(tabNoEmit.data.length, 2);
+            assert.equal(tabNoEmit.data[0].cheque, '385908');
+            assert.equal(tabNoEmit.data[0].fecha, null);
+            assert.equal(tabNoEmit.data[1].cheque, '385909');
+
+            // 5. Pestaña RESERVADOS y ANULADOS filtran exactamente su estado
+            const tabRes = await harness.request('GET', '/api/cheques?cuenta_bancaria_id=1&estado=RESERVADOS', { userId: 2 });
+            assert.equal(tabRes.status, 200);
+            assert.ok(tabRes.data.some((c) => c.cheque === '385999'));
+            assert.equal(tabRes.data.some((c) => c.cheque === '385908'), false);
+
+            // 6. BUSCA directa (?cheque=...) ignora rango de fechas y encuentra tanto sin fecha como históricos
+            const buscaNoDate = await harness.request(
+                'GET',
+                '/api/cheques?cheque=385908&estado=TODOS',
+                { userId: 2 }
+            );
+            assert.equal(buscaNoDate.status, 200);
+            assert.equal(buscaNoDate.data.length, 1);
+            assert.equal(buscaNoDate.data[0].cheque, '385908');
+
+            const buscaOld = await harness.request(
+                'GET',
+                '/api/cheques?cheque=385999&estado=TODOS',
+                { userId: 2 }
+            );
+            assert.equal(buscaOld.status, 200);
+            assert.equal(buscaOld.data.length, 1);
+            assert.equal(buscaOld.data[0].cheque, '385999');
+
+            // 7. Reporte por fecha soporta excluir_no_emitidos=true
+            const repWithNoEmit = await harness.request(
+                'GET',
+                '/api/cheques/reporte-fecha?cuenta_bancaria_id=1&desde=2026-10-01&hasta=2026-10-31&excluir_no_emitidos=false',
+                { userId: 2 }
+            );
+            assert.equal(repWithNoEmit.status, 200);
+            assert.ok(repWithNoEmit.data.some((c) => c.cheque === '385909'));
+
+            const repExclNoEmit = await harness.request(
+                'GET',
+                '/api/cheques/reporte-fecha?cuenta_bancaria_id=1&desde=2026-10-01&hasta=2026-10-31&excluir_no_emitidos=true',
+                { userId: 2 }
+            );
+            assert.equal(repExclNoEmit.status, 200);
+            assert.equal(repExclNoEmit.data.some((c) => c.cheque === '385909'), false);
+
+            // 8. Mientras sigan No Emitidos no alteran saldo chequera ($1525) ni entran en Conciliación
+            const chipBefore = await harness.request('GET', '/api/cheques/cuenta-resumen/1', { userId: 2 });
+            assert.equal(Number(chipBefore.data.saldo_chequera), 1525);
+        });
+
+        it('F30: Completar / Emitir cheque No Emitido valida fecha/monto/período cerrado y actualiza saldo, conciliación y auditoría', async () => {
+            const createStub = await harness.request('POST', '/api/cheques', {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: null,
+                    cheque: '385950',
+                    valor: 0,
+                    a_nombre: 'PROVEEDOR ESTACION',
+                    concepto: '***** CHEQUE NO EMITIDO *****',
+                    fue_noemitido: true
+                }
+            });
+            assert.equal(createStub.status, 201);
+            const stubId = createStub.data.id;
+
+            // Intentar emitir sin fecha -> 400
+            const noDateEmit = await harness.request('PUT', `/api/cheques/${stubId}`, {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: '',
+                    cheque: '385950',
+                    valor: 225.00,
+                    a_nombre: 'PROVEEDOR ESTACION',
+                    concepto: 'PAGO FACTURA',
+                    fue_noemitido: false
+                }
+            });
+            assert.equal(noDateEmit.status, 400);
+
+            // Intentar emitir con valor $0 -> 400
+            const zeroEmit = await harness.request('PUT', `/api/cheques/${stubId}`, {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: '2026-10-25',
+                    cheque: '385950',
+                    valor: 0,
+                    a_nombre: 'PROVEEDOR ESTACION',
+                    concepto: 'PAGO FACTURA',
+                    fue_noemitido: false
+                }
+            });
+            assert.equal(zeroEmit.status, 400);
+
+            // Cerrar octubre hasta 2026-10-20 y validar rechazo 423 si fecha destino cae en período cerrado
+            harness.mockDb.getState().conciliacion_periodos.push({
+                id: 410, cuenta_bancaria_id: 1, fecha_corte: '2026-10-20', estado: 'CERRADO'
+            });
+            const closedEmit = await harness.request('PUT', `/api/cheques/${stubId}`, {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: '2026-10-15',
+                    cheque: '385950',
+                    valor: 225.00,
+                    a_nombre: 'PROVEEDOR ESTACION',
+                    concepto: 'PAGO FACTURA',
+                    fue_noemitido: false
+                }
+            });
+            assert.equal(closedEmit.status, 423);
+
+            // Completar correctamente después de corte cerrado (2026-10-28)
+            const okEmit = await harness.request('PUT', `/api/cheques/${stubId}`, {
+                userId: 2,
+                body: {
+                    cuenta_bancaria_id: 1,
+                    fecha: '2026-10-28',
+                    cheque: '385950',
+                    valor: 225.00,
+                    a_nombre: 'PROVEEDOR ESTACION',
+                    concepto: 'PAGO FACTURA 445',
+                    fue_noemitido: false
+                }
+            });
+            assert.equal(okEmit.status, 200);
+
+            // Sale de pestaña NO_EMITIDOS y aparece en Conciliación + reduce saldo_chequera (1525 - 225 = 1300)
+            const noEmitAfter = await harness.request('GET', '/api/cheques?cuenta_bancaria_id=1&estado=NO_EMITIDOS', { userId: 2 });
+            assert.equal(noEmitAfter.data.some((c) => Number(c.id) === Number(stubId)), false);
+
+            const chipAfter = await harness.request('GET', '/api/cheques/cuenta-resumen/1', { userId: 2 });
+            assert.equal(Number(chipAfter.data.saldo_chequera), 1300);
+
+            const concAfter = await harness.request('GET', '/api/bancos/conciliacion/data?cuenta_id=1&desde=2026-10-01&hasta=2026-10-31', { userId: 3 });
+            assert.equal(concAfter.status, 200);
+            assert.equal(Number(concAfter.data.resumen.cargos_cheques_en_transito), 400); // 175 + 225
+            assert.ok(concAfter.data.pendientes.some((p) => p.origen_tipo === 'CK' && String(p.documento) === '385950'));
+
+            const audits = harness.mockDb.getState().bancos_auditoria_detalle.filter((a) => a.entidad === 'cheques' && Number(a.entidad_id) === Number(stubId));
+            assert.ok(audits.some((a) => a.accion === 'EMITIR_NO_EMITIDO'));
+        });
+
+        it('F31: Contratos estáticos Frontend — Cheques.jsx, ReporteChequesFecha.jsx e ImpresionCheques.jsx soportan flujo completo sin inconsistencias', () => {
+            const chequesSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'pages/Cheques.jsx'), 'utf8');
+            assert.match(chequesSrc, /ESTADO_TABS/);
+            assert.match(chequesSrc, /NO_EMITIDOS/);
+            assert.match(chequesSrc, /handleDirectBuscaSubmit/);
+            assert.match(chequesSrc, /handleCompletarEmitir/);
+            assert.match(chequesSrc, /Completar \/ Emitir/);
+
+            const repSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'pages/ReporteChequesFecha.jsx'), 'utf8');
+            assert.match(repSrc, /excluir_no_emitidos/);
+            assert.match(repSrc, /Ocultar No Emitidos/);
+
+            const impSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'pages/ImpresionCheques.jsx'), 'utf8');
+            assert.match(impSrc, /No Emitido/);
+            assert.match(impSrc, /fue_noemitido/);
+        });
+    });
 });

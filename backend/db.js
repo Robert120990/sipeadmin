@@ -2004,6 +2004,16 @@ const initDB = async () => {
                     await pool.query('ALTER TABLE cheques MODIFY COLUMN num_partida VARCHAR(50) NULL');
                 }
             } catch (_) { /* ignore if INFORMATION_SCHEMA unavailable in mocks */ }
+            try {
+                const [fechaCols] = await pool.query(
+                    `SELECT IS_NULLABLE
+                     FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cheques' AND COLUMN_NAME = 'fecha'`
+                );
+                if (fechaCols && fechaCols.length > 0 && String(fechaCols[0].IS_NULLABLE || '').toUpperCase() === 'NO') {
+                    await pool.query('ALTER TABLE cheques MODIFY COLUMN fecha DATE NULL');
+                }
+            } catch (_) { /* ignore if INFORMATION_SCHEMA unavailable in mocks */ }
             await ensureColumn('cheques', 'created_by', 'created_by INT NULL');
             await ensureColumn('cheques', 'updated_by', 'updated_by INT NULL');
             await ensureColumn('cheques', 'conciliado_by', 'conciliado_by INT NULL');

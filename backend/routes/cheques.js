@@ -201,7 +201,7 @@ router.get('/rango', authenticateToken, requirePermission(chequeViewPerms), asyn
 });
 
 router.get('/reporte-fecha', authenticateToken, requirePermission(chequeViewPerms), async (req, res) => {
-    const { cuenta_bancaria_id, desde, hasta, excluir_anulados, excluir_reservados } = req.query;
+    const { cuenta_bancaria_id, desde, hasta, excluir_anulados, excluir_reservados, excluir_no_emitidos } = req.query;
     try {
         const cuentaId = parseInt(cuenta_bancaria_id, 10);
         const dbDesde = parseStrictDBDate(desde);
@@ -238,6 +238,10 @@ router.get('/reporte-fecha', authenticateToken, requirePermission(chequeViewPerm
             query += ' AND ch.es_reservado = FALSE';
         }
 
+        if (excluir_no_emitidos === 'true' || excluir_no_emitidos === true) {
+            query += ' AND ch.fue_noemitido = FALSE';
+        }
+
         query += ' ORDER BY ch.fecha ASC, CAST(ch.cheque AS UNSIGNED) ASC, ch.id ASC';
 
         const [rows] = await db.query(query, params);
@@ -256,7 +260,7 @@ router.get('/reporte-fecha', authenticateToken, requirePermission(chequeViewPerm
 });
 
 router.get('/', authenticateToken, requirePermission(chequeViewPerms), async (req, res) => {
-    const { id_empresa, numero_cuenta, cuenta_bancaria_id, desde, hasta, limit, page } = req.query;
+    const { id_empresa, numero_cuenta, cuenta_bancaria_id, desde, hasta, estado, cheque, search, limit, page } = req.query;
     try {
         const db = getDb();
         let whereSql = 'WHERE ch.deleted_at IS NULL ';
@@ -273,21 +277,72 @@ router.get('/', authenticateToken, requirePermission(chequeViewPerms), async (re
             whereSql += ' AND cb.numero = ?';
             params.push(numero_cuenta);
         }
-        if (desde && !parseStrictDBDate(desde)) {
-            return res.status(400).json({ message: 'La fecha inicial (desde) no es válida.' });
+
+        const rawEstado = String(estado || 'TODOS').trim().toUpperCase();
+        const estadoMap = {
+            TODOS: 'TODOS',
+            ALL: 'TODOS',
+            NO_EMITIDO: 'NO_EMITIDOS',
+            NO_EMITIDOS: 'NO_EMITIDOS',
+            RESERVADO: 'RESERVADOS',
+            RESERVADOS: 'RESERVADOS',
+            ANULADO: 'ANULADOS',
+            ANULADOS: 'ANULADOS',
+            EMITIDO: 'EMITIDOS',
+            EMITIDOS: 'EMITIDOS'
+        };
+        const normEstado = estadoMap[rawEstado] || 'TODOS';
+
+        if (normEstado === 'NO_EMITIDOS') {
+            whereSql += ' AND ch.fue_noemitido = TRUE AND ch.cheque_anulado = FALSE';
+        } else if (normEstado === 'RESERVADOS') {
+            whereSql += ' AND ch.es_reservado = TRUE AND ch.cheque_anulado = FALSE';
+        } else if (normEstado === 'ANULADOS') {
+            whereSql += ' AND ch.cheque_anulado = TRUE';
+        } else if (normEstado === 'EMITIDOS') {
+            whereSql += ' AND ch.cheque_anulado = FALSE AND ch.fue_noemitido = FALSE AND ch.es_reservado = FALSE';
         }
-        if (hasta && !parseStrictDBDate(hasta)) {
-            return res.status(400).json({ message: 'La fecha final (hasta) no es válida.' });
+
+        const cleanChequeQuery = String(cheque || '').trim().slice(0, 50);
+        const cleanSearch = String(search || '').trim().slice(0, 120);
+
+        if (cleanChequeQuery) {
+            // Búsqueda directa tipo BUSCA: ignora rango de fechas para encontrar el cheque incluso si tiene fecha NULL o antigua
+            whereSql += ' AND (TRIM(COALESCE(ch.cheque, "")) LIKE ? OR TRIM(COALESCE(ch.llave, "")) = ?)';
+            params.push(`%${cleanChequeQuery}%`, cleanChequeQuery);
+        } else {
+            const dbDesde = desde ? parseStrictDBDate(desde) : null;
+            if (desde && !dbDesde) {
+                return res.status(400).json({ message: 'La fecha inicial (desde) no es válida.' });
+            }
+            const dbHasta = hasta ? parseStrictDBDate(hasta) : null;
+            if (hasta && !dbHasta) {
+                return res.status(400).json({ message: 'La fecha final (hasta) no es válida.' });
+            }
+
+            const includeNullFecha = normEstado === 'NO_EMITIDOS';
+            if (dbDesde && dbHasta) {
+                whereSql += includeNullFecha
+                    ? ' AND (ch.fecha IS NULL OR ch.fecha BETWEEN ? AND ?)'
+                    : ' AND ch.fecha BETWEEN ? AND ?';
+                params.push(dbDesde, dbHasta);
+            } else if (dbDesde) {
+                whereSql += includeNullFecha
+                    ? ' AND (ch.fecha IS NULL OR ch.fecha >= ?)'
+                    : ' AND ch.fecha >= ?';
+                params.push(dbDesde);
+            } else if (dbHasta) {
+                whereSql += includeNullFecha
+                    ? ' AND (ch.fecha IS NULL OR ch.fecha <= ?)'
+                    : ' AND ch.fecha <= ?';
+                params.push(dbHasta);
+            }
         }
-        if (desde && hasta) {
-            whereSql += ' AND ch.fecha BETWEEN ? AND ?';
-            params.push(parseStrictDBDate(desde), parseStrictDBDate(hasta));
-        } else if (desde) {
-            whereSql += ' AND ch.fecha >= ?';
-            params.push(parseStrictDBDate(desde));
-        } else if (hasta) {
-            whereSql += ' AND ch.fecha <= ?';
-            params.push(parseStrictDBDate(hasta));
+
+        if (cleanSearch) {
+            const likeTerm = `%${cleanSearch}%`;
+            whereSql += ' AND (COALESCE(ch.cheque, "") LIKE ? OR COALESCE(ch.llave, "") LIKE ? OR COALESCE(ch.a_nombre, "") LIKE ? OR COALESCE(ch.concepto, "") LIKE ? OR COALESCE(ch.num_partida, "") LIKE ?)';
+            params.push(likeTerm, likeTerm, likeTerm, likeTerm, likeTerm);
         }
 
         const safeLimit = Math.min(2000, Math.max(1, parseInt(limit, 10) || 1000));
@@ -304,6 +359,15 @@ router.get('/', authenticateToken, requirePermission(chequeViewPerms), async (re
         const [[countRow]] = await db.query(`SELECT COUNT(*) as total ${baseJoins} ${whereSql}`, params);
         const total = Number(countRow?.total || 0);
 
+        let orderBySql = 'ORDER BY ch.fecha DESC, ch.id DESC';
+        const orderParams = [];
+        if (cleanChequeQuery) {
+            orderBySql = 'ORDER BY (TRIM(COALESCE(ch.cheque, "")) = ?) DESC, (ch.fecha IS NULL) DESC, ch.fecha DESC, ch.id DESC';
+            orderParams.push(cleanChequeQuery);
+        } else if (normEstado === 'NO_EMITIDOS') {
+            orderBySql = 'ORDER BY (ch.fecha IS NULL) DESC, ch.fecha DESC, ch.id DESC';
+        }
+
         const selectSql =
             'SELECT ch.id, ch.llave, ch.cuenta_bancaria_id, e.codigo as id_empresa, cb.numero as numero_cuenta, cb.nombre as cuenta_nombre, ' +
             'b.id as banco_id, ch.fecha, ch.cheque_anulado, ch.cheque, ch.valor, ch.valor_original, ch.a_nombre, ch.fecha_aplicado, ch.concepto, ' +
@@ -312,9 +376,9 @@ router.get('/', authenticateToken, requirePermission(chequeViewPerms), async (re
             'ch.es_reservado, ch.es_pago_contado, ch.fue_noemitido, ch.num_partida, ch.version, ' +
             'IF(ch.es_contabilizado, "S", "N") as es_contabilizado, ' +
             'e.nombre as empresa_nombre, b.descripcion as banco_nombre ' +
-            `${baseJoins} ${whereSql} ORDER BY ch.fecha DESC, ch.id DESC LIMIT ? OFFSET ?`;
+            `${baseJoins} ${whereSql} ${orderBySql} LIMIT ? OFFSET ?`;
 
-        const [rows] = await db.query(selectSql, [...params, safeLimit, offset]);
+        const [rows] = await db.query(selectSql, [...params, ...orderParams, safeLimit, offset]);
 
         const formatted = rows.map(r => ({
             ...r,
@@ -494,9 +558,18 @@ router.post('/', authenticateToken, requirePermission(chequeManagePerms), async 
         });
     }
 
-    const dbFecha = parseStrictDBDate(fecha || getElSalvadorTodayYMD());
-    if (!dbFecha) {
-        return res.status(400).json({ message: 'La fecha del cheque no es válida.' });
+    const rawFechaProvided = fecha !== undefined && fecha !== null && String(fecha).trim() !== '';
+    let dbFecha = null;
+    if (rawFechaProvided) {
+        dbFecha = parseStrictDBDate(fecha);
+        if (!dbFecha) {
+            return res.status(400).json({ message: 'La fecha del cheque no es válida.' });
+        }
+    } else if (!fueNoEmitido) {
+        dbFecha = parseStrictDBDate(getElSalvadorTodayYMD());
+        if (!dbFecha) {
+            return res.status(400).json({ message: 'La fecha del cheque no es válida.' });
+        }
     }
     const dbFechaAplicado = fecha_aplicado ? parseStrictDBDate(fecha_aplicado) : null;
     if (fecha_aplicado && !dbFechaAplicado) {
@@ -814,8 +887,14 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
         });
     }
 
-    const dbFecha = parseStrictDBDate(fecha);
-    if (!dbFecha) {
+    const rawFechaProvided = fecha !== undefined && fecha !== null && String(fecha).trim() !== '';
+    let dbFecha = null;
+    if (rawFechaProvided) {
+        dbFecha = parseStrictDBDate(fecha);
+        if (!dbFecha) {
+            return res.status(400).json({ message: 'La fecha del cheque no es válida.' });
+        }
+    } else if (!fueNoEmitido) {
         return res.status(400).json({ message: 'La fecha del cheque no es válida.' });
     }
     const dbFechaAplicado = fecha_aplicado ? parseStrictDBDate(fecha_aplicado) : null;
@@ -906,11 +985,28 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
 
             // Preservar valores originales al transicionar hacia anulado
             const transitioningToVoid = esAnulado && !existing.cheque_anulado;
+            const completingNoEmitido = Boolean(existing.fue_noemitido) && !fueNoEmitido && !esAnulado;
+            const completingReservado = Boolean(existing.es_reservado) && !esReservado && !esAnulado;
             const valorOrig = transitioningToVoid ? Number(existing.valor || 0) : existing.valor_original;
             const benefOrig = transitioningToVoid ? (existing.a_nombre || '') : existing.beneficiario_original;
             const concOrig = transitioningToVoid ? (existing.concepto || '') : existing.concepto_original;
             const anuladoBy = transitioningToVoid ? (req.user?.id || null) : (esAnulado ? existing.anulado_by : null);
             const anuladoAt = transitioningToVoid ? new Date() : (esAnulado ? existing.anulado_at : null);
+
+            let nextChequeraId = existing.chequera_id || null;
+            let talonarioAlerta = null;
+            const requestedChequeraId = req.body?.chequera_id || existing.chequera_id || null;
+            if (!nextChequeraId || String(cleanCheque) !== String(existing.cheque || '').trim()) {
+                const talonarioRes = await consumeTalonarioNumber(conn, {
+                    cuentaBancariaId,
+                    chequeNumero: cleanCheque,
+                    chequeraId: requestedChequeraId
+                });
+                if (talonarioRes.chequeraId) {
+                    nextChequeraId = talonarioRes.chequeraId;
+                }
+                talonarioAlerta = talonarioRes.talonarioAlerta || null;
+            }
 
             const cleanConcepto = String(concepto || '').trim().toUpperCase().slice(0, 255);
             const cleanNombre = String(a_nombre || '').trim().slice(0, 150);
@@ -935,11 +1031,41 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
                 ]
             );
 
+            if (nextChequeraId && Number(nextChequeraId) !== Number(existing.chequera_id || 0)) {
+                try {
+                    await conn.query('UPDATE cheques SET chequera_id = ? WHERE id = ?', [nextChequeraId, id]);
+                } catch (updErr) {
+                    if (!updErr || (updErr.code !== 'ER_BAD_FIELD_ERROR' && updErr.errno !== 1054)) {
+                        throw updErr;
+                    }
+                }
+            }
+
+            let empresaLabel = id_empresa || null;
+            let cuentaNumFinal = numero_cuenta || '';
+            try {
+                const [[ctaInfo]] = await conn.query(
+                    `SELECT e.codigo AS empresa_codigo, e.nombre AS empresa_nombre, cb.numero AS cuenta_numero
+                     FROM cuentas_bancarias cb
+                     LEFT JOIN empresas e ON cb.empresa_id = e.id
+                     WHERE cb.id = ? LIMIT 1`,
+                    [cuentaBancariaId]
+                );
+                if (ctaInfo) {
+                    empresaLabel = ctaInfo.empresa_nombre || ctaInfo.empresa_codigo || empresaLabel;
+                    cuentaNumFinal = ctaInfo.cuenta_numero || cuentaNumFinal;
+                }
+            } catch (_) { /* consulta informativa opcional */ }
+
+            const auditAccion = transitioningToVoid
+                ? 'VOID_CHEQUE'
+                : (completingNoEmitido ? 'EMITIR_NO_EMITIDO' : (completingReservado ? 'EMITIR_RESERVADO' : 'UPDATE'));
+
             await recordBankAudit(conn, {
                 cuentaBancariaId,
                 entidad: 'cheques',
                 entidadId: id,
-                accion: transitioningToVoid ? 'VOID_CHEQUE' : 'UPDATE',
+                accion: auditAccion,
                 user: req.user,
                 ipAddress: req.ip,
                 before: {
@@ -947,18 +1073,37 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
                     fecha: toDBDate(existing.fecha),
                     valor: Number(existing.valor),
                     a_nombre: existing.a_nombre,
-                    cheque_anulado: Boolean(existing.cheque_anulado)
+                    cheque_anulado: Boolean(existing.cheque_anulado),
+                    fue_noemitido: Boolean(existing.fue_noemitido),
+                    es_reservado: Boolean(existing.es_reservado)
                 },
                 after: {
                     cheque: cleanCheque,
                     fecha: dbFecha,
                     valor: valorNum,
                     a_nombre: cleanNombre,
-                    cheque_anulado: esAnulado
+                    cheque_anulado: esAnulado,
+                    fue_noemitido: fueNoEmitido,
+                    es_reservado: esReservado
                 }
             });
 
-            return { cuentaBancariaId };
+            const wasInactive = Boolean(existing.fue_noemitido) || Boolean(existing.es_reservado) || Boolean(existing.cheque_anulado);
+            const shouldNotifyApproval = esActivo &&
+                valorNum >= CHEQUE_APPROVAL_THRESHOLD_USD &&
+                (wasInactive || Number(existing.valor || 0) < CHEQUE_APPROVAL_THRESHOLD_USD);
+
+            return {
+                cuentaBancariaId,
+                talonarioAlerta,
+                shouldNotifyApproval,
+                approvalData: shouldNotifyApproval ? {
+                    cleanNombre,
+                    cleanConcepto,
+                    empresaLabel,
+                    cuentaNumFinal
+                } : null
+            };
         });
 
         if (txResult.errorStatus) {
@@ -968,7 +1113,32 @@ router.put('/:id', authenticateToken, requirePermission(chequeManagePerms), asyn
         emitBankUpdate(req.io, 'cheques_updated', { cuenta_bancaria_id: txResult.cuentaBancariaId, id });
         emitBankUpdate(req.io, 'conciliacion_updated', { cuenta_bancaria_id: txResult.cuentaBancariaId, id });
 
-        res.json({ message: 'Cheque actualizado exitosamente' });
+        res.json({
+            message: 'Cheque actualizado exitosamente',
+            talonario_alerta: txResult.talonarioAlerta || null
+        });
+
+        if (txResult.shouldNotifyApproval && txResult.approvalData) {
+            const db = getDb();
+            createAndNotifyApprovalRequest({
+                db,
+                tipo: 'CHEQUE',
+                entidadId: id,
+                titulo: `Cheque #${cleanCheque}`,
+                resumen: `A favor de ${txResult.approvalData.cleanNombre || 'Beneficiario'} — ${txResult.approvalData.cleanConcepto.slice(0, 120)}`,
+                montoUsd: valorNum,
+                empresaNombre: txResult.approvalData.empresaLabel,
+                requestedByUser: req.user,
+                metadata: {
+                    cheque_id: id,
+                    cheque: cleanCheque,
+                    numero_cuenta: txResult.approvalData.cuentaNumFinal,
+                    a_nombre: txResult.approvalData.cleanNombre,
+                    fecha: dbFecha
+                },
+                io: req.io
+            }).catch(err => console.warn('[Cheques][TgApproval]:', err.message));
+        }
     } catch (error) {
         sendSafeError(res, error, 'Error al actualizar cheque');
     }

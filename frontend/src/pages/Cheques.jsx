@@ -78,6 +78,9 @@ const getPeriodoDates = (preset) => {
         const pd = String(lastPrev.getUTCDate()).padStart(2, '0');
         return { desde: `${py}-${pm}-01`, hasta: `${py}-${pm}-${pd}` };
     }
+    if (preset === 'todas') {
+        return { desde: '', hasta: '' };
+    }
     return { desde: shiftYMD(svToday, -30), hasta: svToday };
 };
 
@@ -86,7 +89,15 @@ const PERIOD_PRESETS = [
     { key: 'esta_semana', label: 'Esta semana' },
     { key: 'este_mes', label: 'Este mes' },
     { key: 'mes_anterior', label: 'Mes anterior' },
-    { key: 'ultimos_30_dias', label: 'Últimos 30 días' }
+    { key: 'ultimos_30_dias', label: 'Últimos 30 días' },
+    { key: 'todas', label: 'Todas las fechas' }
+];
+
+const ESTADO_TABS = [
+    { key: 'TODOS', label: 'Todos' },
+    { key: 'NO_EMITIDOS', label: 'No Emitidos' },
+    { key: 'RESERVADOS', label: 'Reservados' },
+    { key: 'ANULADOS', label: 'Anulados' }
 ];
 
 const makeIdempotencyKey = () => (
@@ -111,6 +122,9 @@ export default function Cheques() {
     const cuentasRef = useRef([]);
 
     const [periodoPreset, setPeriodoPreset] = useState('ultimos_30_dias');
+    const [estadoTab, setEstadoTab] = useState('TODOS');
+    const [buscaChequeInput, setBuscaChequeInput] = useState('');
+    const [activeBuscaCheque, setActiveBuscaCheque] = useState('');
     const [filters, setFilters] = useState(() => {
         const range = getPeriodoDates('ultimos_30_dias');
         return {
@@ -121,9 +135,15 @@ export default function Cheques() {
         };
     });
     const filtersRef = useRef(filters);
+    const estadoTabRef = useRef(estadoTab);
+    const activeBuscaRef = useRef(activeBuscaCheque);
+    const searchTermRef = useRef(searchTerm);
     useEffect(() => {
         filtersRef.current = filters;
-    }, [filters]);
+        estadoTabRef.current = estadoTab;
+        activeBuscaRef.current = activeBuscaCheque;
+        searchTermRef.current = searchTerm;
+    }, [filters, estadoTab, activeBuscaCheque, searchTerm]);
 
     const [formData, setFormData] = useState(() => ({
         id_empresa: '',
@@ -143,7 +163,26 @@ export default function Cheques() {
     }));
 
     const [editingCheque, setEditingCheque] = useState(null);
+    const [completingMode, setCompletingMode] = useState(false);
     const originalValues = useRef({ valor: '', a_nombre: '', concepto: '' });
+    const fechaInputRef = useRef(null);
+    const valorInputRef = useRef(null);
+    const pendingFocusTargetRef = useRef(null);
+
+    useEffect(() => {
+        if (!showModal || !pendingFocusTargetRef.current) return;
+        const target = pendingFocusTargetRef.current;
+        pendingFocusTargetRef.current = null;
+        const timer = setTimeout(() => {
+            if (target === 'fecha' && fechaInputRef.current) {
+                fechaInputRef.current.focus();
+            } else if (target === 'valor' && valorInputRef.current) {
+                valorInputRef.current.focus();
+                valorInputRef.current.select();
+            }
+        }, 60);
+        return () => clearTimeout(timer);
+    }, [showModal]);
 
     // Live checkbook summary chips (R5.2)
     const [cuentaResumen, setCuentaResumen] = useState(null);
@@ -181,11 +220,33 @@ export default function Cheques() {
         }
     };
 
-    const fetchCheques = async (overrideFilters = null) => {
+    const fetchCheques = async (overrideFilters = null, overrideOpts = {}) => {
         const activeFilters = overrideFilters || filtersRef.current;
+        const targetEstado = overrideOpts.estadoTab ?? estadoTabRef.current;
+        const targetBusca = overrideOpts.buscaCheque !== undefined
+            ? String(overrideOpts.buscaCheque || '').trim()
+            : String(activeBuscaRef.current || '').trim();
+        const targetSearch = overrideOpts.search !== undefined
+            ? String(overrideOpts.search || '').trim()
+            : String(searchTermRef.current || '').trim();
+
         setLoading(true);
         try {
-            const res = await api.get('/cheques', { params: { ...activeFilters, limit: 1500 } });
+            const params = {
+                id_empresa: activeFilters.id_empresa || '',
+                numero_cuenta: activeFilters.numero_cuenta || '',
+                limit: 1500
+            };
+            if (targetBusca) {
+                params.cheque = targetBusca;
+                params.estado = 'TODOS';
+            } else {
+                if (activeFilters.desde) params.desde = activeFilters.desde;
+                if (activeFilters.hasta) params.hasta = activeFilters.hasta;
+                if (targetEstado && targetEstado !== 'TODOS') params.estado = targetEstado;
+                if (targetSearch) params.search = targetSearch;
+            }
+            const res = await api.get('/cheques', { params });
             setCheques(res.data || []);
             const isTrunc = String(res.headers?.['x-truncated'] || '').toLowerCase() === 'true';
             const totalCnt = Number(res.headers?.['x-total-count'] || (res.data || []).length);
@@ -388,28 +449,44 @@ export default function Cheques() {
         }
     };
 
-    const handleOpenModal = async (cheque = null) => {
+    const formatDateForInput = (str) => {
+        if (!str) return '';
+        const parts = String(str).split('/');
+        if (parts.length !== 3) return '';
+        return `${parts[2]}-${parts[1]}-${parts[0]}`;
+    };
+
+    const handleOpenModal = async (cheque = null, { completarNoEmitido = false } = {}) => {
         if (cheque) {
             setEditingCheque(cheque);
-            const formatDateForInput = (str) => {
-                if (!str) return '';
-                const parts = str.split('/');
-                if (parts.length !== 3) return '';
-                return `${parts[2]}-${parts[1]}-${parts[0]}`;
-            };
-
+            setCompletingMode(Boolean(completarNoEmitido));
+            const initialFecha = formatDateForInput(cheque.fecha);
             const isVoided = Boolean(cheque.cheque_anulado);
-            const restoredValor = isVoided
+            const rawValor = isVoided
                 ? (cheque.valor_original !== null && cheque.valor_original !== undefined ? String(cheque.valor_original) : String(cheque.valor ?? ''))
                 : (cheque.valor !== null && cheque.valor !== undefined ? String(cheque.valor) : '');
-            const restoredNombre = isVoided ? (cheque.beneficiario_original || cheque.a_nombre || '') : (cheque.a_nombre || '');
-            const restoredConcepto = isVoided ? (cheque.concepto_original || cheque.concepto || '') : (cheque.concepto || '');
+            const rawNombre = isVoided ? (cheque.beneficiario_original || cheque.a_nombre || '') : (cheque.a_nombre || '');
+            const rawConcepto = isVoided ? (cheque.concepto_original || cheque.concepto || '') : (cheque.concepto || '');
+
+            const cleanPlaceholder = (text) => (
+                String(text || '').trim().toUpperCase() === '***** CHEQUE NO EMITIDO *****' ? '' : (text || '')
+            );
+
+            const restoredValor = (completarNoEmitido && Number(rawValor || 0) <= 0) ? '' : rawValor;
+            const restoredNombre = completarNoEmitido ? cleanPlaceholder(rawNombre) : rawNombre;
+            const restoredConcepto = completarNoEmitido ? cleanPlaceholder(rawConcepto) : rawConcepto;
             originalValues.current = { valor: restoredValor, a_nombre: restoredNombre, concepto: restoredConcepto };
+
+            if (completarNoEmitido) {
+                pendingFocusTargetRef.current = initialFecha ? 'valor' : 'fecha';
+            } else {
+                pendingFocusTargetRef.current = null;
+            }
 
             setFormData({
                 id_empresa: cheque.id_empresa,
                 numero_cuenta: cheque.numero_cuenta,
-                fecha: formatDateForInput(cheque.fecha),
+                fecha: initialFecha,
                 fecha_aplicado: formatDateForInput(cheque.fecha_aplicado),
                 cheque: cheque.cheque || '',
                 valor: restoredValor,
@@ -417,9 +494,9 @@ export default function Cheques() {
                 concepto: restoredConcepto,
                 num_partida: cheque.num_partida || '',
                 cheque_anulado: isVoided,
-                es_reservado: !!cheque.es_reservado,
+                es_reservado: completarNoEmitido ? false : !!cheque.es_reservado,
                 es_pago_contado: !!cheque.es_pago_contado,
-                fue_noemitido: !!cheque.fue_noemitido,
+                fue_noemitido: completarNoEmitido ? false : !!cheque.fue_noemitido,
                 chequera_id: cheque.chequera_id || null
             });
             setShowModal(true);
@@ -430,6 +507,8 @@ export default function Cheques() {
             );
         } else {
             setEditingCheque(null);
+            setCompletingMode(false);
+            pendingFocusTargetRef.current = null;
             originalValues.current = { valor: '', a_nombre: '', concepto: '' };
             setCuentaResumen(null);
             let preEmp = filters.id_empresa || '';
@@ -479,8 +558,12 @@ export default function Cheques() {
         }
     };
 
+    const handleCompletarEmitir = (cheque) => handleOpenModal(cheque, { completarNoEmitido: true });
+
     const handleDuplicate = async (cheque) => {
         setEditingCheque(null);
+        setCompletingMode(false);
+        pendingFocusTargetRef.current = null;
         const isVoided = Boolean(cheque.cheque_anulado);
         const dupValor = isVoided
             ? (cheque.valor_original !== null && cheque.valor_original !== undefined ? String(cheque.valor_original) : String(cheque.valor ?? ''))
@@ -523,8 +606,18 @@ export default function Cheques() {
         if (submitting) return;
         const esActivo = !formData.cheque_anulado && !formData.es_reservado && !formData.fue_noemitido;
         const valorNum = Number(formData.valor || 0);
+        if (!formData.fue_noemitido && !formData.fecha) {
+            addToast('La fecha de emisión es requerida', 'warning');
+            fechaInputRef.current?.focus();
+            return;
+        }
         if (esActivo && (!Number.isFinite(valorNum) || valorNum <= 0)) {
             addToast('El valor del cheque debe ser mayor a $0.00', 'warning');
+            valorInputRef.current?.focus();
+            return;
+        }
+        if (esActivo && String(formData.concepto || '').trim().toUpperCase() === '***** CHEQUE NO EMITIDO *****') {
+            addToast('Actualice el concepto antes de emitir el cheque', 'warning');
             return;
         }
         if (!esActivo && (!Number.isFinite(valorNum) || valorNum < 0)) {
@@ -544,8 +637,16 @@ export default function Cheques() {
                         version: editingCheque.version
                     }
                     : { ...formData, version: editingCheque.version };
-                await api.put(`/cheques/${editingCheque.id}`, payload);
-                addToast('Cheque actualizado con éxito', 'success');
+                const res = await api.put(`/cheques/${editingCheque.id}`, payload);
+                addToast(
+                    completingMode
+                        ? `Cheque #${formData.cheque} completado y emitido con éxito`
+                        : 'Cheque actualizado con éxito',
+                    'success'
+                );
+                if (res.data?.talonario_alerta) {
+                    notifyTalonarioAlerta(res.data.talonario_alerta);
+                }
             } else {
                 const res = await api.post('/cheques', formData, {
                     headers: { 'X-Idempotency-Key': makeIdempotencyKey() }
@@ -556,6 +657,7 @@ export default function Cheques() {
                 }
             }
             setShowModal(false);
+            setCompletingMode(false);
             fetchCheques();
             if (filters.numero_cuenta) {
                 const acc = findMatchingCuenta(cuentas, {
@@ -590,6 +692,24 @@ export default function Cheques() {
     const handlePrint = async (cheque) => {
         if (printingId) return;
         try {
+            if (cheque.fue_noemitido) {
+                if (cheque.es_contabilizado !== 'S' && !cheque.fecha_aplicado) {
+                    const irCompletar = await confirm(
+                        `El cheque #${cheque.cheque || cheque.llave} está marcado como No Emitido.\n\nDebe asignarle su fecha y monto real antes de imprimirlo.`,
+                        { title: 'Cheque No Emitido', confirmText: 'Completar / Emitir ahora', cancelText: 'Cancelar', variant: 'primary' }
+                    );
+                    if (irCompletar) {
+                        handleCompletarEmitir(cheque);
+                    }
+                } else {
+                    addToast('Este cheque está marcado como No Emitido.', 'warning');
+                }
+                return;
+            }
+            if (!cheque.fecha) {
+                addToast('El cheque no tiene fecha de emisión registrada. Complételo antes de imprimir.', 'warning');
+                return;
+            }
             if (!cheque.banco_id) {
                 addToast('El cheque no tiene banco asociado', 'warning');
                 return;
@@ -693,7 +813,45 @@ export default function Cheques() {
         const nextFilters = { ...filters, desde: range.desde, hasta: range.hasta };
         setPeriodoPreset(preset);
         setFilters(nextFilters);
-        fetchCheques(nextFilters);
+        setActiveBuscaCheque('');
+        activeBuscaRef.current = '';
+        fetchCheques(nextFilters, { buscaCheque: '' });
+    };
+
+    const handleSelectEstadoTab = (tabKey) => {
+        setEstadoTab(tabKey);
+        estadoTabRef.current = tabKey;
+        setActiveBuscaCheque('');
+        setBuscaChequeInput('');
+        activeBuscaRef.current = '';
+        fetchCheques(filtersRef.current, { estadoTab: tabKey, buscaCheque: '' });
+    };
+
+    const handleDirectBuscaSubmit = (e) => {
+        if (e) e.preventDefault();
+        const cleanNum = String(buscaChequeInput || '').trim();
+        if (!cleanNum) {
+            addToast('Ingrese el número de cheque (o llave) para buscar sin fecha', 'warning');
+            return;
+        }
+        setSearchTerm('');
+        searchTermRef.current = '';
+        setActiveBuscaCheque(cleanNum);
+        activeBuscaRef.current = cleanNum;
+        fetchCheques(filtersRef.current, { buscaCheque: cleanNum, estadoTab: 'TODOS', search: '' });
+    };
+
+    const handleClearDirectBusca = () => {
+        setBuscaChequeInput('');
+        setActiveBuscaCheque('');
+        activeBuscaRef.current = '';
+        fetchCheques(filtersRef.current, { buscaCheque: '' });
+    };
+
+    const handleFiltrarClick = () => {
+        setActiveBuscaCheque('');
+        activeBuscaRef.current = '';
+        fetchCheques(filtersRef.current, { buscaCheque: '' });
     };
 
     const handleFilterEmpresaChange = (id_empresa) => {
@@ -885,12 +1043,100 @@ export default function Cheques() {
             </div>
 
             <div className="card glass" style={{ padding: '1rem 1.25rem' }}>
+                {/* Pestañas rápidas de estado + Buscador directo BUSCA */}
+                <div style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.65rem',
+                    paddingBottom: '0.75rem',
+                    marginBottom: '0.75rem',
+                    borderBottom: '1px solid var(--border)'
+                }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }} role="tablist" aria-label="Estado de cheques">
+                        {ESTADO_TABS.map(tab => {
+                            const active = !activeBuscaCheque && estadoTab === tab.key;
+                            const isNoEmit = tab.key === 'NO_EMITIDOS';
+                            return (
+                                <button
+                                    key={tab.key}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={active}
+                                    onClick={() => handleSelectEstadoTab(tab.key)}
+                                    style={{
+                                        height: '32px',
+                                        padding: '0 0.85rem',
+                                        fontSize: '0.78rem',
+                                        borderRadius: '8px',
+                                        border: active
+                                            ? (isNoEmit ? '1px solid rgba(245,158,11,0.6)' : '1px solid var(--primary)')
+                                            : '1px solid var(--border)',
+                                        background: active
+                                            ? (isNoEmit ? 'rgba(245,158,11,0.16)' : 'rgba(99,102,241,0.18)')
+                                            : 'rgba(255,255,255,0.03)',
+                                        color: active
+                                            ? (isNoEmit ? '#fbbf24' : 'var(--primary)')
+                                            : 'var(--text-muted)',
+                                        fontWeight: active ? 700 : 500,
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    {tab.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <form
+                        onSubmit={handleDirectBuscaSubmit}
+                        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}
+                    >
+                        <div style={{ position: 'relative', width: '190px' }}>
+                            <Hash size={14} style={{ position: 'absolute', left: '0.6rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--primary)' }} />
+                            <input
+                                type="text"
+                                placeholder="BUSCA Cheque # (sin fecha)"
+                                title="Busca directamente por número de cheque ignorando fechas y pestañas"
+                                value={buscaChequeInput}
+                                onChange={e => setBuscaChequeInput(e.target.value)}
+                                style={{
+                                    paddingLeft: '1.9rem',
+                                    width: '100%',
+                                    height: '36px',
+                                    fontSize: '0.825rem'
+                                }}
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            className="btn-primary"
+                            style={{ height: '36px', padding: '0 1rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.825rem' }}
+                            title="Buscar por # de cheque en cualquier fecha y estado"
+                        >
+                            <Search size={14} />
+                            <span>BUSCA</span>
+                        </button>
+                        {activeBuscaCheque && (
+                            <button
+                                type="button"
+                                className="btn-secondary"
+                                onClick={handleClearDirectBusca}
+                                style={{ height: '36px', padding: '0 0.75rem', fontSize: '0.78rem' }}
+                            >
+                                Limpiar
+                            </button>
+                        )}
+                    </form>
+                </div>
+
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center', marginBottom: '0.75rem' }}>
                     <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', marginRight: '0.25rem' }}>
                         <Clock size={13} /> Periodo:
                     </span>
                     {PERIOD_PRESETS.map(p => {
-                        const active = periodoPreset === p.key;
+                        const active = !activeBuscaCheque && periodoPreset === p.key;
                         return (
                             <button
                                 key={p.key}
@@ -964,17 +1210,74 @@ export default function Cheques() {
                             style={{ height: '36px', fontSize: '0.825rem' }}
                         />
                     </div>
-                    <div style={{ display: 'flex', gap: '0.5rem', flex: '1 1 200px' }}>
-                        <div style={{ position: 'relative', flex: 1 }}>
+                    <div style={{ display: 'flex', gap: '0.5rem', flex: '1 1 200px', flexWrap: 'wrap' }}>
+                        <div style={{ position: 'relative', flex: 1, minWidth: '150px' }}>
                             <Search size={15} style={{ position: 'absolute', left: '0.65rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                            <input type="text" placeholder="Buscar..." style={{ paddingLeft: '2.1rem', width: '100%', height: '36px', fontSize: '0.825rem' }} value={searchTerm} onChange={e => { setSearchTerm(e.target.value); setCurrentPage(1); }} />
+                            <input
+                                type="text"
+                                placeholder="Buscar nombre, concepto, partida..."
+                                style={{ paddingLeft: '2.1rem', width: '100%', height: '36px', fontSize: '0.825rem' }}
+                                value={searchTerm}
+                                onChange={e => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+                                onKeyDown={e => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleFiltrarClick();
+                                    }
+                                }}
+                            />
                         </div>
-                        <button className="btn-secondary" onClick={() => fetchCheques()} title="Buscar / Actualizar" style={{ height: '36px', padding: '0 1.1rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.825rem' }}>
+                        <button type="button" className="btn-secondary" onClick={handleFiltrarClick} title="Buscar / Actualizar" style={{ height: '36px', padding: '0 1.1rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.825rem' }}>
                             <Filter size={15} />
                             <span>Filtrar</span>
                         </button>
                     </div>
                 </div>
+                {activeBuscaCheque && (
+                    <div style={{
+                        marginTop: '0.65rem',
+                        padding: '0.45rem 0.7rem',
+                        borderRadius: '6px',
+                        background: 'rgba(99,102,241,0.12)',
+                        border: '1px solid rgba(99,102,241,0.35)',
+                        fontSize: '0.78rem',
+                        color: '#a5b4fc',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.5rem'
+                    }}>
+                        <span>
+                            Búsqueda directa <strong>BUSCA</strong> para cheque <strong>#{activeBuscaCheque}</strong> (ignorando rango de fechas y pestañas de estado).
+                        </span>
+                        <button
+                            type="button"
+                            onClick={handleClearDirectBusca}
+                            style={{ background: 'none', border: 'none', color: '#c7d2fe', textDecoration: 'underline', cursor: 'pointer', fontSize: '0.76rem', padding: 0 }}
+                        >
+                            Volver al historial
+                        </button>
+                    </div>
+                )}
+                {!activeBuscaCheque && estadoTab === 'NO_EMITIDOS' && (
+                    <div style={{
+                        marginTop: '0.65rem',
+                        padding: '0.4rem 0.7rem',
+                        borderRadius: '6px',
+                        background: 'rgba(245,158,11,0.1)',
+                        border: '1px solid rgba(245,158,11,0.28)',
+                        fontSize: '0.76rem',
+                        color: '#fcd34d',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        flexWrap: 'wrap'
+                    }}>
+                        <AlertCircle size={14} />
+                        <span>Mostrando cheques <strong>No Emitidos</strong> (incluye automáticamente los que tienen fecha vacía). Usa <strong>Completar / Emitir</strong> en la fila para asignarles fecha y monto.</span>
+                    </div>
+                )}
                 {filters.numero_cuenta && filterCuentaResumen && renderLiveResumenChip(filterCuentaResumen, false)}
                 {truncatedInfo.truncated && (
                     <div style={{ marginTop: '0.65rem', fontSize: '0.78rem', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -1006,7 +1309,9 @@ export default function Cheques() {
                         ) : paginatedCheques.map(c => (
                             <tr key={c.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)', transition: 'background 0.2s' }} className="hover-row">
                                 <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
-                                    <div>{c.fecha}</div>
+                                    <div>
+                                        {c.fecha || <span style={{ color: '#f59e0b', fontStyle: 'italic' }}>Sin fecha</span>}
+                                    </div>
                                     {c.fecha_aplicado && <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Apl: {c.fecha_aplicado}</div>}
                                 </td>
                                 <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
@@ -1082,6 +1387,31 @@ export default function Cheques() {
                                         </button>
                                         {c.es_contabilizado !== 'S' && !c.fecha_aplicado ? (
                                             <>
+                                                {Boolean(c.fue_noemitido) && !Boolean(c.cheque_anulado) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleCompletarEmitir(c)}
+                                                        style={{
+                                                            height: '26px',
+                                                            padding: '0 0.55rem',
+                                                            fontSize: '0.72rem',
+                                                            fontWeight: 600,
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '0.28rem',
+                                                            color: '#10b981',
+                                                            background: 'rgba(16,185,129,0.14)',
+                                                            border: '1px solid rgba(16,185,129,0.38)',
+                                                            borderRadius: '6px',
+                                                            cursor: 'pointer',
+                                                            whiteSpace: 'nowrap'
+                                                        }}
+                                                        title="Completar / Emitir cheque no emitido: asignar fecha y monto real"
+                                                    >
+                                                        <CheckCircle size={13} />
+                                                        <span>Completar / Emitir</span>
+                                                    </button>
+                                                )}
                                                 <button type="button" onClick={() => handleOpenModal(c)} style={{ background: 'none', color: 'var(--text-muted)', padding: '0.25rem', cursor: 'pointer' }} title="Editar">
                                                     <Edit2 size={16} />
                                                 </button>
@@ -1121,10 +1451,35 @@ export default function Cheques() {
 
             <Modal
                 open={showModal}
-                onClose={() => setShowModal(false)}
-                title={<span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>{editingCheque ? <Edit2 size={18} color="var(--primary)" /> : <Plus size={18} color="var(--primary)" />}{editingCheque ? 'Editar Cheque' : 'Nuevo Cheque'}</span>}
+                onClose={() => { setShowModal(false); setCompletingMode(false); }}
+                title={
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                        {completingMode ? <CheckCircle size={18} color="#10b981" /> : (editingCheque ? <Edit2 size={18} color="var(--primary)" /> : <Plus size={18} color="var(--primary)" />)}
+                        {completingMode
+                            ? `Completar / Emitir Cheque #${editingCheque?.cheque || ''}`
+                            : (editingCheque ? 'Editar Cheque' : 'Nuevo Cheque')}
+                    </span>
+                }
             >
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    {completingMode && (
+                        <div style={{
+                            padding: '0.55rem 0.75rem',
+                            borderRadius: '6px',
+                            background: 'rgba(16,185,129,0.12)',
+                            border: '1px solid rgba(16,185,129,0.32)',
+                            fontSize: '0.78rem',
+                            color: '#6ee7b7',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.5rem'
+                        }}>
+                            <CheckCircle size={15} style={{ flexShrink: 0 }} />
+                            <span>
+                                Se apagó <strong>No Emitido</strong>. Ingrese la fecha real (si faltaba), el monto asignado por la estación y verifique el concepto.
+                            </span>
+                        </div>
+                    )}
                     {editingCheque && Number(editingCheque.veces_impreso || 0) > 0 && (
                         <div style={{
                             padding: '0.5rem 0.75rem',
@@ -1183,10 +1538,19 @@ export default function Cheques() {
 
                     <div className="form-grid form-grid-3">
                         <div>
-                            <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Fecha</label>
+                            <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                Fecha{!formData.fue_noemitido ? ' *' : ' (opcional No Emitido)'}
+                            </label>
                             <div style={{ position: 'relative' }}>
                                 <Calendar size={16} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                                <input type="date" style={{ paddingLeft: '2.35rem', height: '36px', fontSize: '0.825rem', width: '100%' }} value={formData.fecha} onChange={e => setFormData({ ...formData, fecha: e.target.value })} required />
+                                <input
+                                    ref={fechaInputRef}
+                                    type="date"
+                                    style={{ paddingLeft: '2.35rem', height: '36px', fontSize: '0.825rem', width: '100%' }}
+                                    value={formData.fecha}
+                                    onChange={e => setFormData({ ...formData, fecha: e.target.value })}
+                                    required={!formData.fue_noemitido}
+                                />
                             </div>
                         </div>
                         <div>
@@ -1217,7 +1581,17 @@ export default function Cheques() {
                             <label style={{ display: 'block', marginBottom: '0.3rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Valor ($)</label>
                             <div style={{ position: 'relative' }}>
                                 <span style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--primary)', fontWeight: 'bold', fontSize: '1.05rem' }}>$</span>
-                                <input type="number" step="0.01" placeholder="0.00" style={{ paddingLeft: '2.1rem', height: '38px', fontSize: '1.05rem', fontWeight: 'bold', color: formData.cheque_anulado ? 'rgba(255,255,255,0.45)' : 'var(--primary)', textDecoration: formData.cheque_anulado ? 'line-through' : 'none', width: '100%' }} value={formData.valor} onChange={e => setFormData({ ...formData, valor: e.target.value })} onFocus={(e) => e.target.select()} disabled={formData.cheque_anulado} />
+                                <input
+                                    ref={valorInputRef}
+                                    type="number"
+                                    step="0.01"
+                                    placeholder="0.00"
+                                    style={{ paddingLeft: '2.1rem', height: '38px', fontSize: '1.05rem', fontWeight: 'bold', color: formData.cheque_anulado ? 'rgba(255,255,255,0.45)' : 'var(--primary)', textDecoration: formData.cheque_anulado ? 'line-through' : 'none', width: '100%' }}
+                                    value={formData.valor}
+                                    onChange={e => setFormData({ ...formData, valor: e.target.value })}
+                                    onFocus={(e) => e.target.select()}
+                                    disabled={formData.cheque_anulado}
+                                />
                             </div>
                         </div>
                     </div>
@@ -1267,7 +1641,7 @@ export default function Cheques() {
                                         setFormData(prev => {
                                             if (v) {
                                                 originalValues.current = { valor: prev.valor, a_nombre: prev.a_nombre, concepto: prev.concepto };
-                                                return { ...prev, cheque_anulado: true, fecha_aplicado: '', valor: '0', a_nombre: '***** CHEQUE ANULADO *****', concepto: '***** CHEQUE ANULADO *****' };
+                                                return { ...prev, cheque_anulado: true, fue_noemitido: false, es_reservado: false, fecha_aplicado: '', valor: '0', a_nombre: '***** CHEQUE ANULADO *****', concepto: '***** CHEQUE ANULADO *****' };
                                             }
                                             return { ...prev, cheque_anulado: false, valor: originalValues.current.valor, a_nombre: originalValues.current.a_nombre, concepto: originalValues.current.concepto };
                                         });
@@ -1276,11 +1650,27 @@ export default function Cheques() {
                                 <span style={{ fontSize: '0.8rem', color: formData.cheque_anulado ? '#ef4444' : 'var(--text-muted)' }}>Anulado</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                <ToggleSwitch checked={formData.fue_noemitido} onChange={v => setFormData({ ...formData, fue_noemitido: v, ...(v ? { fecha_aplicado: '' } : {}) })} />
+                                <ToggleSwitch
+                                    checked={formData.fue_noemitido}
+                                    disabled={Boolean(editingCheque?.cheque_anulado)}
+                                    onChange={v => setFormData(prev => ({
+                                        ...prev,
+                                        fue_noemitido: v,
+                                        ...(v ? { cheque_anulado: false, es_reservado: false, fecha_aplicado: '' } : {})
+                                    }))}
+                                />
                                 <span style={{ fontSize: '0.8rem', color: formData.fue_noemitido ? '#9ca3af' : 'var(--text-muted)' }}>No Emitido</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                <ToggleSwitch checked={formData.es_reservado} onChange={v => setFormData({ ...formData, es_reservado: v, ...(v ? { fecha_aplicado: '' } : {}) })} />
+                                <ToggleSwitch
+                                    checked={formData.es_reservado}
+                                    disabled={Boolean(editingCheque?.cheque_anulado)}
+                                    onChange={v => setFormData(prev => ({
+                                        ...prev,
+                                        es_reservado: v,
+                                        ...(v ? { cheque_anulado: false, fue_noemitido: false, fecha_aplicado: '' } : {})
+                                    }))}
+                                />
                                 <span style={{ fontSize: '0.8rem', color: formData.es_reservado ? '#f59e0b' : 'var(--text-muted)' }}>Reservado</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1298,10 +1688,12 @@ export default function Cheques() {
                     </div>
 
                     <div style={{ marginTop: '0.5rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                        <button type="button" onClick={() => setShowModal(false)} className="btn-secondary" style={{ flex: 1, height: '36px', fontSize: '0.825rem' }} disabled={submitting}>Cancelar</button>
+                        <button type="button" onClick={() => { setShowModal(false); setCompletingMode(false); }} className="btn-secondary" style={{ flex: 1, height: '36px', fontSize: '0.825rem' }} disabled={submitting}>Cancelar</button>
                         <button type="submit" className="btn-primary" disabled={submitting} style={{ flex: 2, height: '36px', fontSize: '0.825rem', display: 'flex', gap: '0.5rem', justifyContent: 'center', alignItems: 'center' }}>
                             <Save size={16} />
-                            {submitting ? 'Guardando...' : (editingCheque ? 'Actualizar Cheque' : 'Guardar Cheque')}
+                            {submitting
+                                ? 'Guardando...'
+                                : (completingMode ? 'Guardar y Emitir Cheque' : (editingCheque ? 'Actualizar Cheque' : 'Guardar Cheque'))}
                         </button>
                     </div>
                 </form>

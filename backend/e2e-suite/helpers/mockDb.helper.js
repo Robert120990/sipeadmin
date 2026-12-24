@@ -1702,9 +1702,10 @@ function createUnifiedMockDb() {
                 rows = rows.filter((c) => Number(c.cuenta_bancaria_id) === Number(ctaId) && Number(c.cheque) >= Number(dCheq) && Number(c.cheque) <= Number(hCheq));
             } else if (sqlLower.includes('ch.cuenta_bancaria_id = ?') && sqlLower.includes('ch.fecha between ? and ?') && !sqlLower.includes('limit ? offset ?') && !sqlLower.includes('e.codigo = ?')) {
                 const [ctaId, desde, hasta] = params;
-                rows = rows.filter((c) => Number(c.cuenta_bancaria_id) === Number(ctaId) && ymd(c.fecha) >= ymd(desde) && ymd(c.fecha) <= ymd(hasta));
+                rows = rows.filter((c) => Number(c.cuenta_bancaria_id) === Number(ctaId) && c.fecha && ymd(c.fecha) >= ymd(desde) && ymd(c.fecha) <= ymd(hasta));
                 if (sqlLower.includes('ch.cheque_anulado = false')) rows = rows.filter((c) => !c.cheque_anulado);
                 if (sqlLower.includes('ch.es_reservado = false')) rows = rows.filter((c) => !c.es_reservado);
+                if (sqlLower.includes('ch.fue_noemitido = false')) rows = rows.filter((c) => !c.fue_noemitido);
             } else {
                 let pIdx = 0;
                 if (sqlLower.includes('e.codigo = ?')) {
@@ -1722,20 +1723,93 @@ function createUnifiedMockDb() {
                         return cta && cta.numero === num;
                     });
                 }
-                if (sqlLower.includes('ch.fecha between ? and ?')) {
-                    const desde = params[pIdx++];
-                    const hasta = params[pIdx++];
-                    rows = rows.filter((c) => ymd(c.fecha) >= ymd(desde) && ymd(c.fecha) <= ymd(hasta));
+
+                if (sqlLower.includes('ch.fue_noemitido = true')) {
+                    rows = rows.filter((c) => Boolean(c.fue_noemitido));
+                    if (sqlLower.includes('ch.cheque_anulado = false')) rows = rows.filter((c) => !c.cheque_anulado);
+                } else if (sqlLower.includes('ch.es_reservado = true')) {
+                    rows = rows.filter((c) => Boolean(c.es_reservado));
+                    if (sqlLower.includes('ch.cheque_anulado = false')) rows = rows.filter((c) => !c.cheque_anulado);
+                } else if (sqlLower.includes('ch.cheque_anulado = true')) {
+                    rows = rows.filter((c) => Boolean(c.cheque_anulado));
+                } else if (sqlLower.includes('ch.cheque_anulado = false and ch.fue_noemitido = false and ch.es_reservado = false')) {
+                    rows = rows.filter((c) => !c.cheque_anulado && !c.fue_noemitido && !c.es_reservado);
                 }
+
+                if (sqlLower.includes('(trim(coalesce(ch.cheque, "")) like ? or trim(coalesce(ch.llave, "")) = ?)')) {
+                    const likePattern = String(params[pIdx++] || '').toLowerCase();
+                    const exactLlave = String(params[pIdx++] || '').toLowerCase();
+                    const needle = likePattern.replace(/^%|%$/g, '');
+                    rows = rows.filter((c) =>
+                        String(c.cheque || '').trim().toLowerCase().includes(needle) ||
+                        String(c.llave || '').trim().toLowerCase() === exactLlave
+                    );
+                } else {
+                    const allowNullFecha = sqlLower.includes('ch.fecha is null or');
+                    if (sqlLower.includes('ch.fecha between ? and ?')) {
+                        const desde = params[pIdx++];
+                        const hasta = params[pIdx++];
+                        rows = rows.filter((c) => {
+                            const f = ymd(c.fecha);
+                            if (!f) return allowNullFecha;
+                            return f >= ymd(desde) && f <= ymd(hasta);
+                        });
+                    } else if (sqlLower.includes('ch.fecha >= ?')) {
+                        const desde = params[pIdx++];
+                        rows = rows.filter((c) => {
+                            const f = ymd(c.fecha);
+                            if (!f) return allowNullFecha;
+                            return f >= ymd(desde);
+                        });
+                    } else if (sqlLower.includes('ch.fecha <= ?')) {
+                        const hasta = params[pIdx++];
+                        rows = rows.filter((c) => {
+                            const f = ymd(c.fecha);
+                            if (!f) return allowNullFecha;
+                            return f <= ymd(hasta);
+                        });
+                    }
+                }
+
+                if (sqlLower.includes('or coalesce(ch.num_partida, "") like ?')) {
+                    const needle = String(params[pIdx++] || '').replace(/^%|%$/g, '').toLowerCase();
+                    pIdx += 4;
+                    rows = rows.filter((c) =>
+                        String(c.cheque || '').toLowerCase().includes(needle) ||
+                        String(c.llave || '').toLowerCase().includes(needle) ||
+                        String(c.a_nombre || '').toLowerCase().includes(needle) ||
+                        String(c.concepto || '').toLowerCase().includes(needle) ||
+                        String(c.num_partida || '').toLowerCase().includes(needle)
+                    );
+                }
+
                 if (sqlLower.includes('select count(*) as total')) {
                     return [[{ total: rows.length }]];
                 }
             }
 
-            if (sqlLower.includes('order by ch.fecha desc, ch.id desc')) {
-                rows = rows.slice().sort((a, b) => String(ymd(b.fecha)).localeCompare(String(ymd(a.fecha))) || Number(b.id) - Number(a.id));
+            if (sqlLower.includes('order by (trim(coalesce(ch.cheque, "")) = ?) desc')) {
+                const exactTarget = String(params[params.length - 3] || '').trim().toLowerCase();
+                rows = rows.slice().sort((a, b) => {
+                    const aExact = String(a.cheque || '').trim().toLowerCase() === exactTarget ? 1 : 0;
+                    const bExact = String(b.cheque || '').trim().toLowerCase() === exactTarget ? 1 : 0;
+                    if (bExact !== aExact) return bExact - aExact;
+                    const aNull = a.fecha ? 0 : 1;
+                    const bNull = b.fecha ? 0 : 1;
+                    if (bNull !== aNull) return bNull - aNull;
+                    return String(ymd(b.fecha) || '').localeCompare(String(ymd(a.fecha) || '')) || Number(b.id) - Number(a.id);
+                });
+            } else if (sqlLower.includes('order by (ch.fecha is null) desc, ch.fecha desc, ch.id desc')) {
+                rows = rows.slice().sort((a, b) => {
+                    const aNull = a.fecha ? 0 : 1;
+                    const bNull = b.fecha ? 0 : 1;
+                    if (bNull !== aNull) return bNull - aNull;
+                    return String(ymd(b.fecha) || '').localeCompare(String(ymd(a.fecha) || '')) || Number(b.id) - Number(a.id);
+                });
+            } else if (sqlLower.includes('order by ch.fecha desc, ch.id desc')) {
+                rows = rows.slice().sort((a, b) => String(ymd(b.fecha) || '').localeCompare(String(ymd(a.fecha) || '')) || Number(b.id) - Number(a.id));
             } else if (sqlLower.includes('order by ch.fecha asc')) {
-                rows = rows.slice().sort((a, b) => String(ymd(a.fecha)).localeCompare(String(ymd(b.fecha))) || Number(a.id) - Number(b.id));
+                rows = rows.slice().sort((a, b) => String(ymd(a.fecha) || '').localeCompare(String(ymd(b.fecha) || '')) || Number(a.id) - Number(b.id));
             }
             if (sqlLower.includes('limit ? offset ?')) {
                 const offset = Number(params[params.length - 1]) || 0;
