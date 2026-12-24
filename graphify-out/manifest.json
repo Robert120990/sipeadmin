@@ -1032,9 +1032,9 @@
     "semantic_hash": ""
   },
   "webhook-server.js": {
-    "mtime": 1796789235.8356726,
-    "seen": 1796789782.1875355,
-    "ast_hash": "b0f062ba7d230d4cef3336e50bfa6e3e",
+    "mtime": 1798136833.06635,
+    "seen": 1798137193.5240774,
+    "ast_hash": "07298fb8feef449d8527e91248bd74e8",
     "semantic_hash": ""
   },
   ".agents/rules/git_workflow.md": {
@@ -1692,9 +1692,9 @@
     "semantic_hash": ""
   },
   "backend/routes/consultaPedidos.js": {
-    "mtime": 1798044009.711443,
-    "seen": 1798044053.737575,
-    "ast_hash": "f3eb90d06bde169fb5847cea3454e156",
+    "mtime": 1798136832.7997227,
+    "seen": 1798137193.5230482,
+    "ast_hash": "757e2c6c83808cf370af88df14e6e808",
     "semantic_hash": ""
   },
   "backend/routes/nasBackup.js": {
@@ -1764,9 +1764,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/pedidos/ConsultaPedidoReceiveModal.jsx": {
-    "mtime": 1795578748.531202,
-    "seen": 1795698614.210545,
-    "ast_hash": "ee48052c74af0248a40b9af554a3e984",
+    "mtime": 1798136832.9271638,
+    "seen": 1798137193.5235658,
+    "ast_hash": "27ef2061f10f18fce90a3d7dde2f85e6",
     "semantic_hash": ""
   },
   "frontend/src/config/routeRegistry.jsx": {
@@ -2799,6 +2799,18 @@
     "mtime": 1798130613.2040384,
     "seen": 1798135232.8660798,
     "ast_hash": "860cf4ff4679b5fa9e533fa1f8c93edf",
+    "semantic_hash": ""
+  },
+  "backend/services/consultaPedidosBankSyncService.js": {
+    "mtime": 1798136932.5593376,
+    "seen": 1798137193.5230482,
+    "ast_hash": "89ef70bbc3d55b9312c6c23e9a75cfbf",
+    "semantic_hash": ""
+  },
+  "backend/test/consultaPedidosBankSync.test.js": {
+    "mtime": 1798136884.6952426,
+    "seen": 1798137193.5230482,
+    "ast_hash": "df26498d5f879502458af01b08d4857d",
     "semantic_hash": ""
   }
 }
