@@ -369,7 +369,7 @@ export default function ConsultaPedidoReceiveModal({
             });
 
             if (!res.data?.exists) {
-                return addToast('Cheque no encontrado en RRS para esta cuenta', 'error');
+                return addToast(res.data?.message || 'Cheque no encontrado para esta cuenta', 'error');
             }
 
             const accountObj = bankAccountsData.find((a) => a.numero === chequeForm.numero_cuenta);

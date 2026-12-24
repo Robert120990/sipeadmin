@@ -4,6 +4,14 @@ const { getDb, getExternalDb } = require('../db');
 const { authenticateToken, requirePermission, isAdminUser } = require('../middleware/auth');
 const { logAction } = require('../middleware/bitacora');
 const { sendSafeError } = require('../utils/errorHandler');
+const {
+    validateVoucherInSipeAdmin,
+    validateReceiveBankPreconditions,
+    syncOrderTransferToSipeAdmin,
+    syncOrderChequesToSipeAdmin,
+    getOrderVouchersFromSipeAdmin,
+    getOrderTransferFromSipeAdmin
+} = require('../services/consultaPedidosBankSyncService');
 
 const consultaPedidosPerms = [
     '/dashboard/operaciones/consulta-pedidos',
@@ -1399,7 +1407,6 @@ router.get('/bank-accounts', authenticateToken, requirePermission(consultaPedido
 // 6. GET /vouchers/validate
 router.get('/vouchers/validate', authenticateToken, requirePermission(consultaPedidosPerms), async (req, res) => {
     try {
-        const externalDb = await getExternalDb();
         const account = String(req.query.account || '').trim();
         const cheque = String(req.query.cheque || '').trim();
 
@@ -1407,6 +1414,24 @@ router.get('/vouchers/validate', authenticateToken, requirePermission(consultaPe
             return res.status(400).json({ error: 'Cuenta y número de cheque son requeridos.' });
         }
 
+        // 1. Validar primero en db_sipe_admin.cheques (cheques creados/reservados en SIPE Admin Web)
+        try {
+            const localDb = getDb();
+            if (localDb) {
+                const localCheck = await validateVoucherInSipeAdmin(localDb, { account, cheque });
+                if (localCheck.annulled) {
+                    return res.json({ exists: false, message: localCheck.message });
+                }
+                if (localCheck.exists) {
+                    return res.json({ exists: true, source: 'sipe_admin', voucher: localCheck.voucher });
+                }
+            }
+        } catch (localErr) {
+            console.warn('[ConsultaPedidos] Fallback a RRS al validar cheque en db_sipe_admin:', localErr.message);
+        }
+
+        // 2. Fallback a db_system_rrs.vouchers
+        const externalDb = await getExternalDb();
         const [rows] = await externalDb.query(
             `SELECT numero_cuenta, cheque, valor, concepto, es_reservado, id_origen
              FROM vouchers
@@ -1418,7 +1443,7 @@ router.get('/vouchers/validate', authenticateToken, requirePermission(consultaPe
             return res.json({ exists: false, message: 'Cheque no encontrado.' });
         }
 
-        res.json({ exists: true, voucher: rows[0] });
+        res.json({ exists: true, source: 'rrs', voucher: rows[0] });
     } catch (error) {
         sendSafeError(res, error, 'Error al validar cheque');
     }
@@ -1438,7 +1463,12 @@ router.get('/orders/:id/vouchers', authenticateToken, requirePermission(consulta
             [id]
         );
 
-        res.json({ data: rows || [] });
+        if (rows && rows.length > 0) {
+            return res.json({ data: rows });
+        }
+
+        const localRows = await getOrderVouchersFromSipeAdmin(getDb(), id);
+        res.json({ data: localRows || [] });
     } catch (error) {
         sendSafeError(res, error, 'Error al consultar vouchers del pedido');
     }
@@ -1460,7 +1490,12 @@ router.get('/orders/:id/transfer', authenticateToken, requirePermission(consulta
             [id]
         );
 
-        res.json({ data: rows[0] || null });
+        if (rows && rows[0]) {
+            return res.json({ data: rows[0] });
+        }
+
+        const localTransfer = await getOrderTransferFromSipeAdmin(getDb(), id);
+        res.json({ data: localTransfer || null });
     } catch (error) {
         sendSafeError(res, error, 'Error al consultar transferencia del pedido');
     }
@@ -1520,10 +1555,38 @@ router.patch('/orders/:id/receive', authenticateToken, requirePermission(consult
             concepto
         } = validation.parsed;
 
+        // Pre-validar integridad bancaria en db_sipe_admin (período cerrado, duplicados, contabilizado, anulados)
+        // ANTES de escribir en RRS para mantener atomicidad entre ambas bases
+        const localDb = getDb();
+        if (localDb) {
+            const precheck = await validateReceiveBankPreconditions(localDb, {
+                orderId: id,
+                metodoPago,
+                numeroCuenta,
+                referencia,
+                montoTransfer,
+                fechaPago: formattedFechaPago,
+                fechaDescarga: formattedFechaDescarga,
+                cheques
+            });
+            if (!precheck.ok) {
+                await conn.rollback();
+                return res.status(precheck.statusCode || 400).json({ error: precheck.error });
+            }
+        }
+
+        // Capturar vouchers previos en RRS antes de liberarlos para sincronizar exactamente en db_sipe_admin
+        const [previousRrsVouchers] = await conn.query(
+            'SELECT numero_cuenta, cheque, llave FROM vouchers WHERE id_origen = ?',
+            [id]
+        );
+
         let cPago = '';
         let pagoTotal = 0;
         let cuponesMonto = 0;
         let finalObs = observacion;
+        let transferSyncPayload = null;
+        const rrsVoucherMetaMap = new Map();
 
         if (metodoPago === 'TRANSFERENCIA') {
             const [dup] = await conn.query(
@@ -1548,6 +1611,17 @@ router.patch('/orders/:id/receive', authenticateToken, requirePermission(consult
             const nextCorr = corrRows[0]?.next_corr || 1;
             const cLlave = 'MVB' + String(nextCorr).padStart(17, '0');
             const cConcepto = concepto || `PAGO DE PIPA CCF# ${doc}`;
+
+            transferSyncPayload = {
+                orderId: id,
+                numeroCuenta,
+                referencia,
+                monto: montoTransfer,
+                fechaPago: formattedFechaPago,
+                concepto: cConcepto,
+                rrsLlave: cLlave,
+                previousRrsVouchers
+            };
 
             await conn.query('DELETE FROM movimientos_bancarios WHERE centro_costo = ?', [id]);
 
@@ -1623,6 +1697,14 @@ router.patch('/orders/:id/receive', authenticateToken, requirePermission(consult
                 if (!numCta || !numCheque || valor <= 0) continue;
 
                 totalCheques += valor;
+
+                const [metaRows] = await conn.query(
+                    'SELECT llave, a_nombre, es_pago_contado FROM vouchers WHERE numero_cuenta = ? AND cheque = ? LIMIT 1',
+                    [numCta, numCheque]
+                );
+                if (metaRows && metaRows[0]) {
+                    rrsVoucherMetaMap.set(`${numCta}|${numCheque}`, metaRows[0]);
+                }
 
                 await conn.query(
                     `UPDATE vouchers SET
@@ -1708,6 +1790,33 @@ router.patch('/orders/:id/receive', authenticateToken, requirePermission(consult
             }
         }
 
+        // Sincronizar hacia db_sipe_admin ANTES del commit en RRS para que si falla SIPE Admin, RRS haga rollback limpio
+        let sipeAdminSync = null;
+        if (localDb) {
+            if (metodoPago === 'TRANSFERENCIA') {
+                sipeAdminSync = await syncOrderTransferToSipeAdmin({
+                    db: localDb,
+                    io: req.io || null,
+                    user: req.user || null,
+                    ipAddress: req.ip || null,
+                    ...transferSyncPayload
+                });
+            } else {
+                sipeAdminSync = await syncOrderChequesToSipeAdmin({
+                    db: localDb,
+                    io: req.io || null,
+                    user: req.user || null,
+                    ipAddress: req.ip || null,
+                    orderId: id,
+                    fechaDescarga: formattedFechaDescarga,
+                    documento: doc,
+                    cheques,
+                    previousRrsVouchers,
+                    rrsVoucherMetaMap
+                });
+            }
+        }
+
         await conn.commit();
 
         res.json({
@@ -1733,7 +1842,9 @@ router.patch('/orders/:id/receive', authenticateToken, requirePermission(consult
                 costo_r: costoR,
                 costo_s: costoS,
                 costo_i: costoI,
-                flete
+                flete,
+                sipe_admin_synced: Boolean(sipeAdminSync),
+                sipe_admin_sync: sipeAdminSync
             }
         });
     } catch (error) {
