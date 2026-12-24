@@ -1,17 +1,17 @@
-# Graph Report - SIPEOFI  (2026-12-23)
+# Graph Report - SIPEOFI  (2026-12-24)
 
 ## Corpus Check
-- 425 files · ~1,272,868 words
+- 425 files · ~1,276,241 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 3, .example 2, .bat 2)
 
 ## Summary
-- 4568 nodes · 13080 edges · 166 communities (158 shown, 8 thin omitted)
+- 4569 nodes · 13081 edges · 149 communities (141 shown, 8 thin omitted)
 - Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 892 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3e264d76`
+- Built from commit: `b9951d81`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -44,15 +44,15 @@
 - ref_fs
 - generate-icons.cjs
 - conceptosPredictivosService.js
-- ReportPreviewModal
+- useToast
 - telegramProductivityAndPagos.test.js
-- telegramTextAndDates.js
+- bancosM1A.test.js
 - consultasCxcRoutes.js
 - businessGrowthAgyService.js
-- transferenciasInternas.test.js
-- telegramVisionAndPdf.test.js
+- ticketTelegramAgyService.js
+- executiveFlashService.js
 - scripts
-- query
+- telegramBankActionsService.js
 - handleSmartNaturalLanguageQuery
 - telegramSentinelService.js
 - conciliacion.js
@@ -72,27 +72,27 @@
 - telegramBotService.js
 - Reglas de Git, Commits y Sincronización Remota
 - devDependencies
-- finanzasTorreBloque1.test.js
+- bancosP0Remediation.test.js
 - middleware/auth.js
 - requirePermission
 - migrate-bancos.js
-- telegramExecutiveSuite.test.js
+- telegramMediaInsightsService.js
 - remote-browser/server.js
-- DashboardLayout.jsx
+- registerScheduler
 - sync-dgehm-direct.js
 - telegramPerformance.test.js
 - Cheques.jsx
 - bancosM1B.test.js
-- useToast
-- uploadSigner.js
+- react
+- operationalRobustness.test.js
 - sync_portal_pedidos.sh
-- telegramMediaInsightsService.js
-- ReporteChequesFecha.jsx
+- conciliacionControlPagosRoutes.js
+- MovimientosBancarios.jsx
 - e2eHarness.helper.js
-- db.js
-- getDateStr
+- getExternalDb
+- telegramDataService.js
 - sync_dgehm_precios.sh
-- backend_middleware_auth_jwt_secret
+- bancosAuditAndDaniaTickets.test.js
 - consultaPedidos.js
 - themeUtils.js
 - consultasAnticiposRoutes.js
@@ -100,7 +100,7 @@
 - tareasAttachments.test.js
 - telegramAgentSentinelCD.test.js
 - tasks.js
-- ref_node_path
+- ref_crypto
 - telegram.js
 - adm0038WebExplorer.test.js
 - AGENTS.md
@@ -113,68 +113,51 @@
 - telegramControlPagosAndBirthdaysService.js
 - webExplorer.js
 - getDb
-- bancosM1C.test.js
+- fuelMarginCosts.js
 - andelsaTelegramBot.test.js
 - pedidoPlannerUtils.js
 - tutorials/index.js
 - ref_path
 - ssrfGuard.js
-- App.jsx
+- DashboardLayout.jsx
 - markSchedulerStopped
-- birthdayNotifier.js
+- config.js
 - scripts
 - telegramAdvancedCapabilities.test.js
 - energyLatamService.js
-- admTicketsValidation.test.js
-- ref_express
+- ref_node_path
+- db.js
 - deploy.js
-- securityAndAuditFixes.test.js
+- DesignCanvas.jsx
 - remote-browser/package.json
-- telegramProductivityService.js
 - stationDiscrepancyAuditService.js
-- telegramSpanishScheduleParser.js
 - getElSalvadorTodayYMD
 - finanzas.js
 - remoteBrowserBridge.js
-- inteligencia.js
-- telegramControlPagosPay.test.js
+- operationalAuditService.js
 - cierreContable.test.js
-- operationalRobustness.test.js
 - autoSyncScheduler.js
-- conceptoRanking.js
+- ConceptoAutocomplete.jsx
 - conceptos.js
 - errorDiagnostics.js
 - src/utils/pedidoDurationUtils.js
 - telegramAlerts.test.js
-- config.js
-- competenciaLatestPrices.test.js
+- dgehmService.js
 - onedrive.js
 - getDb
 - paymentNotifier.js
-- telegramAlertsBroadcastService.js
 - comparativo_saldos_chequera_2026-12-21_390c4d8a.md
 - consultas.js
 - Pendientes_RRS_Davivienda_CDS_15510057147_0e79cf52.md
 - controlPagosCapturas.test.js
-- bancosP0Remediation.test.js
 - bancosBloquesABC.test.js
-- operationalAuditService.js
+- operationalIntelligenceV2.test.js
 - ExploradorWeb.jsx
-- DashboardLayout
-- telegramSecurity.test.js
 - read_and_send_dgehm.js
-- PlanificadorVisualMatrix.jsx
-- ColorIcon.jsx
-- WorkspaceTabViewport.jsx
-- adm0031Adm0034.test.js
-- ControlNAS.jsx
+- bundledIcons.js
 - telegramVoice.test.js
-- dgehmService.js
 - architectureAndContracts.test.js
-- consultaPedidosFilters.js
-- Ecosistema de Agentes IA, n8n y OpenClaw (Servidor 169.58.207.115)
 - scripts
-- consultaPedidos.test.js
 - agregar_nuevo_modulo.md
 
 ## God Nodes (most connected - your core abstractions)
@@ -204,20 +187,15 @@
 ## Import Cycles
 - None detected.
 
-## Communities (166 total, 8 thin omitted)
+## Communities (149 total, 8 thin omitted)
 
 ### Community 0 - "telegramImprovementsAB.test.js"
-Cohesion: 0.07
-Nodes (40): canUserApproveBankReapertura(), cLabel(), dbModule, {
-    escapeHtml,
-    moneyFmt,
-    toDisplayDate,
-    getDateStr
-}, getChequesVencidosData(), getDb(), getPendingReaperturasData(), { getRealtimeIo } (+32 more)
+Cohesion: 0.10
+Nodes (24): CHRONIC_BANK_CATEGORIES, buildSessionKey(), dbModule, deleteTelegramSession(), ensuredSessionPools, ensureTelegramSessionsSchema(), loadTelegramSession(), pruneExpiredTelegramSessions() (+16 more)
 
 ### Community 1 - "lazyPages.js"
-Cohesion: 0.05
-Nodes (65): ADMIN_ROLE_NAMES, ROUTE_BY_FULL_PATH, AsistenteIA, BackupDBCheck, Bitacora, BusquedaMovimientosGeneral, Carriers, CentroTutoriales (+57 more)
+Cohesion: 0.06
+Nodes (62): ADMIN_ROLE_NAMES, ROUTE_BY_FULL_PATH, AsistenteIA, BackupDBCheck, Bitacora, BusquedaMovimientosGeneral, Carriers, CentroTutoriales (+54 more)
 
 ### Community 2 - "telegramBot.test.js"
 Cohesion: 0.08
@@ -250,12 +228,12 @@ Nodes (3): assert, { describe, it }, {
 }
 
 ### Community 3 - "frontend/package.json"
-Cohesion: 0.09
-Nodes (21): axios, eslint, name, private, type, version, applySnap(), DesignCanvas() (+13 more)
+Cohesion: 0.10
+Nodes (19): axios, eslint, name, private, type, version, eslint-plugin-react, eslint-plugin-react-hooks (+11 more)
 
 ### Community 4 - "backend/server.js"
 Cohesion: 0.03
-Nodes (67): aiLimiter, aiRoutes, allowedOrigins, apiLimiter, app, { authenticateToken, requireRole, requirePermission, isAdminUser, JWT_SECRET, isUserRevoked, resolveLiveUserAuthState }, authRoutes, { autoLogMiddleware } (+59 more)
+Nodes (66): aiLimiter, aiRoutes, allowedOrigins, apiLimiter, app, { authenticateToken, requireRole, requirePermission, isAdminUser, JWT_SECRET, isUserRevoked, resolveLiveUserAuthState }, authRoutes, { autoLogMiddleware } (+58 more)
 
 ### Community 5 - "operaciones.js"
 Cohesion: 0.05
@@ -291,21 +269,21 @@ Nodes (7): aiRouter, assert, axios, dbModule, { describe, it, beforeEach, afterE
 }, SAMPLE_COMPETENCIA_ROWS
 
 ### Community 9 - "useConfirm"
-Cohesion: 0.06
-Nodes (89): Regla obligatoria para NUEVAS pantallas (no opcional), CatalogoConceptosModal(), EMPTY_FORM, TIPO_BADGE_META, CierreContableModal(), getCuentaId(), getDefaultMonthStart(), ConfirmContext (+81 more)
+Cohesion: 0.09
+Nodes (53): 4. Modales de Creación y Edición de Registros, Reglas para Formularios:, CatalogoConceptosModal(), EMPTY_FORM, TIPO_BADGE_META, ConfirmContext, useConfirm(), ControlPagosModal() (+45 more)
 
 ### Community 10 - "telegramGeminiService.js"
 Cohesion: 0.13
-Nodes (30): resolveAiClient(), getGeminiApiKey(), askGeminiAssistant(), dbModule, ensuredTelegramSchemaPools, ensureTelegramConfigSchema(), {
+Nodes (26): getGeminiApiKey(), analyzePaymentReceiptWithAI(), askGeminiAssistant(), dbModule, ensuredTelegramSchemaPools, ensureTelegramConfigSchema(), {
     escapeHtml,
     moneyFmt,
     toDisplayDate,
     getDateStr
-}, generateWithGeminiFallback() (+22 more)
+}, getDb() (+18 more)
 
 ### Community 11 - "ticketService.js"
 Cohesion: 0.06
-Nodes (68): acknowledgeResolution(), addTicketMessage(), AGY_MODEL_ALIASES, approveAndGeneratePlan(), autoTriageTicketsForAi(), AVAILABLE_AGY_MODELS, buildAgyPlanApprovalKeyboard(), buildAiPromptPackage() (+60 more)
+Nodes (69): acknowledgeResolution(), addTicketMessage(), AGY_MODEL_ALIASES, approveAndGeneratePlan(), autoTriageTicketsForAi(), AVAILABLE_AGY_MODELS, buildAgyPlanApprovalKeyboard(), buildAiPromptPackage() (+61 more)
 
 ### Community 12 - "fix_inverted_legacy_movimientos.js"
 Cohesion: 0.12
@@ -313,7 +291,7 @@ Nodes (24): buildBackupTableName(), buildDbConfigFromEnv(), buildRollbackSql(), 
 
 ### Community 13 - "tier5_adversarial.e2e.js"
 Cohesion: 0.04
-Nodes (49): makeLargeString(), makeSizedValidPdfDataUrl(), makeSizedValidWebpDataUrl(), VALID_JPEG_BUFFER, VALID_PDF_BUFFER, VALID_PNG_BUFFER, VALID_WEBP_BUFFER, withMockBrowserDomForCompressor() (+41 more)
+Nodes (50): UPLOADS_DIR, makeLargeString(), makeSizedValidPdfDataUrl(), makeSizedValidWebpDataUrl(), VALID_JPEG_BUFFER, VALID_PDF_BUFFER, VALID_PNG_BUFFER, VALID_WEBP_BUFFER (+42 more)
 
 ### Community 14 - "webhook-server.js"
 Cohesion: 0.14
@@ -332,8 +310,8 @@ Cohesion: 0.05
 Nodes (94): activeBackupJobs, ALLOWED_LOCAL_MOUNT_ROOTS, ALLOWED_MODES, ALLOWED_TYPES, authenticateNasAgentToken(), axios, buildHttpsAgent(), buildSynologyPullScript() (+86 more)
 
 ### Community 18 - "rhPlanillaService.js"
-Cohesion: 0.11
-Nodes (37): dbModule, drawReciboSection(), exportBancario(), formatCurrency(), formatFechaHora(), generatePlanillaReportePDF(), generateReciboIndividualPDF(), generateRecibosMasivosPDF() (+29 more)
+Cohesion: 0.18
+Nodes (26): dbModule, drawReciboSection(), exportBancario(), formatCurrency(), formatFechaHora(), generatePlanillaReportePDF(), generateReciboIndividualPDF(), generateRecibosMasivosPDF() (+18 more)
 
 ### Community 19 - "backend/package.json"
 Cohesion: 0.08
@@ -341,19 +319,19 @@ Nodes (29): author, description, devDependencies, eslint, nodemon, axios, dotenv
 
 ### Community 20 - "recordatoriosPagosService.js"
 Cohesion: 0.09
-Nodes (44): analyzePaymentReceiptWithAI(), BANK_RECONCILIABLE_METHODS, buildLegacyFormaPagoSummary(), computePaymentBalance(), crypto, DEFAULT_CASH_SOURCES, deleteReceiptFile(), detectNativeTablesState() (+36 more)
+Nodes (44): normalizeIncomingReceipts(), BANK_RECONCILIABLE_METHODS, buildLegacyFormaPagoSummary(), computePaymentBalance(), crypto, DEFAULT_CASH_SOURCES, deleteReceiptFile(), detectNativeTablesState() (+36 more)
 
 ### Community 21 - "5. Resumen de Módulos y Tablas Principales"
 Cohesion: 0.06
 Nodes (30): 1. Información General de Conexión, 2. Arquitectura Multi-Tenant (Regla Crítica), 3.1. `account_types` (Tipos de Cuenta - Global), 3.2. `entry_types` (Tipos de Partida Contable - Global), 3.3. `chart_of_accounts` (Catálogo de Cuentas Contables), 3.4. `accounting_entries` (Cabecera de Partidas Contables), 3.5. `accounting_entry_lines` (Líneas de Partida Contable), 3.6. `accounting_entry_correlativos` (Control de Correlativos) (+22 more)
 
 ### Community 22 - "bankStatementParserService.js"
-Cohesion: 0.08
-Nodes (49): BASE_CONCEPTOS, buildSeedConceptos(), { CONCEPTOS_SUGERIDOS }, normalizeConceptDescription(), SEED_CONCEPTOS, ALLOWED_STATEMENT_MIMES, analyzeRegexAstForRedos(), applyClassificationRules() (+41 more)
+Cohesion: 0.05
+Nodes (71): BASE_CONCEPTOS, buildSeedConceptos(), { CONCEPTOS_SUGERIDOS }, normalizeConceptDescription(), SEED_CONCEPTOS, validateAndNormalizeReglaPayload(), ALLOWED_STATEMENT_MIMES, analyzeRegexAstForRedos() (+63 more)
 
 ### Community 23 - "bancos.js"
 Cohesion: 0.07
-Nodes (39): { authenticateToken, requirePermission }, bancosViewPerms, { canManageConciliacion, findActiveCruceForDocument }, chequerasManagePerms, chequerasViewPerms, cleanupPendingIdempotency(), crypto, cuentasManagePerms (+31 more)
+Nodes (37): { authenticateToken, requirePermission }, bancosViewPerms, { canManageConciliacion, findActiveCruceForDocument }, chequerasManagePerms, chequerasViewPerms, cleanupPendingIdempotency(), crypto, cuentasManagePerms (+29 more)
 
 ### Community 24 - "backup-db.js"
 Cohesion: 0.17
@@ -368,96 +346,95 @@ Cohesion: 0.12
 Nodes (25): blendOver(), C_BLUE, C_CYAN, C_ICE, C_NAVY, C_SPARK, C_WHITE, chunk() (+17 more)
 
 ### Community 27 - "conceptosPredictivosService.js"
-Cohesion: 0.10
-Nodes (41): validateAndNormalizeReglaPayload(), validateClassificationRulePattern(), matchClassificationRule(), ABBREVIATION_EXPANSIONS, buildReadableMotivo(), computeRecencyBonus(), computeSimilarityScore(), computeStatementMatchScore() (+33 more)
+Cohesion: 0.15
+Nodes (22): ABBREVIATION_EXPANSIONS, buildReadableMotivo(), computeRecencyBonus(), computeSimilarityScore(), computeStatementMatchScore(), ENTITY_KEYWORDS, expandStatementTokens(), extractEntityTags() (+14 more)
 
-### Community 28 - "ReportPreviewModal"
-Cohesion: 0.07
-Nodes (70): CalendarGrid(), DAYS, getStatusColor(), MONTHS, ESTRATEGIA_TABS, EstrategiaNav(), ReportPreviewModal(), invalidateCachedApi() (+62 more)
+### Community 28 - "useToast"
+Cohesion: 0.08
+Nodes (68): CalendarGrid(), DAYS, getStatusColor(), MONTHS, ESTRATEGIA_TABS, EstrategiaNav(), ReportPreviewModal(), useToast() (+60 more)
 
 ### Community 29 - "telegramProductivityAndPagos.test.js"
-Cohesion: 0.07
-Nodes (15): lastScheduledEventByUser, pendingEventWizards, pendingTaskWizards, assert, { describe, it }, {
-    normalizeScheduleDatetime,
-    dbDatetimeToSvSql,
-    formatDisplayDateTimeSv,
-    getMibotProgramacionById,
-    rescheduleMibotProgramacion,
-    cancelMibotProgramacion
-}, { parseNaturalLanguageQuery }, {
-    pendingEventWizards,
-    lastScheduledEventByUser,
-    extractDateAndTimeFromSpanish,
-    parseScheduleEventInput,
-    startEventScheduleWizard,
-    handleActiveProductivityWizardMessage,
-    handleProductivityCallbackQuery,
-    handleRescheduleEventNaturalLanguage
-} (+7 more)
+Cohesion: 0.10
+Nodes (8): pendingTaskWizards, assert, { describe, it }, {
+    escapeHtml,
+    resolveTelegramUser
+}, { formatPagosProgramadosMessage }, { parseNaturalLanguageQuery }, {
+    pendingTaskWizards,
+    pendingEventWizards,
+    parseMultiUserTaskInput,
+    createMultiUserTasksFromTelegram,
+    startTaskAssignmentWizard,
+    getEventosProgramadosData,
+    parseScheduleEventInput,
+    parseControlPagosQuery,
+    getControlPagosDetailedData,
+    formatControlPagosMessage,
+    getCumpleanosData,
+    formatCumpleanosMessage,
+    handleActiveProductivityWizardMessage,
+    handleProductivityCallbackQuery
+}, {
+    processMorningAgendaDigest
+}
 
-### Community 30 - "telegramTextAndDates.js"
-Cohesion: 0.13
-Nodes (25): formatPreciosCompetenciaMessage(), detectIntentInfo(), BANK_NAME_MAP, EL_SALVADOR_DATE_FMT, escapeRegex(), findFuelByKey(), findStationById(), formatYMD() (+17 more)
+### Community 30 - "bancosM1A.test.js"
+Cohesion: 0.07
+Nodes (31): handleCuentaResumen(), computeAccountReconciliationSummary(), computeAccountsReconciliationSummaryBatch(), consumeTalonarioNumber(), getLiveAccountCheckbookSummary(), { computeAccountsReconciliationSummaryBatch, round2 }, dbModule, getAccountingDb() (+23 more)
 
 ### Community 31 - "consultasCxcRoutes.js"
 Cohesion: 0.07
 Nodes (48): { authenticateToken, requirePermission }, { cxcViewPerms }, dbModule, express, getAccountingDb(), { getElSalvadorTodayYMD }, requireAccountingPool(), router (+40 more)
 
 ### Community 32 - "businessGrowthAgyService.js"
-Cohesion: 0.07
-Nodes (66): applyFlexibleTextEdit(), autoBuildKnowledgeFromEcosystem(), calculatePMT(), dbModule, detectLocalAgyBinary(), emitCrecimientoAgySocket(), ensureCrecimientoSchema(), { execFileSync, spawn } (+58 more)
+Cohesion: 0.12
+Nodes (34): applyFlexibleTextEdit(), autoBuildKnowledgeFromEcosystem(), calculatePMT(), dbModule, detectLocalAgyBinary(), emitCrecimientoAgySocket(), ensureCrecimientoSchema(), { execFileSync, spawn } (+26 more)
 
-### Community 33 - "transferenciasInternas.test.js"
-Cohesion: 0.08
-Nodes (21): invalidateUserAuthCache(), restoreUser(), assert, dbModule, { describe, it, before, after, beforeEach }, express, http, jwt (+13 more)
-
-### Community 34 - "telegramVisionAndPdf.test.js"
+### Community 33 - "ticketTelegramAgyService.js"
 Cohesion: 0.15
-Nodes (6): {
-    analyzeTelegramImageReceipt,
-    verifyReceiptInBankMovements,
-    formatReceiptAnalysisMessage,
-    generateExecutiveReportPdf,
-    sendTelegramDocument,
-    handleIncomingMessage,
-    handleCallbackQuery
-}, assert, axios, consultasModule, dbModule, { describe, it, beforeEach, afterEach }
+Nodes (33): buildAgyReviewBranchName(), buildBranchReviewKeyboard(), buildCurrentKeyboardForTicket(), buildModelPickerKeyboard(), buildPlanApprovalKeyboard(), buildRetryExecutionKeyboard(), buildTicketActionKeyboard(), discardAgyReviewBranchOnServer() (+25 more)
+
+### Community 34 - "executiveFlashService.js"
+Cohesion: 0.18
+Nodes (16): dbModule, enviarFlashPorEmail(), flashAiCache, formatFechaTexto(), { generateWithGeminiFallback }, getAccountingDb(), getDb(), { getElSalvadorTodayYMD, addDaysYMD, formatDateYMD } (+8 more)
 
 ### Community 35 - "scripts"
 Cohesion: 0.20
 Nodes (9): name, private, scripts, build, build:all, deploy, lint, test (+1 more)
 
+### Community 36 - "telegramBankActionsService.js"
+Cohesion: 0.27
+Nodes (13): canUserApproveBankReapertura(), cLabel(), dbModule, {
+    escapeHtml,
+    moneyFmt,
+    toDisplayDate,
+    getDateStr
+}, getChequesVencidosData(), getDb(), getPendingReaperturasData(), { getRealtimeIo } (+5 more)
+
 ### Community 37 - "handleSmartNaturalLanguageQuery"
-Cohesion: 0.11
-Nodes (68): formatStationDiscrepancyAuditMessage(), formatChequesVencidosMessage(), formatPendingReaperturasMessage(), handleSmartNaturalLanguageQuery(), formatControlPagosMessage(), formatPaymentLineItem(), filterBankOrChequeraAccounts(), analyzeNegativeFeedbackBatch() (+60 more)
+Cohesion: 0.10
+Nodes (78): buildWeeklyExecutiveDossierPayload(), formatStationDiscrepancyAuditMessage(), getStationAuditInlineMarkup(), formatChequesVencidosMessage(), formatPendingReaperturasMessage(), handleCallbackQuery(), handleSmartNaturalLanguageQuery(), noReplyKeyboardFn() (+70 more)
 
 ### Community 38 - "telegramSentinelService.js"
 Cohesion: 0.11
-Nodes (30): { auditStationCloseoutsAndRemesas }, BANK_IN_APP_PERMS, BANK_SENTINEL_CATEGORY_LABELS, buildWindowDayMap(), cron, dbModule, dispatchBankInAppNotifications(), ensuredSentinelPools (+22 more)
+Nodes (29): { auditStationCloseoutsAndRemesas }, BANK_IN_APP_PERMS, BANK_SENTINEL_CATEGORY_LABELS, buildWindowDayMap(), cron, dbModule, dispatchBankInAppNotifications(), ensuredSentinelPools (+21 more)
 
 ### Community 39 - "conciliacion.js"
-Cohesion: 0.05
-Nodes (68): toDisplayDate(), toDisplayDate(), { authenticateToken, requirePermission }, { authenticateToken, requirePermission }, dbModule, express, { getElSalvadorTodayYMD }, {
-    round2,
-    parseStrictPositiveAmount,
-    parseStrictDBDate,
-    isDateInClosedPeriod,
-    recordBankAudit,
-    beginIdempotentRequest,
-    saveIdempotentResponse,
-    emitBankUpdate
-} (+60 more)
+Cohesion: 0.07
+Nodes (46): { authenticateToken, requirePermission }, {
+    applyClassificationRules,
+    validateClassificationRulePattern
+}, { authenticateToken, requirePermission }, dbModule, express, { recordBankAudit, emitBankUpdate }, router, { sendSafeError } (+38 more)
 
 ### Community 40 - "useCachedApiAndLazyExport.test.js"
-Cohesion: 0.19
-Nodes (11): bumpKeyVersion(), detachSubscriberFromEntry(), inFlightRequests, isAbortError(), keyVersions, prepareForcedRefetch(), readCacheEntry(), resolveCacheKeyTransitionState() (+3 more)
+Cohesion: 0.20
+Nodes (13): bumpKeyVersion(), detachSubscriberFromEntry(), inFlightRequests, invalidateCachedApi(), isAbortError(), keyVersions, prepareForcedRefetch(), readCacheEntry() (+5 more)
 
 ### Community 41 - "bancosIntegrityService.js"
-Cohesion: 0.05
-Nodes (67): createUnifiedMockDb(), {
+Cohesion: 0.07
+Nodes (47): createUnifiedMockDb(), {
     parseStrictDBDate,
     computeMovementFingerprint
-}, { authenticateToken, requirePermission }, dbModule, express, { getElSalvadorTodayYMD }, {
+}, isAdminUser(), { authenticateToken, requirePermission }, dbModule, express, { getElSalvadorTodayYMD }, {
     round2,
     parseStrictFiniteAmount,
     parseStrictDBDate,
@@ -468,23 +445,23 @@ Nodes (67): createUnifiedMockDb(), {
     getReaperturaApproverIds,
     notifyReaperturaEvent,
     emitBankUpdate
-}, router (+59 more)
+} (+39 more)
 
 ### Community 42 - "telegramAuditorService.js"
 Cohesion: 0.14
-Nodes (29): maskToken(), askConversationalAgent(), activeUsers, checkDatabasesHealth(), checkFeedbackMetrics(), clearErrors(), errorBuffer, formatDiagnosticsMessage() (+21 more)
+Nodes (27): activeUsers, checkDatabasesHealth(), checkFeedbackMetrics(), clearErrors(), errorBuffer, formatDiagnosticsMessage(), getActiveUsersCount(), { getDb, getExternalDb } (+19 more)
 
 ### Community 43 - "cheques.js"
-Cohesion: 0.06
-Nodes (33): { authenticateToken, requirePermission }, { CHEQUE_APPROVAL_THRESHOLD_USD, createAndNotifyApprovalRequest }, chequeManagePerms, chequePrintPerms, chequeViewPerms, contadoPerms, crypto, cuentaResumenPerms (+25 more)
+Cohesion: 0.05
+Nodes (44): toDisplayDate(), { authenticateToken, requirePermission }, { CHEQUE_APPROVAL_THRESHOLD_USD, createAndNotifyApprovalRequest }, chequeManagePerms, chequePrintPerms, chequeViewPerms, contadoPerms, crypto (+36 more)
 
 ### Community 44 - "dependencies"
 Cohesion: 0.13
 Nodes (15): dependencies, axios, html2canvas, @iconify/react, jspdf, jspdf-autotable, konva, lucide-react (+7 more)
 
 ### Community 45 - "mibotNotifierService.js"
-Cohesion: 0.07
-Nodes (61): addMinutesToSvSql(), buildMibotInlineKeyboard(), canActorModifyProgramacion(), cancelMibotProgramacion(), checkLinkedPaymentStatus(), computeNextScheduleSql(), createMibotProgramacion(), cron (+53 more)
+Cohesion: 0.04
+Nodes (131): addMinutesToSvSql(), buildMibotInlineKeyboard(), canActorModifyProgramacion(), cancelMibotProgramacion(), checkLinkedPaymentStatus(), computeNextScheduleSql(), createMibotProgramacion(), cron (+123 more)
 
 ### Community 46 - "PLAN ESTRATÉGICO DE INTEGRACIÓN: INTELIGENCIA ARTIFICIAL, CONTABILIDAD AUTOMÁTICA Y CONTROL FINANCIERO"
 Cohesion: 0.17
@@ -515,36 +492,16 @@ Cohesion: 0.29
 Nodes (6): 1. Estructura de Archivos, 2. Creación de Nuevos Módulos, 3. Manejo de Errores, 4. WebSockets, 5. Base de Datos Externa, Estándares del Backend - SIPE Admin
 
 ### Community 56 - "telegramBotService.js"
-Cohesion: 0.04
-Nodes (107): getStationAuditInlineMarkup(), attemptSelfHealingCorrection(), {
-    auditStationCloseoutsAndRemesas,
-    formatStationDiscrepancyAuditMessage,
-    getStationAuditInlineMarkup
-}, axios, {
-    buildAndSendExecutiveAudio,
-    buildAndSendTopicChart
-}, clearedLegacyKeyboardChats, dbModule, {
+Cohesion: 0.03
+Nodes (116): mapLocalLlmIntentToCommandText(), { auditStationCloseoutsAndRemesas }, broadcastCustomAlert(), broadcastDiscrepancyAlerts(), dbModule, {
     escapeHtml,
     moneyFmt,
     numFmt,
     toDisplayDate,
     getDateStr,
-    normalizeText,
-    shiftDate,
-    parseSpanishDateText,
-    SPANISH_MONTH_NAMES,
-    parseSpanishPeriodOrDate,
     parseUserDate,
-    KNOWN_STATIONS,
-    KNOWN_FUELS,
-    KNOWN_BANKS,
-    KNOWN_ACCOUNT_HOLDERS,
-    KNOWN_STORE_LINES,
-    resolveStationId,
-    findStationById,
-    findFuelByKey,
-    parseNaturalLanguageQuery
-} (+99 more)
+    resolveStationId
+}, fetchAuthorizedAlertUsers(), formatDiscrepancyAlertMessage() (+108 more)
 
 ### Community 57 - "Reglas de Git, Commits y Sincronización Remota"
 Cohesion: 0.40
@@ -554,38 +511,33 @@ Nodes (4): 1. Verificación y Sincronización Previa a cualquier Push, 2. Commit
 Cohesion: 0.17
 Nodes (12): devDependencies, eslint, eslint-plugin-react, eslint-plugin-react-hooks, eslint-plugin-react-refresh, @iconify-json/flat-color-icons, @iconify-json/fluent-color, @iconify-json/fluent-emoji-flat (+4 more)
 
-### Community 60 - "finanzasTorreBloque1.test.js"
-Cohesion: 0.06
-Nodes (24): calculatePMT(), assert, crecimientoRouter, { describe, it, beforeEach, afterEach }, express, growthService, http, jwt (+16 more)
+### Community 60 - "bancosP0Remediation.test.js"
+Cohesion: 0.04
+Nodes (41): aiRouter, assert, axios, { describe, it, beforeEach, afterEach }, jwt, { JWT_SECRET }, assert, dbModule (+33 more)
 
 ### Community 61 - "middleware/auth.js"
-Cohesion: 0.04
-Nodes (57): getDbIfReady(), authenticateToken(), deletedUsers, fetchLiveUserAuthState(), invalidateRoleAuthCache(), isAdminUser(), isUserRevoked(), jwt (+49 more)
+Cohesion: 0.05
+Nodes (44): deletedUsers, fetchLiveUserAuthState(), invalidateRoleAuthCache(), invalidateUserAuthCache(), isUserRevoked(), jwt, requireRole(), resolveLiveUserAuthState() (+36 more)
 
 ### Community 62 - "requirePermission"
-Cohesion: 0.09
-Nodes (29): requirePermission(), authenticateSyncOrAdmin(), { authenticateToken, requirePermission }, buildSyncServicePrincipal(), COMPETENCIA_SYNC_PERMS, crypto, dbModule, express (+21 more)
+Cohesion: 0.06
+Nodes (42): requirePermission(), authenticateSyncOrAdmin(), { authenticateToken, requirePermission }, buildSyncServicePrincipal(), COMPETENCIA_SYNC_PERMS, crypto, dbModule, express (+34 more)
 
 ### Community 63 - "migrate-bancos.js"
 Cohesion: 0.16
 Nodes (20): { computeMovementFingerprint, round2 }, ensureMainSchema(), { getElSalvadorTodayYMD }, { initDB, getDb, getExternalDb, withTransaction, closeAllPools }, insertInBatches(), isValidCalendarDate(), migrateBanks(), { normalizeConceptText } (+12 more)
 
-### Community 64 - "telegramExecutiveSuite.test.js"
-Cohesion: 0.06
-Nodes (56): buildApprovalCardMarkup(), buildApprovalCardMessage(), canUserApproveFinancialOp(), createAndNotifyApprovalRequest(), dbModule, ensureApprovalsSchema(), ensuredApprovalPools, {
-    escapeHtml,
-    moneyFmt,
-    toDisplayDate,
-    getDateStr
-} (+48 more)
+### Community 64 - "telegramMediaInsightsService.js"
+Cohesion: 0.05
+Nodes (52): analyzeTelegramImageReceipt(), isGeminiApiKeyInvalidError(), BITMAP_FONT_5X7, buildExecutiveAudioScript(), CHART_PALETTE, crc32(), encodeRgbaToPng(), ensureWavBuffer() (+44 more)
 
 ### Community 65 - "remote-browser/server.js"
 Cohesion: 0.08
 Nodes (23): activeSessions, API_KEY, app, authMiddleware(), BLOCKED_DOWNLOAD_EXT, { chromium }, crypto, destroySession() (+15 more)
 
-### Community 66 - "DashboardLayout.jsx"
-Cohesion: 0.15
-Nodes (20): SidebarCollapsedFlyout(), allNavCategories, bancosMenu, bancosReportes, catalogItems, configuracionMenu, consultasEstaciones, consultasItemsRoot (+12 more)
+### Community 66 - "registerScheduler"
+Cohesion: 0.29
+Nodes (11): initBirthdayScheduler(), initPaymentScheduler(), initStationDiscrepancyWatcher(), initTelegramSentinelScheduler(), setSentinelIo(), cloneEntry(), getSchedulerSnapshot(), recordSchedulerRun() (+3 more)
 
 ### Community 67 - "sync-dgehm-direct.js"
 Cohesion: 0.13
@@ -605,43 +557,51 @@ Nodes (10): clearSolarCache(), solarMemoryCache, saasMemoryCache, assert, axios,
 
 ### Community 69 - "Cheques.jsx"
 Cohesion: 0.07
-Nodes (51): hasRoutePermission(), getCategoryMeta(), PropertyPanel(), DesignerView(), ZOOM_LEVELS, FormatManager(), ICON_MAP, Toolbox() (+43 more)
+Nodes (46): getCategoryMeta(), PropertyPanel(), DesignerView(), ZOOM_LEVELS, FormatManager(), ICON_MAP, Toolbox(), CalibrationDialog() (+38 more)
 
 ### Community 70 - "bancosM1B.test.js"
 Cohesion: 0.11
 Nodes (18): apiCall(), assert, { computeAccountReconciliationSummary }, dbModule, { describe, it, before, after, beforeEach }, express, fs, { guardProtectedUploadsMiddleware } (+10 more)
 
-### Community 71 - "useToast"
+### Community 71 - "react"
 Cohesion: 0.06
-Nodes (61): SafeMarkdownView(), SipeBrandLogo(), PRIORITIES, QuickTicketModal(), TYPES, COLORS, drawShape(), ScreenshotAnnotatorModal() (+53 more)
+Nodes (53): SafeMarkdownView(), SipeBrandLogo(), PRIORITIES, QuickTicketModal(), TYPES, COLORS, drawShape(), ScreenshotAnnotatorModal() (+45 more)
 
-### Community 72 - "uploadSigner.js"
-Cohesion: 0.09
-Nodes (25): assert, dbModule, { describe, it, before, after, beforeEach }, express, fs, http, { isSafeAgyTargetPath }, jwt (+17 more)
+### Community 72 - "operationalRobustness.test.js"
+Cohesion: 0.05
+Nodes (39): assert, { closeExternalPools, closeAllPools }, { describe, it, afterEach }, fs, { getDateStr }, jwt, { JWT_SECRET }, path (+31 more)
 
-### Community 74 - "telegramMediaInsightsService.js"
-Cohesion: 0.11
-Nodes (24): BITMAP_FONT_5X7, buildAndSendExecutiveAudio(), buildAndSendTopicChart(), buildChartSvgHtml(), buildExecutiveAudioScript(), CHART_PALETTE, crc32(), encodeRgbaToPng() (+16 more)
+### Community 74 - "conciliacionControlPagosRoutes.js"
+Cohesion: 0.18
+Nodes (10): { authenticateToken, requirePermission }, dbModule, { ensureRecordatoriosPagosTables }, express, { getElSalvadorTodayYMD }, {
+    round2,
+    parseStrictPositiveAmount,
+    parseStrictDBDate,
+    computeMovementFingerprint,
+    isDateInClosedPeriod,
+    recordBankAudit,
+    emitBankUpdate
+}, router, { sendSafeError } (+2 more)
 
-### Community 75 - "ReporteChequesFecha.jsx"
-Cohesion: 0.19
-Nodes (25): classifyCheckAgingLocal(), getPeriodoDates(), getSvTodayYMD(), normalizeToYMD(), parseYmdUtcMs(), PERIOD_PRESETS, ReporteChequesFecha(), round2() (+17 more)
+### Community 75 - "MovimientosBancarios.jsx"
+Cohesion: 0.07
+Nodes (62): assert, CHECK_PDF_SERVICE_PATH, { describe, it, beforeEach, afterEach }, FRONTEND_PAGES_DIR, FRONTEND_UTILS_DIR, fs, path, CorteTiendaModal() (+54 more)
 
 ### Community 76 - "e2eHarness.helper.js"
-Cohesion: 0.13
-Nodes (19): BACKEND_ROOT, createE2eHarness(), {
+Cohesion: 0.10
+Nodes (24): BACKEND_ROOT, createE2eHarness(), {
     createSocketIoSpy,
     createTelegramAxiosSpy,
     createGeminiSdkSpy
-}, { createUnifiedMockDb }, dbModule, express, fs, http (+11 more)
+}, { createUnifiedMockDb }, dbModule, express, fs, http (+16 more)
 
-### Community 77 - "db.js"
+### Community 77 - "getExternalDb"
+Cohesion: 0.17
+Nodes (12): fetchCachedExternalConfig(), getExternalDb(), initDB(), { getExternalDb }, up(), { getDb, getExternalDb }, up(), { getDb, getExternalDb } (+4 more)
+
+### Community 78 - "telegramDataService.js"
 Cohesion: 0.07
-Nodes (30): closeAllPools(), closeExternalPools(), configCache, dbConfig, dotenv, externalPools, fetchCachedExternalConfig(), { generateAgentToken } (+22 more)
-
-### Community 78 - "getDateStr"
-Cohesion: 0.16
-Nodes (33): buildLiveProjectContext(), buildWeeklyExecutiveDossierPayload(), {
+Nodes (62): buildLiveProjectContext(), {
     BANK_NAME_MAP,
     escapeHtml,
     getDateStr,
@@ -650,23 +610,23 @@ Nodes (33): buildLiveProjectContext(), buildWeeklyExecutiveDossierPayload(), {
     KNOWN_STATIONS,
     findStationById,
     findFuelByKey
-}, buildLocalAccountBalances(), calcPriceDiff(), { computeAccountsReconciliationSummaryBatch, round2 }, dbModule, extractCompetitorBrand() (+25 more)
+}, buildLocalAccountBalances(), calcPriceDiff(), { computeAccountsReconciliationSummaryBatch, round2 }, dbModule, extractCompetitorBrand(), filterBankOrChequeraAccounts() (+54 more)
 
 ### Community 79 - "sync_dgehm_precios.sh"
 Cohesion: 0.40
 Nodes (4): PATH, sync_dgehm_precios.sh script, SIPE_ADMIN_URL, SYNC_API_KEY
 
-### Community 80 - "backend_middleware_auth_jwt_secret"
-Cohesion: 0.09
-Nodes (15): aiRouter, assert, axios, { describe, it, beforeEach, afterEach }, jwt, { JWT_SECRET }, assert, dbModule (+7 more)
+### Community 80 - "bancosAuditAndDaniaTickets.test.js"
+Cohesion: 0.17
+Nodes (9): assert, dbModule, { describe, it, before, after, beforeEach }, express, fs, http, jwt, { JWT_SECRET } (+1 more)
 
 ### Community 81 - "consultaPedidos.js"
-Cohesion: 0.14
-Nodes (18): { authenticateToken, requirePermission, isAdminUser }, computeOrderChanges(), consultaPedidosPerms, editConsultaPedidosPerms, evaluateOrderEditPolicy(), express, extractProtectedPaymentTokens(), formatOrderDateYMD() (+10 more)
+Cohesion: 0.07
+Nodes (44): { authenticateToken, requirePermission, isAdminUser }, buildOrdersSummary(), computeOrderChanges(), consultaPedidosPerms, editConsultaPedidosPerms, evaluateOrderEditPolicy(), express, extractProtectedPaymentTokens() (+36 more)
 
 ### Community 82 - "themeUtils.js"
-Cohesion: 0.28
-Nodes (13): ThemeModal(), ThemeContext, ThemeProvider(), useTheme(), ConfiguracionTema(), adjustBrightness(), applyCustomThemeCSS(), clearCustomThemeCSS() (+5 more)
+Cohesion: 0.26
+Nodes (16): ThemeModal(), ThemeContext, ThemeProvider(), useTheme(), ConfiguracionTema(), ACCENT_PRESETS, adjustBrightness(), applyCustomThemeCSS() (+8 more)
 
 ### Community 83 - "consultasAnticiposRoutes.js"
 Cohesion: 0.13
@@ -685,12 +645,12 @@ Cohesion: 0.10
 Nodes (18): assert, axios, dbModule, { describe, it, before, after, beforeEach }, express, fs, { guardProtectedUploadsMiddleware }, http (+10 more)
 
 ### Community 86 - "telegramAgentSentinelCD.test.js"
-Cohesion: 0.06
-Nodes (40): appendToHistory(), cleanExpiredSessions(), clearConversation(), clearLiveContextCache(), consultasModule, conversationHistory, dbModule, getActiveConversationsCount() (+32 more)
+Cohesion: 0.07
+Nodes (38): appendToHistory(), askConversationalAgent(), cleanExpiredSessions(), clearConversation(), clearLiveContextCache(), consultasModule, conversationHistory, dbModule (+30 more)
 
 ### Community 87 - "tasks.js"
 Cohesion: 0.09
-Nodes (26): { authenticateToken, requirePermission, isAdminUser }, canAccessTask(), canModifyAttachment(), createAndEmitNotification(), dbModule, {
+Nodes (25): { authenticateToken, requirePermission, isAdminUser }, canAccessTask(), canModifyAttachment(), createAndEmitNotification(), dbModule, {
     ensureMibotSchema,
     createMibotProgramacion,
     getActiveMibotSummaryByTaskIds,
@@ -701,18 +661,18 @@ Nodes (26): { authenticateToken, requirePermission, isAdminUser }, canAccessTask
     unlinkTaskAttachmentFile,
     deleteTaskAttachmentFileIfUnreferenced,
     formatSignedTaskAttachmentRow
-}, ensureTaskAttachmentsTable(), express (+18 more)
+}, ensureTaskAttachmentsTable(), express (+17 more)
 
-### Community 88 - "ref_node_path"
-Cohesion: 0.10
-Nodes (16): assert, { describe, it }, path, { pathToFileURL }, assert, CHECK_PDF_SERVICE_PATH, { describe, it, beforeEach, afterEach }, FRONTEND_PAGES_DIR (+8 more)
+### Community 88 - "ref_crypto"
+Cohesion: 0.18
+Nodes (5): assert, crypto, { describe, it }, { requirePermission }, { sendSafeError }
 
 ### Community 89 - "telegram.js"
-Cohesion: 0.08
-Nodes (17): {
+Cohesion: 0.06
+Nodes (45): {
     analyzeNegativeFeedbackBatch,
     generateImprovedResponseForFeedback
-}, authenticateN8nOrAdmin(), { authenticateToken, requirePermission }, crypto, {
+}, { authenticateToken, requirePermission }, crypto, {
     ensureMibotSchema,
     getEligibleMibotRecipients,
     getEligibleSipeOnlyUsers,
@@ -748,7 +708,11 @@ Nodes (17): {
     escapeHtml,
     resolveTelegramUser,
     getUserEffectivePermissions
-}, { getDb, getExternalDb } (+9 more)
+}, { getDb, getExternalDb }, {
+    getHealthDiagnostics,
+    getErrors,
+    clearErrors
+} (+37 more)
 
 ### Community 90 - "adm0038WebExplorer.test.js"
 Cohesion: 0.18
@@ -758,8 +722,8 @@ Nodes (10): assert, { describe, it }, express, fs, http, path, { pathToFileURL }
 } (+2 more)
 
 ### Community 91 - "AGENTS.md"
-Cohesion: 0.12
-Nodes (15): Commands, Deployment & Architecture (VPS Host), Environment, Git, Commits y Sincronización Remota (Regla Obligatoria), graphify, PWA, Structure, Testing & Quality Assurance (+7 more)
+Cohesion: 0.07
+Nodes (26): 1. Arquitectura de Dos Servidores y Cero Afectación a Producción, 2. Integración con Graphify (`Graphify-Labs/graphify`), 3. Grupo de Subagentes Especializados, 4. Nuevas Funciones y Endpoints en Backend (API Gateway para Agentes IA), 5. Nuevas Pantallas Proyectadas en Frontend (SIPE Admin), 6. Catálogo de Actividades Automatizadas en n8n y Servidor de Automatizaciones, Bitácora (Audit Log), Commands (+18 more)
 
 ### Community 92 - "cierreContable.js"
 Cohesion: 0.11
@@ -770,35 +734,35 @@ Nodes (18): isPlainObject(), isValidCalendarDateString(), validateAndNormalizeFi
 }, cierreManagePerms, cierreViewPerms (+10 more)
 
 ### Community 93 - "ref_node_assert"
-Cohesion: 0.11
-Nodes (10): assert, { describe, it }, assert, { describe, it }, assert, { describe, it }, salesHourlyService, solarEnergyService (+2 more)
+Cohesion: 0.05
+Nodes (26): assert, { describe, it }, assert, { describe, it }, assert, { describe, it }, salesHourlyService, solarEnergyService (+18 more)
 
 ### Community 94 - "Modal"
 Cohesion: 0.07
-Nodes (58): 4. Modales de Creación y Edición de Registros, Reglas para Formularios:, buildSourceBadge(), ConceptoAutocomplete(), HighlightedText(), normalizeSignoParam(), parsePositiveInt(), SOURCE_BADGE_STYLES (+50 more)
+Nodes (60): Regla obligatoria para NUEVAS pantallas (no opcional), Responsive / Mobile, CierreContableModal(), getCuentaId(), getDefaultMonthStart(), ConceptoAutocomplete(), AssignMovementModal(), ConciliacionSecondaryTabs() (+52 more)
 
 ### Community 95 - "localLlmFallbackService.js"
-Cohesion: 0.19
-Nodes (17): generateGeminiContentWithFallback(), ALLOWED_STATION_IDS, checkLocalLlmHealth(), classifyNaturalIntentWithLocalLlm(), convertGeminiContentsToOllamaMessages(), generateWithLocalLlm(), { getElSalvadorNowParts }, getLocalLlmConfig() (+9 more)
+Cohesion: 0.20
+Nodes (18): generateGeminiContentWithFallback(), ALLOWED_STATION_IDS, checkLocalLlmHealth(), classifyNaturalIntentWithLocalLlm(), convertGeminiContentsToOllamaMessages(), generateWithLocalLlm(), { getElSalvadorNowParts }, getLocalLlmConfig() (+10 more)
 
 ### Community 96 - "ConsultaPedidos.jsx"
-Cohesion: 0.16
-Nodes (22): calculateOrderCost(), ConsultaPedidoDetailModal(), formatCurrency(), formatNumber(), OrderStatusBadge(), buildFallbackPolicy(), ConsultaPedidoEditModal(), fmtMoney() (+14 more)
+Cohesion: 0.18
+Nodes (20): calculateOrderCost(), ConsultaPedidoDetailModal(), formatCurrency(), formatNumber(), OrderStatusBadge(), buildFallbackPolicy(), ConsultaPedidoEditModal(), fmtMoney() (+12 more)
 
 ### Community 97 - "cierreContableService.js"
 Cohesion: 0.12
-Nodes (29): normalizeMovementDirection(), buildPrePartidasPreview(), buildPrePartidasPreviewInternal(), contabilizarPrePartida(), createServiceError(), findSuggestedCodCtaFromCatalogo(), findSuggestedCodCtaFromRules(), generateCorrelativeNumPartida() (+21 more)
+Nodes (30): normalizeMovementDirection(), buildPrePartidasPreview(), buildPrePartidasPreviewInternal(), contabilizarPrePartida(), createServiceError(), findSuggestedCodCtaFromCatalogo(), findSuggestedCodCtaFromRules(), generateCorrelativeNumPartida() (+22 more)
 
 ### Community 98 - "telegramControlPagosAndBirthdaysService.js"
-Cohesion: 0.14
-Nodes (22): canUserManageControlPagos(), crypto, dbModule, {
+Cohesion: 0.13
+Nodes (23): canUserManageControlPagos(), crypto, dbModule, {
     escapeHtml,
     moneyFmt,
     toDisplayDate,
     normalizeText,
     shiftDate,
     SPANISH_MONTH_NAMES
-}, formatCumpleanosMessage(), { formatShortDM }, getAccountingDb(), getControlPagosDetailedData() (+14 more)
+}, formatCumpleanosMessage(), { formatShortDM }, getAccountingDb(), getControlPagosDetailedData() (+15 more)
 
 ### Community 99 - "webExplorer.js"
 Cohesion: 0.10
@@ -812,9 +776,9 @@ Nodes (30): ALLOWED_SELF_HOSTS, assertPublicHostDns(), { authenticateToken, isAd
 Cohesion: 0.18
 Nodes (23): getDb(), buildEnterpriseGrowthSnapshot(), dbModule, runInitialServiceSeeds(), { seedInitialPortalOrders }, { seedSolarEnergyData }, seedInitialPortalOrders(), calcularRegistroDiarioAnalitico() (+15 more)
 
-### Community 101 - "bancosM1C.test.js"
-Cohesion: 0.10
-Nodes (19): assert, CREATED_TEST_FILES, dbModule, { describe, it, before, after, beforeEach }, express, fs, { guardProtectedUploadsMiddleware }, http (+11 more)
+### Community 101 - "fuelMarginCosts.js"
+Cohesion: 0.42
+Nodes (8): buildBreakdownFromBase(), buildBreakdownFromTotal(), buildLatestPortalCostsMap(), classifyFuelProduct(), extractInvoiceFuelCosts(), parseNumericString(), resolveFuelCostBreakdown(), round5()
 
 ### Community 102 - "andelsaTelegramBot.test.js"
 Cohesion: 0.12
@@ -832,8 +796,8 @@ Nodes (5): assert, { describe, it }, {
 }, solarEnergyService, sysSaasService
 
 ### Community 103 - "pedidoPlannerUtils.js"
-Cohesion: 0.14
-Nodes (36): compartmentPlanToSlotMap(), fmtMoney(), fmtNum(), FUEL_KEYS, PlanificadorTripEditorModal(), toPos(), buildManualCompartmentPlan(), buildWeekdayDemandProfile() (+28 more)
+Cohesion: 0.10
+Nodes (45): compartmentPlanToSlotMap(), fmtMoney(), fmtNum(), FUEL_KEYS, PlanificadorTripEditorModal(), toPos(), BrandDot(), fmtK() (+37 more)
 
 ### Community 104 - "tutorials/index.js"
 Cohesion: 0.27
@@ -847,17 +811,17 @@ Nodes (10): dbConfig, dotenv, mysql, path, mysql, path, mysql, path (+2 more)
 Cohesion: 0.31
 Nodes (6): assertUrlSafeToVisit(), assertPublicHostDns(), BLOCKED_HOSTNAMES, isPrivateIpAddress(), net, validatePublicWebUrl()
 
-### Community 107 - "App.jsx"
-Cohesion: 0.15
-Nodes (21): Frontend Conventions, App(), DashboardLayout, Login, PermissionRoute(), ProtectedRoute(), ConfirmProvider(), formatTimeAgo() (+13 more)
+### Community 107 - "DashboardLayout.jsx"
+Cohesion: 0.05
+Nodes (66): Frontend Conventions, App(), DashboardLayout, Login, PermissionRoute(), ProtectedRoute(), ColorIcon(), createColorIcon() (+58 more)
 
 ### Community 108 - "markSchedulerStopped"
 Cohesion: 0.36
 Nodes (10): gracefulShutdown(), stopAutoSyncScheduler(), stopBirthdayScheduler(), stopMibotScheduler(), stopNasBackupSchedulers(), stopPaymentScheduler(), stopStationDiscrepancyWatcher(), stopTelegramSentinelScheduler() (+2 more)
 
-### Community 109 - "birthdayNotifier.js"
-Cohesion: 0.18
-Nodes (14): buildBirthdayEmailHtml(), cron, dbModule, formatSpanishDate(), getAccountingDb(), getDb(), getTodaysBirthdays(), nodemailer (+6 more)
+### Community 109 - "config.js"
+Cohesion: 0.09
+Nodes (26): { authenticateToken, requireRole }, dbModule, express, getDb(), invalidateConfigCache(), nodemailer, parseValidPort(), router (+18 more)
 
 ### Community 110 - "scripts"
 Cohesion: 0.25
@@ -889,33 +853,25 @@ Nodes (6): assert, axios, consultasModule, dbModule, { describe, it, beforeEach,
 Cohesion: 0.19
 Nodes (17): checkPortalStatus(), cleanupStaleBrowserLocks(), fs, { getDb, withRetry }, getPortalCredentials(), isTransientPuppeteerError(), launchBrowser(), normalizeEstacion() (+9 more)
 
-### Community 113 - "admTicketsValidation.test.js"
-Cohesion: 0.12
-Nodes (25): assert, dbModule, { describe, it, afterEach }, {
-    extractInvoiceFuelCosts,
-    buildLatestPortalCostsMap,
-    resolveFuelCostBreakdown
-}, fs, { getHomeResumenInteligente }, path, { pathToFileURL } (+17 more)
+### Community 113 - "ref_node_path"
+Cohesion: 0.06
+Nodes (34): calculatePMT(), assert, { describe, it }, path, { pathToFileURL }, assert, dbModule, { describe, it, afterEach } (+26 more)
 
-### Community 114 - "ref_express"
-Cohesion: 0.04
-Nodes (51): handleSchemaContext(), { authenticateToken, requirePermission }, bitacoraPerms, express, { getDb }, router, { sendSafeError }, { authenticateToken, requirePermission } (+43 more)
+### Community 114 - "db.js"
+Cohesion: 0.03
+Nodes (77): closeAllPools(), closeExternalPools(), configCache, dbConfig, dotenv, externalPools, { generateAgentToken }, getDbIfReady() (+69 more)
 
 ### Community 115 - "deploy.js"
 Cohesion: 0.25
 Nodes (6): { execSync }, path, parts, pkg, pkgPath, { readFileSync }
 
-### Community 116 - "securityAndAuditFixes.test.js"
-Cohesion: 0.10
-Nodes (17): TAX_DEFAULTS, GEMINI_FALLBACK_MODELS, assert, { calcularEstadoPagoDte }, { computePaymentBalance }, dbModule, { describe, it }, fs (+9 more)
+### Community 116 - "DesignCanvas.jsx"
+Cohesion: 0.67
+Nodes (3): applySnap(), DesignCanvas(), react-konva
 
 ### Community 117 - "remote-browser/package.json"
 Cohesion: 0.12
 Nodes (16): playwright-core, dependencies, dotenv, express, playwright-core, ws, description, dotenv (+8 more)
-
-### Community 118 - "telegramProductivityService.js"
-Cohesion: 0.11
-Nodes (46): buildActorUserFromTelegram(), buildEventConfirmationMarkup(), buildEventConfirmationMessage(), buildEventTimePickerMarkup(), buildEventWizardMarkup(), buildTaskWizardConfirmMarkup(), buildTaskWizardStep1Markup(), createMultiUserTasksFromTelegram() (+38 more)
 
 ### Community 119 - "stationDiscrepancyAuditService.js"
 Cohesion: 0.15
@@ -927,16 +883,9 @@ Nodes (22): auditStationCloseoutsAndRemesas(), buildAlertEntriesFromAudit(), bui
     shiftDate
 } (+14 more)
 
-### Community 120 - "telegramSpanishScheduleParser.js"
-Cohesion: 0.23
-Nodes (17): handleActiveProductivityWizardMessage(), buildCandidateSearchTokens(), cleanExtractedTitle(), extractDateAndTimeFromSpanish(), {
-    getElSalvadorNowSql,
-    addMinutesToSvSql
-}, inferPriority(), inferTaskCategory(), matchSingleCandidateSegment() (+9 more)
-
 ### Community 121 - "getElSalvadorTodayYMD"
-Cohesion: 0.23
-Nodes (19): getAccountingDb(), calcularEstadoPagoDte(), { getAccountingDb, withRetry }, getDetalleDtesCliente(), getRiesgoCreditoFlotas(), compilarAnalisisHoras(), generarFallbackAnaliticoHoras(), { getAccountingDb, withRetry } (+11 more)
+Cohesion: 0.10
+Nodes (36): getAccountingDb(), calcularEstadoPagoDte(), { getAccountingDb, withRetry }, getDetalleDtesCliente(), getRiesgoCreditoFlotas(), compilarAnalisisHoras(), generarFallbackAnaliticoHoras(), { getAccountingDb, withRetry } (+28 more)
 
 ### Community 122 - "finanzas.js"
 Cohesion: 0.08
@@ -951,20 +900,16 @@ Nodes (13): { authenticateToken, requirePermission }, {
 Cohesion: 0.21
 Nodes (12): attachRemoteBrowserSocketHandlers(), checkRemoteBrowserHealth(), fetchRemoteDownload(), getRemoteBrowserConfig(), getUserRemoteSession(), isRemoteBrowserConfigured(), markRemoteSessionClosedOwnership(), path (+4 more)
 
-### Community 124 - "inteligencia.js"
+### Community 124 - "operationalAuditService.js"
 Cohesion: 0.08
-Nodes (39): {
+Nodes (41): {
     auditStationCloseoutsAndRemesas,
     runStationDiscrepancyAlertCheck
 }, { authenticateToken, requirePermission }, express, { generateExecutiveReportPdf }, {
     getAuditoriaDineroEnTransito,
     getHomeResumenInteligente,
     buildWeeklyExecutiveDossierPayload
-}, { getFlashEjecutivo, enviarFlashPorEmail }, { getFlujoCajaProyectado }, { getRentabilidadPorEstacion, getElasticidadPreciosCompetencia } (+31 more)
-
-### Community 125 - "telegramControlPagosPay.test.js"
-Cohesion: 0.18
-Nodes (9): alertsBroadcastService, assert, botService, controlPagosService, dbModule, { describe, it }, feedbackContextService, productivityService (+1 more)
+}, { getFlashEjecutivo, enviarFlashPorEmail }, { getFlujoCajaProyectado }, { getRentabilidadPorEstacion, getElasticidadPreciosCompetencia } (+33 more)
 
 ### Community 126 - "cierreContable.test.js"
 Cohesion: 0.20
@@ -977,24 +922,20 @@ Nodes (6): assert, {
     getNativeConsolidationStatus
 }, EventEmitter
 
-### Community 127 - "operationalRobustness.test.js"
-Cohesion: 0.11
-Nodes (14): assert, { closeExternalPools, closeAllPools }, { describe, it, afterEach }, fs, { getDateStr }, jwt, { JWT_SECRET }, path (+6 more)
-
 ### Community 128 - "autoSyncScheduler.js"
 Cohesion: 0.15
 Nodes (14): AUTO_SYNC_FORMATTED_HOURS, AUTO_SYNC_HOURS, cron, energyLatamService, executeAutoSyncCycle(), getAutoSyncStatus(), initAutoSyncScheduler(), lastSyncMetadata (+6 more)
 
-### Community 129 - "conceptoRanking.js"
-Cohesion: 0.49
-Nodes (8): buildCharMap(), extractPrimaryText(), extractSecondaryText(), filterAndRankLocalConcepts(), findHighlightRanges(), getFrequencyBoost(), normalizeConceptText(), scoreConceptMatch()
+### Community 129 - "ConceptoAutocomplete.jsx"
+Cohesion: 0.17
+Nodes (21): buildSourceBadge(), HighlightedText(), normalizeSignoParam(), parsePositiveInt(), SOURCE_BADGE_STYLES, buildCharMap(), extractPrimaryText(), extractSecondaryText() (+13 more)
 
 ### Community 130 - "conceptos.js"
-Cohesion: 0.11
-Nodes (17): { authenticateToken, requirePermission }, conceptosManagePerms, conceptosUsePerms, conceptosViewPerms, createConceptoSchema, express, { getDb, withTransaction }, idParamSchema (+9 more)
+Cohesion: 0.08
+Nodes (32): { authenticateToken, requirePermission }, conceptosManagePerms, conceptosUsePerms, conceptosViewPerms, createConceptoSchema, express, { getDb, withTransaction }, idParamSchema (+24 more)
 
 ### Community 131 - "errorDiagnostics.js"
-Cohesion: 0.11
+Cohesion: 0.12
 Nodes (14): ErrorBoundary, clearErrorLogs(), copyDiagnosticToClipboard(), errorLogBuffer, generateDiagnosticReport(), getRecentErrorLogs(), recordApiError(), recordDiagnosticLog() (+6 more)
 
 ### Community 132 - "src/utils/pedidoDurationUtils.js"
@@ -1009,13 +950,9 @@ Nodes (7): assert, axios, { describe, it, beforeEach, afterEach }, {
     broadcastCustomAlert
 }, jwt, { JWT_SECRET }, telegramRouter
 
-### Community 134 - "config.js"
-Cohesion: 0.16
-Nodes (12): { authenticateToken, requireRole }, dbModule, express, getDb(), invalidateConfigCache(), nodemailer, parseValidPort(), router (+4 more)
-
-### Community 135 - "competenciaLatestPrices.test.js"
-Cohesion: 0.22
-Nodes (14): fetchLatestHistoryByStation(), getLatestCompetenciaRows(), hasValidCompetenciaPrice(), mergeLatestCompetenciaRows(), mergeSnapshotPreservingPrevious(), normStationKey(), PRICE_FIELDS, toNum() (+6 more)
+### Community 135 - "dgehmService.js"
+Cohesion: 0.15
+Nodes (22): fetchLatestHistoryByStation(), getLatestCompetenciaRows(), hasValidCompetenciaPrice(), mergeLatestCompetenciaRows(), mergeSnapshotPreservingPrevious(), normStationKey(), PRICE_FIELDS, toNum() (+14 more)
 
 ### Community 136 - "onedrive.js"
 Cohesion: 0.18
@@ -1026,20 +963,12 @@ Cohesion: 0.67
 Nodes (3): getDb(), getGraphifyStatsSafe(), handleAgentsControlCenter()
 
 ### Community 138 - "paymentNotifier.js"
-Cohesion: 0.15
-Nodes (22): initBirthdayScheduler(), buildPaymentEmailHtml(), cron, formatCurrency(), formatSpanishDate(), { getDb, getExternalDb }, getDuePayments(), initPaymentScheduler() (+14 more)
-
-### Community 139 - "telegramAlertsBroadcastService.js"
-Cohesion: 0.23
-Nodes (15): { auditStationCloseoutsAndRemesas }, broadcastCustomAlert(), broadcastDiscrepancyAlerts(), dbModule, {
-    escapeHtml,
-    moneyFmt,
-    numFmt,
-    toDisplayDate,
-    getDateStr,
-    parseUserDate,
-    resolveStationId
-}, fetchAuthorizedAlertUsers(), formatDiscrepancyAlertMessage(), { getConsolidadoVentas } (+7 more)
+Cohesion: 0.22
+Nodes (13): buildPaymentEmailHtml(), cron, formatCurrency(), formatSpanishDate(), { getDb, getExternalDb }, getDuePayments(), nodemailer, {
+    registerScheduler,
+    recordSchedulerRun,
+    markSchedulerStopped
+} (+5 more)
 
 ### Community 140 - "comparativo_saldos_chequera_2026-12-21_390c4d8a.md"
 Cohesion: 0.50
@@ -1047,7 +976,7 @@ Nodes (3): Sheet: Comparativo Completo (56), Sheet: Solo Diferencias (Resumen), 
 
 ### Community 141 - "consultas.js"
 Cohesion: 0.06
-Nodes (70): { authenticateToken, requirePermission }, { buildLatestPortalCostsMap, resolveFuelCostBreakdown }, dbModule, express, generarAnalisisDescuadre(), getAccountingDb(), getConsolidadoVentasData(), getCortesTiendaData() (+62 more)
+Nodes (69): { authenticateToken, requirePermission }, { buildLatestPortalCostsMap, resolveFuelCostBreakdown }, dbModule, diffCalendarDaysYmd(), express, generarAnalisisDescuadre(), getAccountingDb(), getConsolidadoVentasData() (+61 more)
 
 ### Community 142 - "Pendientes_RRS_Davivienda_CDS_15510057147_0e79cf52.md"
 Cohesion: 0.50
@@ -1057,55 +986,23 @@ Nodes (3): Sheet: Abonos 2025 (3), Sheet: Cheques 2024-2025 (37), Sheet: Resumen
 Cohesion: 0.12
 Nodes (13): assert, dbModule, { describe, it, before, after, beforeEach }, express, fs, { guardProtectedUploadsMiddleware }, http, jwt (+5 more)
 
-### Community 144 - "bancosP0Remediation.test.js"
-Cohesion: 0.13
-Nodes (11): assert, dbModule, { describe, it, before, after, beforeEach }, express, fs, { guardProtectedUploadsMiddleware }, http, jwt (+3 more)
-
 ### Community 147 - "bancosBloquesABC.test.js"
 Cohesion: 0.13
 Nodes (12): assert, {
     computeAccountsReconciliationSummaryBatch
 }, dbModule, { describe, it, before, after, beforeEach }, express, fs, { getAuditoriaDineroEnTransito }, http (+4 more)
 
-### Community 148 - "operationalAuditService.js"
-Cohesion: 0.08
-Nodes (38): { branchToEmpId, formatYMD, normalizeSaasBranchId }, { buildMonthLikePatterns, parseBankDateDmyToIso }, dbModule, getAccountingDb(), getAuditoriaDineroEnTransito(), getDb(), { getElSalvadorTodayYMD, addDaysYMD }, getExternalDb() (+30 more)
+### Community 148 - "operationalIntelligenceV2.test.js"
+Cohesion: 0.11
+Nodes (22): OFFICIAL_ESTACIONES, saasBranchMap, { branchToEmpId, saasBranchMap, OFFICIAL_ESTACIONES }, dbModule, getAccountingDb(), getDb(), getElasticidadPreciosCompetencia(), { getElSalvadorTodayYMD, addDaysYMD } (+14 more)
 
 ### Community 149 - "ExploradorWeb.jsx"
-Cohesion: 0.18
-Nodes (19): SplitScreenPicker(), blobToBase64(), clampRemoteViewport(), createInnerTab(), ExploradorWeb(), getDomainLabel(), PRESET_BOOKMARKS, SPECIAL_REMOTE_KEYS (+11 more)
-
-### Community 150 - "DashboardLayout"
-Cohesion: 0.22
-Nodes (12): CommandPalette(), TICKET_KEYWORDS, useTickets(), hasBlockingDialogOpen(), isTypingTarget(), useWorkspaceTabShortcuts(), clampRatio(), DashboardLayout() (+4 more)
-
-### Community 151 - "telegramSecurity.test.js"
-Cohesion: 0.27
-Nodes (7): Bitácora (Audit Log), autoLogMiddleware(), { getDb }, logAction(), sanitizeData(), assert, { describe, it }
+Cohesion: 0.10
+Nodes (31): SplitScreenPicker(), ControlNAS(), EMPTY_FORM, formatBytes(), formatDateTime(), formatDuration(), FREQUENCY_OPTIONS, getStatusBadgeMeta() (+23 more)
 
 ### Community 152 - "read_and_send_dgehm.js"
 Cohesion: 0.30
 Nodes (14): cleanNum(), formatIsoToDgehmDate(), httpRequest(), https, loadMysql2(), main(), matchStations(), normExact() (+6 more)
-
-### Community 153 - "PlanificadorVisualMatrix.jsx"
-Cohesion: 0.28
-Nodes (11): Responsive / Mobile, BrandDot(), fmtK(), fmtMoney(), fmtMoneyShort(), fmtNum(), FuelMixBar(), getTripTone() (+3 more)
-
-### Community 154 - "ColorIcon.jsx"
-Cohesion: 0.32
-Nodes (5): ColorIcon(), createColorIcon(), ICON_ALIASES, bundledCollections, @iconify/react
-
-### Community 155 - "WorkspaceTabViewport.jsx"
-Cohesion: 0.31
-Nodes (6): LoadingFallback(), SplitPaneFrame(), WorkspaceTabViewport(), getRouteElement(), TabActivityContext, TabActivityProvider()
-
-### Community 156 - "adm0031Adm0034.test.js"
-Cohesion: 0.18
-Nodes (11): hasConsultaPedidosEditPermission(), assert, authRouter, bancosRouter, consultaPedidosRouter, { describe, it }, express, fs (+3 more)
-
-### Community 157 - "ControlNAS.jsx"
-Cohesion: 0.27
-Nodes (10): ControlNAS(), EMPTY_FORM, formatBytes(), formatDateTime(), formatDuration(), FREQUENCY_OPTIONS, getStatusBadgeMeta(), isPrivateIpClient() (+2 more)
 
 ### Community 158 - "telegramVoice.test.js"
 Cohesion: 0.25
@@ -1116,32 +1013,13 @@ Nodes (3): assert, { describe, it }, {
     transcribeTelegramVoice
 }
 
-### Community 159 - "dgehmService.js"
-Cohesion: 0.31
-Nodes (8): cleanNum(), fetchDgehmPrices(), {
-    fetchLatestHistoryByStation,
-    mergeSnapshotPreservingPrevious
-}, fs, { getElSalvadorTodayYMD }, normalizeName(), path, syncDgehmWithDatabase()
-
 ### Community 160 - "architectureAndContracts.test.js"
 Cohesion: 0.25
 Nodes (7): assert, BACKEND_ROOT, collectJsFiles(), { describe, it }, dfs(), fs, path
 
-### Community 161 - "consultaPedidosFilters.js"
-Cohesion: 0.50
-Nodes (7): EMPTY_COLUMN_FILTERS, extractSortableDate(), filterAndSortOrders(), matchesMultiTokenText(), matchesNumericFilter(), normalizeSearchText(), stripNumberDecorators()
-
-### Community 162 - "Ecosistema de Agentes IA, n8n y OpenClaw (Servidor 169.58.207.115)"
-Cohesion: 0.29
-Nodes (7): 1. Arquitectura de Dos Servidores y Cero Afectación a Producción, 2. Integración con Graphify (`Graphify-Labs/graphify`), 3. Grupo de Subagentes Especializados, 4. Nuevas Funciones y Endpoints en Backend (API Gateway para Agentes IA), 5. Nuevas Pantallas Proyectadas en Frontend (SIPE Admin), 6. Catálogo de Actividades Automatizadas en n8n y Servidor de Automatizaciones, Ecosistema de Agentes IA, n8n y OpenClaw (Servidor 169.58.207.115)
-
 ### Community 163 - "scripts"
 Cohesion: 0.29
 Nodes (7): scripts, build, bump, dev, lint, preview, test
-
-### Community 164 - "consultaPedidos.test.js"
-Cohesion: 0.33
-Nodes (6): buildOrdersSummary(), formatDateToDDMMYYYY(), validateReceivePayload(), assert, consultaPedidosRouter, { describe, it }
 
 ### Community 165 - "agregar_nuevo_modulo.md"
 Cohesion: 0.50
@@ -1149,23 +1027,23 @@ Nodes (3): 1. Definir el Módulo en `navigation.js`, 2. ¡CRÍTICO! Registrar en
 
 ## Knowledge Gaps
 - **28 isolated node(s):** `axios`, `axios-cookiejar-support`, `dotenv`, `express`, `tough-cookie` (+23 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 2091 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 2092 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **8 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `react` connect `useToast` to `lazyPages.js`, `frontend/package.json`, `errorDiagnostics.js`, `FinanzasPrestamos.jsx`, `useConfirm`, `ExploradorWeb.jsx`, `DashboardLayout`, `PlanificadorVisualMatrix.jsx`, `ColorIcon.jsx`, `WorkspaceTabViewport.jsx`, `ReportPreviewModal`, `ControlNAS.jsx`, `useCachedApiAndLazyExport.test.js`, `DashboardLayout.jsx`, `Cheques.jsx`, `ReporteChequesFecha.jsx`, `themeUtils.js`, `Modal`, `ConsultaPedidos.jsx`, `pedidoPlannerUtils.js`, `App.jsx`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `react` connect `react` to `ConsultaPedidos.jsx`, `ConceptoAutocomplete.jsx`, `lazyPages.js`, `frontend/package.json`, `errorDiagnostics.js`, `Cheques.jsx`, `FinanzasPrestamos.jsx`, `pedidoPlannerUtils.js`, `useCachedApiAndLazyExport.test.js`, `useConfirm`, `DashboardLayout.jsx`, `MovimientosBancarios.jsx`, `themeUtils.js`, `DesignCanvas.jsx`, `ExploradorWeb.jsx`, `useToast`, `Modal`?**
+  _High betweenness centrality (0.020) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `useToast()` (e.g. with `Frontend Conventions` and `Regla obligatoria para NUEVAS pantallas (no opcional)`) actually correct?**
   _`useToast()` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `axios`, `axios-cookiejar-support`, `dotenv` to the rest of the system?**
   _28 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `telegramImprovementsAB.test.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.07092198581560284 - nodes in this community are weakly interconnected._
-- **Why does `jsonwebtoken` connect `finanzasTorreBloque1.test.js` to `transferenciasInternas.test.js`, `backend/server.js`, `bancosM1C.test.js`, `bancosM1B.test.js`, `telegramAlerts.test.js`, `uploadSigner.js`, `bancosIntegrityService.js`, `e2eHarness.helper.js`, `controlPagosCapturas.test.js`, `backend_middleware_auth_jwt_secret`, `bancosP0Remediation.test.js`, `backend/package.json`, `bancosBloquesABC.test.js`, `tareasAttachments.test.js`, `middleware/auth.js`, `operationalRobustness.test.js`?**
+  _Cohesion score 0.0967741935483871 - nodes in this community are weakly interconnected._
+- **Why does `jsonwebtoken` connect `bancosP0Remediation.test.js` to `backend/server.js`, `telegramAlerts.test.js`, `bancosM1B.test.js`, `operationalRobustness.test.js`, `bancosIntegrityService.js`, `e2eHarness.helper.js`, `controlPagosCapturas.test.js`, `bancosAuditAndDaniaTickets.test.js`, `ref_node_path`, `backend/package.json`, `bancosBloquesABC.test.js`, `tareasAttachments.test.js`, `bankStatementParserService.js`, `middleware/auth.js`, `bancosM1A.test.js`?**
   _High betweenness centrality (0.016) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `handleSmartNaturalLanguageQuery()` (e.g. with `telegramBotService.js` and `noReplyKeyboardFn()`) actually correct?**
   _`handleSmartNaturalLanguageQuery()` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **Should `lazyPages.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.0546583850931677 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.05961538461538462 - nodes in this community are weakly interconnected._
