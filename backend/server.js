@@ -501,6 +501,7 @@ const { initAutoSyncScheduler, stopAutoSyncScheduler } = require('./services/aut
 const { initTelegramSentinelScheduler, stopTelegramSentinelScheduler } = require('./services/telegramSentinelService');
 const { initStationDiscrepancyWatcher, stopStationDiscrepancyWatcher } = require('./services/stationDiscrepancyAuditService');
 const { initNasBackupScheduler, stopNasBackupSchedulers } = require('./services/nasBackupService');
+const { initRrsRemesasSyncScheduler, stopRrsRemesasSyncScheduler } = require('./services/rrsRemesasSyncService');
 const { runInitialServiceSeeds } = require('./services/dbBootstrapSeeds');
 
 let isShuttingDown = false;
@@ -524,6 +525,7 @@ const gracefulShutdown = async (signal, exitCode = 0) => {
     try { stopStationDiscrepancyWatcher(); } catch (_) { /* noop */ }
     try { stopTicketRealtimeWatcher(); } catch (_) { /* noop */ }
     try { stopNasBackupSchedulers(); } catch (_) { /* noop */ }
+    try { stopRrsRemesasSyncScheduler(); } catch (_) { /* noop */ }
 
     await new Promise((resolve) => {
         let finished = false;
@@ -581,6 +583,7 @@ initDB().then(async () => {
     initAutoSyncScheduler(io);
     initTicketRealtimeWatcher(io);
     initNasBackupScheduler(io);
+    initRrsRemesasSyncScheduler(io);
     server.listen(PORT, () => {
         console.log(`Server HTTP y Socket.io running on port ${PORT}`);
     });

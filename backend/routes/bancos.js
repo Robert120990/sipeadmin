@@ -299,6 +299,11 @@ const movimientosManagePerms = [
     'manage_movimientos'
 ];
 
+const {
+    syncRrsRwqRemesas,
+    getRrsRemesasSyncStatus
+} = require('../services/rrsRemesasSyncService');
+
 // --- Catálogo de Conceptos Bancarios + Texto Predictivo ---
 router.use('/conceptos', require('./conceptos'));
 
@@ -4105,6 +4110,33 @@ router.delete('/movimientos/:id', authenticateToken, requirePermission(movimient
         });
     } catch (error) {
         sendSafeError(res, error, 'Error al eliminar movimiento');
+    }
+});
+
+const rwqSyncPerms = [
+    ...movimientosManagePerms,
+    '/dashboard/bancos/conciliacion',
+    'manage_conciliacion_bancaria'
+];
+
+router.get('/movimientos/sincronizar-rwq/estado', authenticateToken, requirePermission(movimientosViewPerms), (req, res) => {
+    return res.json(getRrsRemesasSyncStatus());
+});
+
+router.post('/movimientos/sincronizar-rwq', authenticateToken, requirePermission(rwqSyncPerms), async (req, res) => {
+    try {
+        const dryRun = Boolean(req.body?.dry_run || req.query?.dry_run === 'true');
+        const lookbackDays = req.body?.lookback_days ?? req.query?.lookback_days;
+        const result = await syncRrsRwqRemesas({
+            io: req.io,
+            dryRun,
+            lookbackDays,
+            user: req.user,
+            ipAddress: req.ip
+        });
+        return res.json(result);
+    } catch (error) {
+        return sendSafeError(res, error, 'Error al sincronizar remesas RWQ desde RRS');
     }
 });
 
