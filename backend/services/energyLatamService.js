@@ -2,6 +2,7 @@ const puppeteer = require('puppeteer');
 const path = require('path');
 const fs = require('fs');
 const { getDb, withRetry } = require('../db');
+const { encryptConfigSecret, decryptConfigSecret } = require('../utils/secretCrypto');
 
 // Secure portal configuration - supports database storage (external_configs) with .env fallback
 const DEFAULT_PORTAL_URL = 'https://customerportal.energy-latam.com/generic/es/';
@@ -24,7 +25,7 @@ async function getPortalCredentials() {
                 cachedCreds = {
                     url: rows[0].host || process.env.ENERGY_LATAM_URL || DEFAULT_PORTAL_URL,
                     user: rows[0].user,
-                    pass: rows[0].password,
+                    pass: decryptConfigSecret(rows[0].password),
                     source: 'database'
                 };
                 cachedCredsTimestamp = Date.now();
@@ -71,16 +72,17 @@ async function savePortalCredentials({ user, password, url }) {
         throw new Error('La URL del portal debe utilizar el protocolo seguro HTTPS');
     }
 
+    const encryptedPass = encryptConfigSecret(cleanPass);
     const [existing] = await db.query("SELECT id FROM external_configs WHERE type = 'energy_latam' LIMIT 1");
     if (existing.length > 0) {
         await db.query(
             "UPDATE external_configs SET host = ?, user = ?, password = ?, database_name = 'portal_energy_latam', port = 443 WHERE id = ?",
-            [cleanUrl, cleanUser, cleanPass, existing[0].id]
+            [cleanUrl, cleanUser, encryptedPass, existing[0].id]
         );
     } else {
         await db.query(
             "INSERT INTO external_configs (host, user, password, database_name, port, type) VALUES (?, ?, ?, 'portal_energy_latam', 443, 'energy_latam')",
-            [cleanUrl, cleanUser, cleanPass]
+            [cleanUrl, cleanUser, encryptedPass]
         );
     }
 

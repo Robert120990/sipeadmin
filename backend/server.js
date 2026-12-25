@@ -70,7 +70,7 @@ app.use(helmet({
         useDefaults: false,
         directives: {
             defaultSrc: ["'self'"],
-            scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+            scriptSrc: ["'self'"],
             styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
             fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
             imgSrc: ["'self'", "data:", "blob:", "https:"],
@@ -143,7 +143,7 @@ io.use(async (socket, next) => {
         return next(new Error('Autenticación requerida para conexión en tiempo real'));
     }
     try {
-        const decoded = jwt.verify(rawToken, JWT_SECRET);
+        const decoded = jwt.verify(rawToken, JWT_SECRET, { algorithms: ['HS256'] });
         if (!decoded || decoded.status === 'inactive' || isUserRevoked(decoded.id)) {
             return next(new Error('Usuario inactivo o suspendido'));
         }
@@ -259,6 +259,15 @@ const heavyProcessLimiter = rateLimit({
     message: { message: 'Límite de solicitudes para procesos intensivos alcanzado. Espere unos minutos.' }
 });
 
+// Rate limiting para capturas/subidas del Explorador Web (30 req / 15 min por IP)
+const webExplorerCaptureLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { ok: false, message: 'Límite de capturas/subidas en Explorador Web alcanzado. Espere unos minutos.' }
+});
+
 app.use('/api/login', loginLimiter);
 app.use('/api/ai/', aiLimiter);
 app.use('/api/finanzas/chat', aiLimiter);
@@ -269,6 +278,8 @@ app.use('/api/bancos/conciliacion/parse-extracto-pdf', aiLimiter);
 app.use('/api/bancos/conciliacion/importar-pdf', aiLimiter);
 app.use('/api/onedrive', heavyProcessLimiter);
 app.use('/api/seguridad/nas/download-db', heavyProcessLimiter);
+app.use('/api/web-explorer/downloads/capture-url', webExplorerCaptureLimiter);
+app.use('/api/web-explorer/downloads/upload', webExplorerCaptureLimiter);
 app.use('/api/', apiLimiter);
 
 // Import Routes
@@ -584,8 +595,9 @@ initDB().then(async () => {
     initTicketRealtimeWatcher(io);
     initNasBackupScheduler(io);
     initRrsRemesasSyncScheduler(io);
-    server.listen(PORT, () => {
-        console.log(`Server HTTP y Socket.io running on port ${PORT}`);
+    const bindHost = process.env.BIND_HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0');
+    server.listen(PORT, bindHost, () => {
+        console.log(`Server HTTP y Socket.io running on ${bindHost}:${PORT}`);
     });
 }).catch(err => {
     console.error('Failed to initialize database:', err);

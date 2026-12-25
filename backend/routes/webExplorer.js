@@ -3,9 +3,12 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const fs = require('fs');
 const fsp = require('fs/promises');
+const http = require('http');
+const https = require('https');
 const net = require('net');
 const path = require('path');
 const { authenticateToken, isAdminUser } = require('../middleware/auth');
+const { sendSafeError } = require('../utils/errorHandler');
 const { getDb } = require('../db');
 const {
     checkRemoteBrowserHealth,
@@ -82,6 +85,8 @@ const MAX_REDIRECT_HOPS = 3;
 const PROBE_TIMEOUT_MS = 4500;
 const DOWNLOAD_TIMEOUT_MS = 15000;
 const MAX_CAPTURE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_CAPTURES_PER_USER = 50;
+const MAX_STORAGE_BYTES_PER_USER = 150 * 1024 * 1024; // 150 MB por usuario
 const WEB_EXPLORER_UPLOADS_DIR = path.join(__dirname, '..', 'uploads', 'web-explorer');
 
 let schemaInitPromise = null;
@@ -218,7 +223,8 @@ function validatePublicWebUrl(rawInput = '') {
 }
 
 /**
- * Resuelve DNS del host y verifica que ninguna IP resuelta sea privada o interna (SSRF).
+ * Resuelve DNS del host, verifica que ninguna IP resuelta sea privada o interna (SSRF)
+ * y devuelve el registro validado para fijar la conexión (evita DNS rebinding TOCTOU).
  * @param {string} hostname
  * @param {Function} [lookupFn]
  */
@@ -229,7 +235,7 @@ async function assertPublicHostDns(hostname, lookupFn = dns.lookup) {
             err.status = 403;
             throw err;
         }
-        return;
+        return { address: hostname, family: net.isIP(hostname) };
     }
 
     const records = await lookupFn(hostname, { all: true, verbatim: true });
@@ -246,6 +252,86 @@ async function assertPublicHostDns(hostname, lookupFn = dns.lookup) {
             throw err;
         }
     }
+
+    return {
+        address: records[0].address,
+        family: records[0].family || net.isIP(records[0].address) || 4
+    };
+}
+
+/**
+ * Ejecuta una petición HTTP/HTTPS fijando la IP pública previamente verificada
+ * mediante lookup personalizado, eliminando ventanas de DNS rebinding.
+ */
+function performPinnedHttpRequest(targetUrl, { method = 'GET', timeoutMs = DOWNLOAD_TIMEOUT_MS, headers = {}, discardBody = false, maxBytes = MAX_CAPTURE_BYTES, pinnedIp }) {
+    return new Promise((resolve, reject) => {
+        const parsed = new URL(targetUrl);
+        const client = parsed.protocol === 'https:' ? https : http;
+        let settled = false;
+
+        const finishErr = (err) => {
+            if (settled) return;
+            settled = true;
+            reject(err);
+        };
+
+        const req = client.request(parsed, {
+            method,
+            headers,
+            timeout: timeoutMs,
+            lookup: (_host, opts, cb) => {
+                if (typeof opts === 'function') {
+                    return opts(null, pinnedIp.address, pinnedIp.family);
+                }
+                if (opts && opts.all) {
+                    return cb(null, [{ address: pinnedIp.address, family: pinnedIp.family }]);
+                }
+                return cb(null, pinnedIp.address, pinnedIp.family);
+            }
+        }, (res) => {
+            const status = Number(res.statusCode || 0);
+            const resHeaders = res.headers || {};
+
+            if (discardBody || (status >= 300 && status < 400)) {
+                res.resume();
+                if (!settled) {
+                    settled = true;
+                    resolve({ status, headers: resHeaders, buffer: Buffer.alloc(0) });
+                }
+                return;
+            }
+
+            const chunks = [];
+            let total = 0;
+            res.on('data', (chunk) => {
+                total += chunk.length;
+                if (total > maxBytes) {
+                    res.destroy();
+                    const err = new Error('El archivo excede el límite máximo permitido de 15 MB.');
+                    err.status = 413;
+                    finishErr(err);
+                    return;
+                }
+                chunks.push(chunk);
+            });
+            res.on('end', () => {
+                if (!settled) {
+                    settled = true;
+                    resolve({ status, headers: resHeaders, buffer: Buffer.concat(chunks, total) });
+                }
+            });
+            res.on('error', (err) => finishErr(err));
+        });
+
+        req.on('timeout', () => {
+            req.destroy();
+            const err = new Error('Tiempo de espera agotado al consultar el sitio remoto.');
+            err.status = 504;
+            finishErr(err);
+        });
+        req.on('error', (err) => finishErr(err));
+        req.end();
+    });
 }
 
 /**
@@ -412,74 +498,67 @@ function evaluateDownloadHeaders(headers, targetUrl = '') {
 }
 
 /**
- * Ejecuta HEAD (con fallback GET abortado al recibir cabeceras) siguiendo redirecciones con validación SSRF.
+ * Ejecuta HEAD (con fallback GET abortado al recibir cabeceras) siguiendo redirecciones con validación SSRF
+ * e IP resuelta fijada (protección anti-DNS rebinding).
  */
 async function probeExternalWebHeaders(initialUrl) {
     let currentUrl = initialUrl;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
         const parsed = new URL(currentUrl);
-        await assertPublicHostDns(parsed.hostname);
+        const pinnedIp = await assertPublicHostDns(parsed.hostname);
 
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+        let response = await performPinnedHttpRequest(currentUrl, {
+            method: 'HEAD',
+            timeoutMs: PROBE_TIMEOUT_MS,
+            discardBody: true,
+            pinnedIp,
+            headers: {
+                'User-Agent': 'SIPE-Admin-WebExplorer/1.0 (+https://admin.sipesv.com)',
+                'Accept': 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8'
+            }
+        });
 
-        try {
-            let response = await fetch(currentUrl, {
-                method: 'HEAD',
-                redirect: 'manual',
-                signal: controller.signal,
+        if (response.status === 405 || response.status === 501) {
+            response = await performPinnedHttpRequest(currentUrl, {
+                method: 'GET',
+                timeoutMs: PROBE_TIMEOUT_MS,
+                discardBody: true,
+                pinnedIp,
                 headers: {
                     'User-Agent': 'SIPE-Admin-WebExplorer/1.0 (+https://admin.sipesv.com)',
                     'Accept': 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8'
                 }
             });
-
-            if (response.status === 405 || response.status === 501) {
-                response = await fetch(currentUrl, {
-                    method: 'GET',
-                    redirect: 'manual',
-                    signal: controller.signal,
-                    headers: {
-                        'User-Agent': 'SIPE-Admin-WebExplorer/1.0 (+https://admin.sipesv.com)',
-                        'Accept': 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8'
-                    }
-                });
-                if (response.body && typeof response.body.cancel === 'function') {
-                    response.body.cancel().catch(() => {});
-                }
-            }
-
-            if (response.status >= 300 && response.status < 400) {
-                const loc = response.headers.get('location');
-                if (loc && hop < MAX_REDIRECT_HOPS) {
-                    const resolved = new URL(loc, currentUrl).toString();
-                    const checkNext = validatePublicWebUrl(resolved);
-                    if (!checkNext.ok) {
-                        const err = new Error(checkNext.error || 'Redirección bloqueada por seguridad');
-                        err.status = 403;
-                        throw err;
-                    }
-                    currentUrl = checkNext.url;
-                    continue;
-                }
-            }
-
-            const finalHost = new URL(currentUrl).hostname;
-            const frameInfo = evaluateFrameHeaders(response.headers, finalHost);
-            const downloadInfo = evaluateDownloadHeaders(response.headers, currentUrl);
-            return {
-                ok: true,
-                url: initialUrl,
-                finalUrl: currentUrl,
-                statusCode: response.status,
-                contentType: response.headers.get('content-type') || null,
-                ...frameInfo,
-                ...downloadInfo
-            };
-        } finally {
-            clearTimeout(timeout);
         }
+
+        if (response.status >= 300 && response.status < 400) {
+            const loc = readHeaderValue(response.headers, 'location');
+            if (loc && hop < MAX_REDIRECT_HOPS) {
+                const resolved = new URL(loc, currentUrl).toString();
+                const checkNext = validatePublicWebUrl(resolved);
+                if (!checkNext.ok) {
+                    const err = new Error(checkNext.error || 'Redirección bloqueada por seguridad');
+                    err.status = 403;
+                    throw err;
+                }
+                currentUrl = checkNext.url;
+                continue;
+            }
+        }
+
+        const finalHost = new URL(currentUrl).hostname;
+        const frameInfo = evaluateFrameHeaders(response.headers, finalHost);
+        const downloadInfo = evaluateDownloadHeaders(response.headers, currentUrl);
+        return {
+            ok: true,
+            url: initialUrl,
+            finalUrl: currentUrl,
+            statusCode: response.status,
+            contentType: readHeaderValue(response.headers, 'content-type') || null,
+            ...frameInfo,
+            ...downloadInfo
+        };
     }
 
     return {
@@ -499,112 +578,71 @@ async function probeExternalWebHeaders(initialUrl) {
 }
 
 /**
- * Descarga de manera segura un archivo externo (máx. 15 MB) aplicando protección SSRF en cada salto.
+ * Descarga de manera segura un archivo externo (máx. 15 MB) aplicando protección SSRF
+ * e IP resuelta fijada en cada salto.
  */
 async function fetchExternalFileWithSsrfGuard(initialUrl) {
     let currentUrl = initialUrl;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
         const parsed = new URL(currentUrl);
-        await assertPublicHostDns(parsed.hostname);
+        const pinnedIp = await assertPublicHostDns(parsed.hostname);
 
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
-
-        try {
-            const response = await fetch(currentUrl, {
-                method: 'GET',
-                redirect: 'manual',
-                signal: controller.signal,
-                headers: {
-                    'User-Agent': 'SIPE-Admin-WebExplorer/1.0 (+https://admin.sipesv.com)',
-                    'Accept': '*/*'
-                }
-            });
-
-            if (response.status >= 300 && response.status < 400) {
-                if (response.body && typeof response.body.cancel === 'function') {
-                    response.body.cancel().catch(() => {});
-                }
-                const loc = response.headers.get('location');
-                if (loc && hop < MAX_REDIRECT_HOPS) {
-                    const resolved = new URL(loc, currentUrl).toString();
-                    const checkNext = validatePublicWebUrl(resolved);
-                    if (!checkNext.ok) {
-                        const err = new Error(checkNext.error || 'Redirección bloqueada por seguridad');
-                        err.status = 403;
-                        throw err;
-                    }
-                    currentUrl = checkNext.url;
-                    continue;
-                }
+        const response = await performPinnedHttpRequest(currentUrl, {
+            method: 'GET',
+            timeoutMs: DOWNLOAD_TIMEOUT_MS,
+            discardBody: false,
+            maxBytes: MAX_CAPTURE_BYTES,
+            pinnedIp,
+            headers: {
+                'User-Agent': 'SIPE-Admin-WebExplorer/1.0 (+https://admin.sipesv.com)',
+                'Accept': '*/*'
             }
+        });
 
-            if (!response.ok) {
-                const err = new Error(`El sitio remoto respondió HTTP ${response.status}`);
-                err.status = 502;
-                throw err;
-            }
-
-            const downloadMeta = evaluateDownloadHeaders(response.headers, currentUrl);
-            if (downloadMeta.contentLength && downloadMeta.contentLength > MAX_CAPTURE_BYTES) {
-                if (response.body && typeof response.body.cancel === 'function') {
-                    response.body.cancel().catch(() => {});
-                }
-                const err = new Error('El archivo excede el límite máximo permitido de 15 MB.');
-                err.status = 413;
-                throw err;
-            }
-
-            const contentType = String(response.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
-            const extCheck = validateCaptureExtension(downloadMeta.suggestedFileName, contentType);
-            if (!extCheck.ok) {
-                if (response.body && typeof response.body.cancel === 'function') {
-                    response.body.cancel().catch(() => {});
-                }
-                const err = new Error(extCheck.error);
-                err.status = 400;
-                throw err;
-            }
-
-            const reader = response.body?.getReader ? response.body.getReader() : null;
-            let buffer;
-            if (reader) {
-                const chunks = [];
-                let total = 0;
-                while (total <= MAX_CAPTURE_BYTES) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    total += value.byteLength;
-                    if (total > MAX_CAPTURE_BYTES) {
-                        await reader.cancel().catch(() => {});
-                        const err = new Error('El archivo excede el límite máximo permitido de 15 MB.');
-                        err.status = 413;
-                        throw err;
-                    }
-                    chunks.push(Buffer.from(value));
-                }
-                buffer = Buffer.concat(chunks, total);
-            } else {
-                const arrBuf = await response.arrayBuffer();
-                if (arrBuf.byteLength > MAX_CAPTURE_BYTES) {
-                    const err = new Error('El archivo excede el límite máximo permitido de 15 MB.');
-                    err.status = 413;
+        if (response.status >= 300 && response.status < 400) {
+            const loc = readHeaderValue(response.headers, 'location');
+            if (loc && hop < MAX_REDIRECT_HOPS) {
+                const resolved = new URL(loc, currentUrl).toString();
+                const checkNext = validatePublicWebUrl(resolved);
+                if (!checkNext.ok) {
+                    const err = new Error(checkNext.error || 'Redirección bloqueada por seguridad');
+                    err.status = 403;
                     throw err;
                 }
-                buffer = Buffer.from(arrBuf);
+                currentUrl = checkNext.url;
+                continue;
             }
-
-            return {
-                buffer,
-                finalUrl: currentUrl,
-                mimeType: contentType,
-                suggestedFileName: downloadMeta.suggestedFileName,
-                sizeBytes: buffer.length
-            };
-        } finally {
-            clearTimeout(timeout);
         }
+
+        if (response.status < 200 || response.status >= 300) {
+            const err = new Error(`El sitio remoto respondió HTTP ${response.status}`);
+            err.status = 502;
+            throw err;
+        }
+
+        const downloadMeta = evaluateDownloadHeaders(response.headers, currentUrl);
+        if (downloadMeta.contentLength && downloadMeta.contentLength > MAX_CAPTURE_BYTES) {
+            const err = new Error('El archivo excede el límite máximo permitido de 15 MB.');
+            err.status = 413;
+            throw err;
+        }
+
+        const contentType = String(readHeaderValue(response.headers, 'content-type') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+        const extCheck = validateCaptureExtension(downloadMeta.suggestedFileName, contentType);
+        if (!extCheck.ok) {
+            const err = new Error(extCheck.error);
+            err.status = 400;
+            throw err;
+        }
+
+        return {
+            buffer: response.buffer,
+            finalUrl: currentUrl,
+            mimeType: contentType,
+            suggestedFileName: downloadMeta.suggestedFileName,
+            sizeBytes: response.buffer.length
+        };
     }
 
     const err = new Error('Demasiadas redirecciones al intentar capturar la descarga.');
@@ -613,10 +651,34 @@ async function fetchExternalFileWithSsrfGuard(initialUrl) {
 }
 
 /**
- * Persiste en disco (uploads/web-explorer) y BD (web_explorer_downloads) un archivo capturado.
+ * Persiste en disco (uploads/web-explorer) y BD (web_explorer_downloads) un archivo capturado
+ * respetando cuota por usuario (máx. 50 archivos / 150 MB).
  */
 async function persistCapturedFileOnServer({ pool, user, buffer, filename, mimeType, sourceUrl = null, notes = null }) {
     await ensureWebExplorerSchema(pool);
+
+    const userId = user?.id ? Number(user.id) : null;
+    if (userId) {
+        const [[quota]] = await pool.query(
+            `SELECT COUNT(*) AS file_count, COALESCE(SUM(size_bytes), 0) AS total_bytes
+             FROM web_explorer_downloads
+             WHERE user_id = ?`,
+            [userId]
+        );
+        const currentFiles = Number(quota?.file_count || 0);
+        const currentBytes = Number(quota?.total_bytes || 0);
+        if (currentFiles >= MAX_CAPTURES_PER_USER) {
+            const err = new Error(`Cuota alcanzada: máximo ${MAX_CAPTURES_PER_USER} descargas guardadas por usuario. Elimine archivos antiguos para guardar nuevos.`);
+            err.status = 413;
+            throw err;
+        }
+        if ((currentBytes + buffer.length) > MAX_STORAGE_BYTES_PER_USER) {
+            const err = new Error('Cuota de almacenamiento alcanzada (150 MB por usuario). Elimine descargas antiguas para liberar espacio.');
+            err.status = 413;
+            throw err;
+        }
+    }
+
     await fsp.mkdir(WEB_EXPLORER_UPLOADS_DIR, { recursive: true });
 
     const safeOriginal = sanitizeDownloadFilename(filename, mimeType);
@@ -626,7 +688,6 @@ async function persistCapturedFileOnServer({ pool, user, buffer, filename, mimeT
 
     await fsp.writeFile(targetPath, buffer);
 
-    const userId = user?.id ? Number(user.id) : null;
     const userName = String(user?.nombre || user?.name || user?.username || '').trim().slice(0, 120) || null;
     const cleanMime = String(mimeType || 'application/octet-stream').split(';')[0].trim().slice(0, 120) || 'application/octet-stream';
     const cleanUrl = sourceUrl ? String(sourceUrl).slice(0, 2048) : null;
@@ -717,7 +778,7 @@ router.get('/downloads', authenticateToken, async (req, res) => {
         }));
         return res.json({ ok: true, items });
     } catch (err) {
-        return res.status(500).json({ ok: false, message: err.message || 'Error listando descargas guardadas.' });
+        return sendSafeError(res, err, 'Error listando descargas guardadas.');
     }
 });
 
@@ -811,7 +872,10 @@ router.post('/downloads/upload', authenticateToken, async (req, res) => {
 
         return res.status(201).json({ ok: true, item });
     } catch (err) {
-        return res.status(500).json({ ok: false, message: err?.message || 'Error guardando descarga en el servidor.' });
+        if (err && err.status && err.status >= 400 && err.status < 500) {
+            return res.status(err.status).json({ ok: false, message: err.message });
+        }
+        return sendSafeError(res, err, 'Error guardando descarga en el servidor.');
     }
 });
 
@@ -853,7 +917,7 @@ router.get('/downloads/:id/file', authenticateToken, async (req, res) => {
         );
         return res.sendFile(filePath);
     } catch (err) {
-        return res.status(500).json({ ok: false, message: err?.message || 'Error leyendo archivo guardado.' });
+        return sendSafeError(res, err, 'Error leyendo archivo guardado.');
     }
 });
 
@@ -887,7 +951,7 @@ router.delete('/downloads/:id', authenticateToken, async (req, res) => {
         await pool.query(`DELETE FROM web_explorer_downloads WHERE id = ?`, [id]);
         return res.json({ ok: true, id });
     } catch (err) {
-        return res.status(500).json({ ok: false, message: err?.message || 'Error eliminando descarga.' });
+        return sendSafeError(res, err, 'Error eliminando descarga.');
     }
 });
 
@@ -969,3 +1033,6 @@ module.exports.evaluateDownloadHeaders = evaluateDownloadHeaders;
 module.exports.sanitizeDownloadFilename = sanitizeDownloadFilename;
 module.exports.validateCaptureExtension = validateCaptureExtension;
 module.exports.ensureWebExplorerSchema = ensureWebExplorerSchema;
+module.exports.persistCapturedFileOnServer = persistCapturedFileOnServer;
+module.exports.MAX_CAPTURES_PER_USER = MAX_CAPTURES_PER_USER;
+module.exports.MAX_STORAGE_BYTES_PER_USER = MAX_STORAGE_BYTES_PER_USER;

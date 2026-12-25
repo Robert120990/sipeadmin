@@ -1152,7 +1152,7 @@ export default function PlanillasRRHH() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                             <AlertCircle size={16} color="var(--warning)" />
                             <span>
-                                <strong>Modo Sólo Lectura (Sipe Web SaaS):</strong> Para registrar novedades, agregar empleados o ajustar importes acceda directamente a la plataforma <a href="https://sys.sipesv.com/rh/planillas" target="_blank" rel="noreferrer" style={{ textDecoration: 'underline', color: 'var(--primary)', fontWeight: 600 }}>sys.sipesv.com</a>.
+                                <strong>Modo Sólo Lectura (Sipe Web SaaS):</strong> Para registrar novedades, agregar empleados o ajustar importes acceda directamente a la plataforma <a href="https://sys.sipesv.com/rh/planillas" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline', color: 'var(--primary)', fontWeight: 600 }}>sys.sipesv.com</a>.
                             </span>
                         </div>
                     </div>

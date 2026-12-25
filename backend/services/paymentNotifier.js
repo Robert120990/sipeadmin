@@ -1,6 +1,7 @@
 const cron = require('node-cron');
 const nodemailer = require('nodemailer');
 const { getDb, getExternalDb } = require('../db');
+const { decryptConfigSecret } = require('../utils/secretCrypto');
 const {
     registerScheduler,
     recordSchedulerRun,
@@ -231,7 +232,7 @@ async function sendPaymentReminderNotification(options = {}) {
 
     const db = getDb();
     const [rows] = await db.query("SELECT * FROM email_configs ORDER BY created_at DESC LIMIT 1");
-    const emailConfig = rows[0];
+    const emailConfig = rows[0] ? { ...rows[0], password: decryptConfigSecret(rows[0].password) } : null;
 
     if (!emailConfig || !emailConfig.host || !emailConfig.user || !emailConfig.password) {
         const errorMsg = 'Configuración SMTP incompleta en email_configs. No se pudo enviar el recordatorio.';

@@ -190,7 +190,11 @@ const resolveLiveUserAuthState = async (decodedUser) => {
             }
         };
     } catch (err) {
-        console.warn('[Auth] Fallback a validación stateless por error temporal de BD:', err.message);
+        if (process.env.NODE_ENV === 'production') {
+            console.error('[Auth] Error consultando estado vivo del usuario en BD (fail-closed):', err.message);
+            return { ok: false, statusCode: 503, message: 'Servicio de autenticación temporalmente no disponible. Intente nuevamente.' };
+        }
+        console.warn('[Auth] Fallback a validación stateless por error temporal de BD (no-prod):', err.message);
         return { ok: true, user: decodedUser };
     }
 };
@@ -201,7 +205,7 @@ const authenticateToken = (req, res, next) => {
 
     if (!token) return res.status(401).json({ message: 'Token de acceso requerido' });
 
-    jwt.verify(token, JWT_SECRET, (err, user) => {
+    jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, user) => {
         if (err) return res.status(401).json({ message: 'Token inválido o expirado' });
 
         // Periodically refresh inactive users list in background
@@ -228,7 +232,11 @@ const authenticateToken = (req, res, next) => {
                 req.user = result.user;
                 return next();
             })
-            .catch(() => {
+            .catch((liveErr) => {
+                if (process.env.NODE_ENV === 'production') {
+                    console.error('[Auth] Error inesperado validando sesión en BD (fail-closed):', liveErr?.message || liveErr);
+                    return res.status(503).json({ message: 'Servicio de autenticación temporalmente no disponible. Intente nuevamente.' });
+                }
                 req.user = user;
                 return next();
             });

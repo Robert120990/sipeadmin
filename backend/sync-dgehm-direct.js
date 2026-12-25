@@ -71,12 +71,35 @@ const parseCsvLine = (line) => {
     return cols;
 };
 
+const DGEHM_TLS_CHAIN_CODES = new Set([
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'SELF_SIGNED_CERT_IN_CHAIN',
+    'DEPTH_ZERO_SELF_SIGNED_CERT',
+    'CERT_HAS_EXPIRED',
+    'UNABLE_TO_GET_ISSUER_CERT_LOCALLY'
+]);
+
+async function dgehmHttpsGet(url, options = {}) {
+    const strictAgent = new https.Agent({ rejectUnauthorized: true, family: 4 });
+    try {
+        return await axios.get(url, { ...options, httpsAgent: strictAgent });
+    } catch (err) {
+        const allowFallback = process.env.DGEHM_ALLOW_INSECURE_TLS !== 'false';
+        const code = err?.code || err?.cause?.code || '';
+        const isOfficialDgehm = String(url).startsWith('https://sinapp.dgehm.gob.sv/');
+        if (allowFallback && isOfficialDgehm && DGEHM_TLS_CHAIN_CODES.has(code)) {
+            console.warn(`[DGEHM] Cadena TLS incompleta en sinapp.dgehm.gob.sv (${code}); reintentando con verificación relajada.`);
+            const fallbackAgent = new https.Agent({ rejectUnauthorized: false, family: 4 });
+            return await axios.get(url, { ...options, httpsAgent: fallbackAgent });
+        }
+        throw err;
+    }
+}
+
 async function fetchPrimaryDgehm() {
-    const agent = new https.Agent({ rejectUnauthorized: false, family: 4 });
     const url = 'https://sinapp.dgehm.gob.sv/DRHM/estadisticas.aspx?uid=2';
 
-    const res1 = await axios.get(url, {
-        httpsAgent: agent,
+    const res1 = await dgehmHttpsGet(url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
         timeout: 10000
     });
@@ -93,8 +116,7 @@ async function fetchPrimaryDgehm() {
     }
 
     const exportUrl = 'https://sinapp.dgehm.gob.sv' + match[1].replace(/\\u0026/g, '&') + 'CSV';
-    const res2 = await axios.get(exportUrl, {
-        httpsAgent: agent,
+    const res2 = await dgehmHttpsGet(exportUrl, {
         headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
             'Cookie': cookies,

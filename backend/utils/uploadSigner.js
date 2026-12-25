@@ -4,6 +4,18 @@ const { authenticateToken, requirePermission, JWT_SECRET } = require('../middlew
 const DEFAULT_SIGN_TTL_SECONDS = 6 * 60 * 60; // 6 horas
 const PROTECTED_UPLOAD_DIRS = new Set(['pagos', 'bancos', 'movimientos', 'tareas']);
 
+/**
+ * Deriva una subclave HMAC dedicada para firma de enlaces de uploads con separación de dominio
+ * respecto a JWT_SECRET (o usa UPLOAD_SIGNING_SECRET si está configurado en entorno).
+ */
+function getUploadSigningKey() {
+    const dedicated = String(process.env.UPLOAD_SIGNING_SECRET || '').trim();
+    if (dedicated) {
+        return crypto.createHmac('sha256', dedicated).update('sipe-upload-signer-v1').digest();
+    }
+    return crypto.createHmac('sha256', JWT_SECRET).update('sipe-upload-signer-v1').digest();
+}
+
 const BANCOS_UPLOAD_VIEW_PERMS = [
     '/dashboard/bancos/cuentas',
     '/dashboard/bancos/movimientos',
@@ -61,7 +73,7 @@ function signUploadUrl(archivoUrl = '', ttlSeconds = DEFAULT_SIGN_TTL_SECONDS) {
     const ttl = Math.max(60, parseInt(ttlSeconds, 10) || DEFAULT_SIGN_TTL_SECONDS);
     const exp = Math.floor(Date.now() / 1000) + ttl;
     const sig = crypto
-        .createHmac('sha256', JWT_SECRET)
+        .createHmac('sha256', getUploadSigningKey())
         .update(`${cleanPath}:${exp}`)
         .digest('hex');
     return `${cleanPath}?exp=${exp}&sig=${sig}`;
@@ -85,7 +97,7 @@ function verifySignedUploadUrl(rawPath = '', expRaw = '', sigRaw = '') {
             return false;
         }
         const expectedHex = crypto
-            .createHmac('sha256', JWT_SECRET)
+            .createHmac('sha256', getUploadSigningKey())
             .update(`${cleanPath}:${exp}`)
             .digest('hex');
         const actualBuf = Buffer.from(String(sigRaw || ''), 'utf8');

@@ -148,6 +148,7 @@ export default function ReportPreviewModal({
         if (blobUrl) {
             const printWin = window.open(blobUrl, '_blank');
             if (printWin) {
+                try { printWin.opener = null; } catch { /* ignore */ }
                 printWin.onload = () => printWin.print();
             }
         }
@@ -155,7 +156,7 @@ export default function ReportPreviewModal({
 
     const handlePopout = () => {
         if (blobUrl) {
-            window.open(blobUrl, '_blank');
+            window.open(blobUrl, '_blank', 'noopener,noreferrer');
         }
     };
 

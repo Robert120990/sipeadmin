@@ -117,7 +117,7 @@ router.post('/login', async (req, res) => {
         const tokenVersion = Number(user.token_version || 1);
 
         const verCumpleanosDashboard = Boolean(Number(user.ver_cumpleanos_dashboard));
-        const token = jwt.sign({ id: user.id, username: user.username, role: user.role_name, role_id: user.role_id, permissions, status: user.status, tv: tokenVersion }, JWT_SECRET, { expiresIn: '7d' });
+        const token = jwt.sign({ id: user.id, username: user.username, role: user.role_name, role_id: user.role_id, permissions, status: user.status, tv: tokenVersion }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '7d' });
         res.json({ token, user: { id: user.id, username: user.username, nombre: user.nombre, email: user.email || null, role: user.role_name, role_id: user.role_id, permissions, status: user.status, ver_cumpleanos_dashboard: verCumpleanosDashboard } });
     } catch (error) {
         sendSafeError(res, error, 'Error al iniciar sesión');

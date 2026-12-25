@@ -2543,7 +2543,15 @@ const fetchCachedExternalConfig = async (type) => {
     try {
         const mainPool = getDb();
         const [rows] = await withRetry(() => mainPool.query("SELECT * FROM external_configs WHERE type = ? ORDER BY created_at DESC LIMIT 1", [type]));
-        const config = (rows && rows.length > 0) ? rows[0] : null;
+        let config = (rows && rows.length > 0) ? { ...rows[0] } : null;
+        if (config && config.password) {
+            try {
+                const { decryptConfigSecret } = require('./utils/secretCrypto');
+                config.password = decryptConfigSecret(config.password);
+            } catch (decErr) {
+                console.warn(`Warning decrypting external_configs ${type}:`, decErr.message);
+            }
+        }
         configCache[type] = {
             data: config,
             expiresAt: now + 60000 // 60 segundos de caché en memoria

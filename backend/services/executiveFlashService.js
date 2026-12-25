@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { decryptConfigSecret } = require('../utils/secretCrypto');
 const { generateWithGeminiFallback } = require('./telegramGeminiService');
 const dbModule = require('../db');
 const getDb = (...args) => dbModule.getDb(...args);
@@ -628,7 +629,7 @@ const enviarFlashPorEmail = async (destinatario) => {
     if (!rows.length) {
         throw new Error('No hay configuración de correo SMTP registrada en Configuración > Configuración Correo.');
     }
-    const config = rows[0];
+    const config = { ...rows[0], password: decryptConfigSecret(rows[0].password) };
     const targetEmail = destinatario || config.office_email;
     if (!targetEmail) {
         throw new Error('No se especificó un correo destinatario ni hay un correo de oficina configurado.');

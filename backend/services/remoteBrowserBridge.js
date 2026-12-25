@@ -1,12 +1,42 @@
 const path = require('path');
 const WebSocket = require('ws');
+const { isAdminUser } = require('../middleware/auth');
+const { validatePublicWebUrl } = require('../../services/remote-browser/ssrfGuard');
 
 const DOWNLOAD_OWNERSHIP_TTL_MS = 25 * 60 * 1000;
 const HEALTH_TIMEOUT_MS = 3500;
 const DOWNLOAD_FETCH_TIMEOUT_MS = 15000;
+const MAX_REMOTE_TABS_STANDARD_USER = 2;
+const MAX_REMOTE_TABS_ADMIN_USER = 4;
 
 // Mantiene ownership temporal sessionId -> { userId, createdAt } incluso tras cerrar la sesión para permitir transferir descargas recientes
 const sessionOwnershipMap = new Map();
+// Controla cuotas de sesiones activas de navegador remoto por userId para evitar DoS del pool compartido
+const activeTabKeysByUser = new Map();
+
+function getMaxTabsForUser(user) {
+    return isAdminUser(user) ? MAX_REMOTE_TABS_ADMIN_USER : MAX_REMOTE_TABS_STANDARD_USER;
+}
+
+function trackUserRemoteTab(userId, tabKey) {
+    const uid = Number(userId);
+    if (!uid) return;
+    if (!activeTabKeysByUser.has(uid)) activeTabKeysByUser.set(uid, new Set());
+    activeTabKeysByUser.get(uid).add(tabKey);
+}
+
+function untrackUserRemoteTab(userId, tabKey) {
+    const uid = Number(userId);
+    const set = activeTabKeysByUser.get(uid);
+    if (!set) return;
+    set.delete(tabKey);
+    if (set.size === 0) activeTabKeysByUser.delete(uid);
+}
+
+function getActiveRemoteTabCount(userId) {
+    const set = activeTabKeysByUser.get(Number(userId));
+    return set ? set.size : 0;
+}
 
 function getRemoteBrowserConfig() {
     const rawUrl = String(process.env.REMOTE_BROWSER_URL || '').trim().replace(/\/+$/, '');
@@ -174,12 +204,16 @@ async function fetchRemoteDownload({ sessionId, downloadId }) {
  */
 function registerRemoteBrowserSocketEvents(socket) {
     if (!socket || !socket.user?.id) return;
-    const tabSessions = new Map(); // tabId -> { remoteWs, sessionId }
+    const tabSessions = new Map(); // tabId -> { remoteWs, sessionId, tabKey }
+    const userId = Number(socket.user.id);
 
     const closeTabRemoteWs = (tabId) => {
         const cur = tabSessions.get(tabId);
         if (!cur) return;
         tabSessions.delete(tabId);
+        if (cur.tabKey) {
+            untrackUserRemoteTab(userId, cur.tabKey);
+        }
         if (cur.sessionId) {
             markRemoteSessionClosedOwnership(cur.sessionId);
         }
@@ -215,16 +249,38 @@ function registerRemoteBrowserSocketEvents(socket) {
             return;
         }
 
+        let validatedInitialUrl = null;
+        if (payload.url) {
+            const urlCheck = validatePublicWebUrl(payload.url);
+            if (!urlCheck.ok) {
+                socket.emit('remote_browser:error', {
+                    tabId,
+                    message: urlCheck.error || 'URL inicial bloqueada por política de seguridad.'
+                });
+                return;
+            }
+            validatedInitialUrl = urlCheck.url;
+        }
+
         closeTabRemoteWs(tabId);
+
+        const maxTabs = getMaxTabsForUser(socket.user);
+        if (getActiveRemoteTabCount(userId) >= maxTabs) {
+            socket.emit('remote_browser:error', {
+                tabId,
+                message: `Límite alcanzado: máximo ${maxTabs} sesión(es) simultáneas de navegador remoto por usuario.`
+            });
+            return;
+        }
 
         const wsBase = baseUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
         const params = new URLSearchParams({
             userId: String(socket.user.id),
-            width: String(Math.round(Number(payload.width) || 1024)),
-            height: String(Math.round(Number(payload.height) || 680))
+            width: String(Math.min(1920, Math.max(320, Math.round(Number(payload.width) || 1024)))),
+            height: String(Math.min(1200, Math.max(240, Math.round(Number(payload.height) || 680))))
         });
-        if (payload.url) {
-            params.set('url', String(payload.url));
+        if (validatedInitialUrl) {
+            params.set('url', validatedInitialUrl);
         }
 
         const remoteWs = new WebSocket(`${wsBase}/?${params.toString()}`, {
@@ -232,8 +288,10 @@ function registerRemoteBrowserSocketEvents(socket) {
             handshakeTimeout: 8000
         });
 
-        const entry = { remoteWs, sessionId: null };
+        const tabKey = `${socket.id}:${tabId}`;
+        const entry = { remoteWs, sessionId: null, tabKey };
         tabSessions.set(tabId, entry);
+        trackUserRemoteTab(userId, tabKey);
 
         remoteWs.on('message', (data, isBinary) => {
             if (tabSessions.get(tabId) !== entry) return;
@@ -269,6 +327,7 @@ function registerRemoteBrowserSocketEvents(socket) {
                 socket.emit('remote_browser:error', { tabId, message: msg.message || 'Error en navegador remoto' });
             } else if (msg.type === 'closed') {
                 if (entry.sessionId) markRemoteSessionClosedOwnership(entry.sessionId);
+                untrackUserRemoteTab(userId, entry.tabKey);
                 tabSessions.delete(tabId);
                 socket.emit('remote_browser:closed', { tabId, sessionId: msg.sessionId, reason: msg.reason });
             }
@@ -285,6 +344,7 @@ function registerRemoteBrowserSocketEvents(socket) {
         remoteWs.on('close', () => {
             if (tabSessions.get(tabId) === entry) {
                 if (entry.sessionId) markRemoteSessionClosedOwnership(entry.sessionId);
+                untrackUserRemoteTab(userId, entry.tabKey);
                 tabSessions.delete(tabId);
                 socket.emit('remote_browser:closed', { tabId, sessionId: entry.sessionId, reason: 'connection_closed' });
             }
@@ -293,7 +353,15 @@ function registerRemoteBrowserSocketEvents(socket) {
 
     socket.on('remote_browser:navigate', (payload = {}) => {
         const tabId = String(payload.tabId || 'default').slice(0, 64);
-        if (!sendToRemoteTab(tabId, { type: 'navigate', url: payload.url })) {
+        const urlCheck = validatePublicWebUrl(payload.url);
+        if (!urlCheck.ok) {
+            socket.emit('remote_browser:error', {
+                tabId,
+                message: urlCheck.error || 'URL bloqueada por política de seguridad.'
+            });
+            return;
+        }
+        if (!sendToRemoteTab(tabId, { type: 'navigate', url: urlCheck.url })) {
             socket.emit('remote_browser:error', { tabId, message: 'Sesión remota inactiva. Recargando sesión...' });
         }
     });
@@ -341,6 +409,8 @@ module.exports = {
     isRemoteBrowserConfigured,
     registerRemoteSessionOwnership,
     getUserRemoteSession,
+    getMaxTabsForUser,
+    getActiveRemoteTabCount,
     checkRemoteBrowserHealth,
     fetchRemoteDownload,
     registerRemoteBrowserSocketEvents,
