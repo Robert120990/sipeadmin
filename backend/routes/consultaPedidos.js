@@ -9,6 +9,7 @@ const {
     validateReceiveBankPreconditions,
     syncOrderTransferToSipeAdmin,
     syncOrderChequesToSipeAdmin,
+    emitConsultaPedidosBankUpdates,
     getOrderVouchersFromSipeAdmin,
     getOrderTransferFromSipeAdmin
 } = require('../services/consultaPedidosBankSyncService');
@@ -1790,21 +1791,20 @@ router.patch('/orders/:id/receive', authenticateToken, requirePermission(consult
             }
         }
 
-        // Sincronizar hacia db_sipe_admin ANTES del commit en RRS para que si falla SIPE Admin, RRS haga rollback limpio
+        // Sincronizar hacia db_sipe_admin ANTES del commit en RRS (sin emitir eventos Socket.io aún)
+        // para que si falla SIPE Admin, RRS haga rollback limpio y solo se notifique tras ambos commits
         let sipeAdminSync = null;
         if (localDb) {
             if (metodoPago === 'TRANSFERENCIA') {
                 sipeAdminSync = await syncOrderTransferToSipeAdmin({
-                    db: localDb,
-                    io: req.io || null,
+                    io: null,
                     user: req.user || null,
                     ipAddress: req.ip || null,
                     ...transferSyncPayload
                 });
             } else {
                 sipeAdminSync = await syncOrderChequesToSipeAdmin({
-                    db: localDb,
-                    io: req.io || null,
+                    io: null,
                     user: req.user || null,
                     ipAddress: req.ip || null,
                     orderId: id,
@@ -1818,6 +1818,10 @@ router.patch('/orders/:id/receive', authenticateToken, requirePermission(consult
         }
 
         await conn.commit();
+
+        if (sipeAdminSync && req.io) {
+            emitConsultaPedidosBankUpdates(req.io, sipeAdminSync);
+        }
 
         res.json({
             success: true,

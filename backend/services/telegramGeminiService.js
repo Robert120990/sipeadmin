@@ -590,10 +590,11 @@ const verifyReceiptInBankMovements = async ({ monto_usd, referencia, fecha } = {
                  FROM movimientos_bancarios m
                  LEFT JOIN cuentas_bancarias c ON m.cuenta_bancaria_id = c.id
                  LEFT JOIN bancos b ON c.banco_id = b.id
-                 WHERE (
-                     (? != '' AND (m.referencia = ? OR m.concepto LIKE ?))
-                     OR (? > 0 AND (ABS(COALESCE(m.abono, 0) - ?) < 0.05 OR ABS(COALESCE(m.cargo, 0) - ?) < 0.05))
-                 )
+                 WHERE m.deleted_at IS NULL
+                   AND (
+                       (? != '' AND (TRIM(COALESCE(m.documento, '')) = ? OR m.concepto LIKE ?))
+                       OR (? > 0 AND (ABS(COALESCE(m.abono, 0) - ?) < 0.05 OR ABS(COALESCE(m.cargo, 0) - ?) < 0.05))
+                   )
                  ORDER BY m.fecha DESC, m.id DESC
                  LIMIT 1`,
                 [cleanRef, cleanRef, `%${cleanRef}%`, numMonto, numMonto, numMonto]
@@ -601,7 +602,7 @@ const verifyReceiptInBankMovements = async ({ monto_usd, referencia, fecha } = {
             rows = resRows || [];
         } catch (_) {
             const [fallbackRows] = await db.query(
-                'SELECT * FROM movimientos_bancarios WHERE referencia = ? LIMIT 1',
+                'SELECT * FROM movimientos_bancarios WHERE deleted_at IS NULL AND TRIM(COALESCE(documento, \'\')) = ? LIMIT 1',
                 [cleanRef || '___NONE___']
             );
             rows = fallbackRows || [];

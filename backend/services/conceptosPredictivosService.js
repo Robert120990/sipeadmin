@@ -540,7 +540,8 @@ async function suggestConcepts(pool, params = {}) {
                 `SELECT concepto, MAX(cod_cta) AS cod_cta, MAX(tipo_remesa_id) AS tipo_remesa_id,
                         COUNT(*) AS freq, MAX(fecha) AS ultima_fecha
                  FROM movimientos_bancarios
-                 WHERE cuenta_bancaria_id = ? AND concepto IS NOT NULL AND TRIM(concepto) <> ''
+                 WHERE deleted_at IS NULL
+                   AND cuenta_bancaria_id = ? AND concepto IS NOT NULL AND TRIM(concepto) <> ''
                  GROUP BY concepto
                  ORDER BY freq DESC, ultima_fecha DESC
                  LIMIT 150`,
@@ -558,7 +559,8 @@ async function suggestConcepts(pool, params = {}) {
             `SELECT concepto, MAX(cod_cta) AS cod_cta, MAX(tipo_remesa_id) AS tipo_remesa_id,
                     COUNT(*) AS freq, MAX(fecha) AS ultima_fecha
              FROM movimientos_bancarios
-             WHERE concepto IS NOT NULL AND TRIM(concepto) <> ''
+             WHERE deleted_at IS NULL
+               AND concepto IS NOT NULL AND TRIM(concepto) <> ''
              GROUP BY concepto
              ORDER BY freq DESC, ultima_fecha DESC
              LIMIT 150`
@@ -574,7 +576,11 @@ async function suggestConcepts(pool, params = {}) {
             const [rows] = await pool.query(
                 `SELECT concepto, COUNT(*) AS freq, MAX(fecha) AS ultima_fecha
                  FROM cheques
-                 WHERE cuenta_bancaria_id = ? AND concepto IS NOT NULL AND TRIM(concepto) <> ''
+                 WHERE deleted_at IS NULL
+                   AND cheque_anulado = FALSE
+                   AND fue_noemitido = FALSE
+                   AND es_reservado = FALSE
+                   AND cuenta_bancaria_id = ? AND concepto IS NOT NULL AND TRIM(concepto) <> ''
                  GROUP BY concepto
                  ORDER BY freq DESC, ultima_fecha DESC
                  LIMIT 100`,
@@ -585,7 +591,11 @@ async function suggestConcepts(pool, params = {}) {
             const [rows] = await pool.query(
                 `SELECT concepto, COUNT(*) AS freq, MAX(fecha) AS ultima_fecha
                  FROM cheques
-                 WHERE concepto IS NOT NULL AND TRIM(concepto) <> ''
+                 WHERE deleted_at IS NULL
+                   AND cheque_anulado = FALSE
+                   AND fue_noemitido = FALSE
+                   AND es_reservado = FALSE
+                   AND concepto IS NOT NULL AND TRIM(concepto) <> ''
                  GROUP BY concepto
                  ORDER BY freq DESC, ultima_fecha DESC
                  LIMIT 100`

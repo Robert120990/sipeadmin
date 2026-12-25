@@ -10,7 +10,8 @@ const {
     computeMovementFingerprint,
     isDateInClosedPeriod,
     summarizeChecksAging,
-    recordBankAudit
+    recordBankAudit,
+    emitBankUpdate
 } = require('../services/bancosIntegrityService');
 
 let movColChecked = false;
@@ -815,6 +816,7 @@ router.post('/prestamos/:id/pagos', authenticateToken, requirePermission(['manag
 router.delete('/pagos/:pagoId', authenticateToken, requirePermission(['manage_finanzas_pagos', '/dashboard/finanzas/prestamos']), async (req, res) => {
     const { pagoId } = req.params;
     try {
+        let affectedCuentaId = null;
         await withTransaction(async (connection) => {
             const [pagoRows] = await connection.query('SELECT * FROM prestamos_pagos WHERE id = ? FOR UPDATE', [pagoId]);
             if (pagoRows.length === 0) {
@@ -827,11 +829,24 @@ router.delete('/pagos/:pagoId', authenticateToken, requirePermission(['manage_fi
 
             if (pago.movimiento_bancario_id) {
                 const [movRows] = await connection.query(
-                    'SELECT id, cuenta_bancaria_id, fecha, cargo, documento FROM movimientos_bancarios WHERE id = ? FOR UPDATE',
+                    `SELECT id, cuenta_bancaria_id, fecha, fecha_aplicado, es_contabilizado, num_partida, cargo, documento
+                     FROM movimientos_bancarios
+                     WHERE id = ? AND deleted_at IS NULL
+                     FOR UPDATE`,
                     [pago.movimiento_bancario_id]
                 );
                 if (movRows && movRows.length > 0) {
                     const mov = movRows[0];
+                    if (mov.fecha_aplicado) {
+                        const err = new Error(`No se puede revertir este pago porque el movimiento bancario (#${mov.id}) ya está conciliado en Bancos. Desconcílielo primero en Bancos > Conciliación Bancaria.`);
+                        err.status = 409;
+                        throw err;
+                    }
+                    if (mov.es_contabilizado || (mov.num_partida && String(mov.num_partida).trim() !== '')) {
+                        const err = new Error(`No se puede revertir este pago porque el movimiento bancario (#${mov.id}) ya fue contabilizado.`);
+                        err.status = 409;
+                        throw err;
+                    }
                     const movDateYmd = formatDateYMD(mov.fecha) || formatDateYMD(pago.fecha_pago);
                     const lockCheck = await isDateInClosedPeriod(connection, mov.cuenta_bancaria_id, [movDateYmd]);
                     if (lockCheck?.closed) {
@@ -839,7 +854,11 @@ router.delete('/pagos/:pagoId', authenticateToken, requirePermission(['manage_fi
                         err.status = 409;
                         throw err;
                     }
-                    await connection.query('DELETE FROM movimientos_bancarios WHERE id = ?', [mov.id]);
+                    await connection.query(
+                        'UPDATE movimientos_bancarios SET deleted_at = NOW(), updated_by = ? WHERE id = ? AND deleted_at IS NULL',
+                        [req.user?.id || null, mov.id]
+                    );
+                    affectedCuentaId = mov.cuenta_bancaria_id;
                     await recordBankAudit(connection, {
                         cuentaBancariaId: mov.cuenta_bancaria_id,
                         entidad: 'movimientos_bancarios',
@@ -859,6 +878,11 @@ router.delete('/pagos/:pagoId', authenticateToken, requirePermission(['manage_fi
                 await recalculateLoanPaymentBalances(connection, prestamoId, parseFloat(pRows[0].monto_original));
             }
         });
+
+        if (affectedCuentaId && req.io) {
+            emitBankUpdate(req.io, 'movimientos_updated', { cuenta_bancaria_id: affectedCuentaId, source: 'finanzas_prestamos' });
+            emitBankUpdate(req.io, 'conciliacion_updated', { cuenta_bancaria_id: affectedCuentaId, source: 'finanzas_prestamos' });
+        }
 
         res.json({ message: 'Pago revertido exitosamente' });
     } catch (error) {

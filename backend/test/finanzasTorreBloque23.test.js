@@ -305,8 +305,9 @@ test('Bloque 2B Backend Finanzas <-> Bancos: movimiento_bancario_id, bloqueo 409
                 movimientos.push({ id, cuenta_bancaria_id: params[1], fecha: params[2], cargo: params[6] });
                 return [{ insertId: id, affectedRows: 1 }];
             }
-            if (norm.startsWith('DELETE FROM movimientos_bancarios WHERE id = ?')) {
-                const idx = movimientos.findIndex(x => x.id === Number(params[0]));
+            if (norm.startsWith('DELETE FROM movimientos_bancarios WHERE id = ?') || norm.startsWith('UPDATE movimientos_bancarios SET deleted_at = NOW()')) {
+                const targetId = norm.startsWith('UPDATE') ? Number(params[1]) : Number(params[0]);
+                const idx = movimientos.findIndex(x => x.id === targetId);
                 if (idx >= 0) movimientos.splice(idx, 1);
                 return [{ affectedRows: idx >= 0 ? 1 : 0 }];
             }

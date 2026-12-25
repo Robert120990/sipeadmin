@@ -1078,6 +1078,23 @@ async function getOrderTransferFromSipeAdmin(dbOrPool, orderId) {
     }
 }
 
+function emitConsultaPedidosBankUpdates(io, syncResult) {
+    if (!io || !syncResult) return;
+    const movAccounts = Array.isArray(syncResult.affectedMovAccounts) ? syncResult.affectedMovAccounts : [];
+    const chequeAccounts = [
+        ...(Array.isArray(syncResult.affectedChequeAccounts) ? syncResult.affectedChequeAccounts : []),
+        ...(Array.isArray(syncResult.releasedChequeAccounts) ? syncResult.releasedChequeAccounts : [])
+    ];
+    for (const cuentaId of new Set(movAccounts)) {
+        emitBankUpdate(io, 'movimientos_updated', { cuenta_bancaria_id: cuentaId, source: 'consulta_pedidos' });
+        emitBankUpdate(io, 'conciliacion_updated', { cuenta_bancaria_id: cuentaId, source: 'consulta_pedidos' });
+    }
+    for (const cuentaId of new Set(chequeAccounts)) {
+        emitBankUpdate(io, 'cheques_updated', { cuenta_bancaria_id: cuentaId, source: 'consulta_pedidos' });
+        emitBankUpdate(io, 'conciliacion_updated', { cuenta_bancaria_id: cuentaId, source: 'consulta_pedidos' });
+    }
+}
+
 module.exports = {
     ensureConsultaPedidosBankLinksSchema,
     resolveSipeAdminAccount,
@@ -1086,6 +1103,7 @@ module.exports = {
     validateReceiveBankPreconditions,
     syncOrderTransferToSipeAdmin,
     syncOrderChequesToSipeAdmin,
+    emitConsultaPedidosBankUpdates,
     getOrderVouchersFromSipeAdmin,
     getOrderTransferFromSipeAdmin
 };
