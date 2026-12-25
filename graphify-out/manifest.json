@@ -18,15 +18,15 @@
     "semantic_hash": "7beccc830c416d1a5d5a99d5fa6988b0"
   },
   "backend/db.js": {
-    "mtime": 1798126248.7321384,
-    "seen": 1798126591.7834125,
-    "ast_hash": "632261f553ec1fab7f836a66b820e651",
+    "mtime": 1798221605.4513257,
+    "seen": 1798221954.497067,
+    "ast_hash": "eeaa0312228358af8d343b48cf20b10a",
     "semantic_hash": ""
   },
   "backend/middleware/auth.js": {
-    "mtime": 1797822909.8356702,
-    "seen": 1797823188.596664,
-    "ast_hash": "cc3f8d8eb862a71264d45760431419da",
+    "mtime": 1798221562.639863,
+    "seen": 1798221954.497067,
+    "ast_hash": "b7bb79208011ce34accbfb4bf85d929f",
     "semantic_hash": ""
   },
   "backend/middleware/bitacora.js": {
@@ -66,9 +66,9 @@
     "semantic_hash": "cfa6cd6595f7f3e45450283a6825e5e9"
   },
   "backend/package.json": {
-    "mtime": 1797547153.6453266,
-    "seen": 1797547359.1274755,
-    "ast_hash": "ad5fa43e2824b3129299f586c4f1abcb",
+    "mtime": 1798221721.8375947,
+    "seen": 1798221954.497067,
+    "ast_hash": "b7b6b123d57b1653952aa3dda48ee2e4",
     "semantic_hash": ""
   },
   "backend/routes/ai.js": {
@@ -78,9 +78,9 @@
     "semantic_hash": ""
   },
   "backend/routes/auth.js": {
-    "mtime": 1797822909.9748867,
-    "seen": 1797823188.596664,
-    "ast_hash": "bb846c96547b7113e4ae94e175dab723",
+    "mtime": 1798221562.7463484,
+    "seen": 1798221954.497067,
+    "ast_hash": "d4d15b77891cd4e850624b9f879578ca",
     "semantic_hash": ""
   },
   "backend/routes/bancos.js": {
@@ -120,9 +120,9 @@
     "semantic_hash": ""
   },
   "backend/routes/config.js": {
-    "mtime": 1795208897.1739137,
-    "seen": 1795208980.6615162,
-    "ast_hash": "b50ad708911cc588e9eba2f59bf7792b",
+    "mtime": 1798221605.3382032,
+    "seen": 1798221954.497067,
+    "ast_hash": "d6fd5be10900a63775e966dfe9866eaa",
     "semantic_hash": ""
   },
   "backend/routes/consultas.js": {
@@ -132,9 +132,9 @@
     "semantic_hash": ""
   },
   "backend/routes/finanzas.js": {
-    "mtime": 1796849348.241352,
-    "seen": 1796849712.217493,
-    "ast_hash": "bcec6bc4a05cb39869979432feba066d",
+    "mtime": 1798221562.295051,
+    "seen": 1798221954.497067,
+    "ast_hash": "08c87611cbfb7ecd0ac533dd2f44e4c9",
     "semantic_hash": ""
   },
   "backend/routes/githubChanges.js": {
@@ -216,15 +216,15 @@
     "semantic_hash": "95bc5f979ecea73b9feb01f8bf87ee87"
   },
   "backend/server.js": {
-    "mtime": 1798135085.7482655,
-    "seen": 1798135232.8660798,
-    "ast_hash": "a1e0c7351f469354e737681a6340309f",
+    "mtime": 1798221664.5399542,
+    "seen": 1798221954.497067,
+    "ast_hash": "15805012ef1db401d6ed47ce56c7b6b2",
     "semantic_hash": ""
   },
   "backend/services/birthdayNotifier.js": {
-    "mtime": 1796944907.5368283,
-    "seen": 1796944973.3557527,
-    "ast_hash": "23c7f7f6d34c1c23383e8dfc06e0b931",
+    "mtime": 1798221664.0130231,
+    "seen": 1798221954.497067,
+    "ast_hash": "a1ff4d5050ea8e9c801713cb0a7b77dc",
     "semantic_hash": ""
   },
   "backend/services/cashflowForecast.js": {
@@ -246,15 +246,15 @@
     "semantic_hash": ""
   },
   "backend/services/energyLatamService.js": {
-    "mtime": 1795484629.277579,
-    "seen": 1795698614.2091265,
-    "ast_hash": "8398412f3ead6c658da8908162daf79f",
+    "mtime": 1798221605.557576,
+    "seen": 1798221954.497067,
+    "ast_hash": "8577be73ed02bbc8e06dc1978123ea93",
     "semantic_hash": ""
   },
   "backend/services/executiveFlashService.js": {
-    "mtime": 1797241786.3258243,
-    "seen": 1797242494.3379776,
-    "ast_hash": "9ada8de9e2a89fff048528fdcfd48be8",
+    "mtime": 1798221664.3182442,
+    "seen": 1798221954.497067,
+    "ast_hash": "481f6cad4d664a174cfabb610a5b3b29",
     "semantic_hash": ""
   },
   "backend/services/fuelIntelligence.js": {
@@ -264,9 +264,9 @@
     "semantic_hash": ""
   },
   "backend/services/paymentNotifier.js": {
-    "mtime": 1796944907.5411925,
-    "seen": 1796944973.3557527,
-    "ast_hash": "e3f338546069e7cfa70f04db7fdef9aa",
+    "mtime": 1798221664.170138,
+    "seen": 1798221954.497067,
+    "ast_hash": "2eb07e287474218b4bbdb4128778e594",
     "semantic_hash": ""
   },
   "backend/services/profitabilityService.js": {
@@ -288,9 +288,9 @@
     "semantic_hash": ""
   },
   "backend/sync-dgehm-direct.js": {
-    "mtime": 1797088111.797176,
-    "seen": 1797088220.9133353,
-    "ast_hash": "050c4d412457db225aa1b4e697810cd1",
+    "mtime": 1798221664.6625135,
+    "seen": 1798221954.497067,
+    "ast_hash": "e10e9ade929524d425fcd621d4707e58",
     "semantic_hash": ""
   },
   "backend/test/analisisDescuadre.test.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1798135210.5716257,
-    "seen": 1798135232.8660798,
-    "ast_hash": "0f1c98790d1a0fea7f58b1be121eb67f",
+    "mtime": 1798221721.980578,
+    "seen": 1798221954.497067,
+    "ast_hash": "9fa1639bfc549b0921cbdfd9f8d0bc97",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -480,9 +480,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/ReportPreviewModal.jsx": {
-    "mtime": 1797242202.7330315,
-    "seen": 1797242494.3379776,
-    "ast_hash": "489a2613c3ced20bea0166ded7469f26",
+    "mtime": 1798221664.771563,
+    "seen": 1798221954.497067,
+    "ast_hash": "638d81f81c0f4c617be3100d33251324",
     "semantic_hash": ""
   },
   "frontend/src/components/ThemeModal.jsx": {
@@ -876,9 +876,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/PlanillasRRHH.jsx": {
-    "mtime": 1797242203.1978862,
-    "seen": 1797242494.3379776,
-    "ast_hash": "62df5b313a059faac5186c20ac93b6c0",
+    "mtime": 1798221664.8765028,
+    "seen": 1798221954.497067,
+    "ast_hash": "aa429ee9ef3b159d61c0fb61088df330",
     "semantic_hash": ""
   },
   "frontend/src/pages/PreciosEstacion.jsx": {
@@ -1020,8 +1020,8 @@
     "semantic_hash": ""
   },
   "package.json": {
-    "mtime": 1796789273.853927,
-    "seen": 1796789782.1875355,
+    "mtime": 1798221747.2256048,
+    "seen": 1798221954.497067,
     "ast_hash": "7f0e1848ef626faf56e88e8c7e603583",
     "semantic_hash": ""
   },
@@ -1110,9 +1110,9 @@
     "semantic_hash": ""
   },
   "pnpm-workspace.yaml": {
-    "mtime": 1796789274.0370297,
-    "seen": 1796789782.1875355,
-    "ast_hash": "0785b222b59d49d9feb5b3cdb745df05",
+    "mtime": 1798221747.342882,
+    "seen": 1798221954.497067,
+    "ast_hash": "c2a074c592adc30105ee5b72260e4927",
     "semantic_hash": ""
   },
   "frontend/public/favicon.svg": {
@@ -1494,9 +1494,9 @@
     "semantic_hash": ""
   },
   "backend/services/telegramGeminiService.js": {
-    "mtime": 1796838603.3685858,
-    "seen": 1796840146.480363,
-    "ast_hash": "4b6c22ddca8b727fccb897303b54ff4d",
+    "mtime": 1798221525.1702213,
+    "seen": 1798221954.497067,
+    "ast_hash": "35d06dda00ac478487471925aef4793b",
     "semantic_hash": ""
   },
   "backend/services/telegramPdfService.js": {
@@ -1644,9 +1644,9 @@
     "semantic_hash": ""
   },
   "backend/utils/uploadSigner.js": {
-    "mtime": 1796788932.2947323,
-    "seen": 1796789782.1875355,
-    "ast_hash": "f79fb6102efc3758843d6bf8e4326895",
+    "mtime": 1798221562.8667326,
+    "seen": 1798221954.497067,
+    "ast_hash": "e33ab8ad8cad12a35871ea37134a59ca",
     "semantic_hash": ""
   },
   "backend/services/telegramFinanceApprovalService.js": {
@@ -1692,9 +1692,9 @@
     "semantic_hash": ""
   },
   "backend/routes/consultaPedidos.js": {
-    "mtime": 1798136832.7997227,
-    "seen": 1798137193.5230482,
-    "ast_hash": "757e2c6c83808cf370af88df14e6e808",
+    "mtime": 1798221525.4949684,
+    "seen": 1798221954.497067,
+    "ast_hash": "4a637a5c044a32d23176cb7deddbf015",
     "semantic_hash": ""
   },
   "backend/routes/nasBackup.js": {
@@ -2292,9 +2292,9 @@
     "semantic_hash": ""
   },
   "backend/test/finanzasTorreBloque23.test.js": {
-    "mtime": 1796849555.5040467,
-    "seen": 1796849712.217493,
-    "ast_hash": "cdd2f22b35234529d1800c25590810f1",
+    "mtime": 1798221562.4081268,
+    "seen": 1798221954.497067,
+    "ast_hash": "056f45c2ddeacab36fa181fffd8fe9b3",
     "semantic_hash": ""
   },
   "frontend/src/components/SafeMarkdownView.jsx": {
@@ -2388,9 +2388,9 @@
     "semantic_hash": ""
   },
   "backend/services/conceptosPredictivosService.js": {
-    "mtime": 1796944909.395313,
-    "seen": 1796944973.3557527,
-    "ast_hash": "1278a4e445d3c28a831d67634e194c4e",
+    "mtime": 1798221525.276704,
+    "seen": 1798221954.497067,
+    "ast_hash": "a2b247c5b9499d898f7cf4af7fd2d818",
     "semantic_hash": ""
   },
   "backend/services/telegramAlertsBroadcastService.js": {
@@ -2676,9 +2676,9 @@
     "semantic_hash": ""
   },
   "backend/routes/webExplorer.js": {
-    "mtime": 1797547186.8375015,
-    "seen": 1797547359.1274755,
-    "ast_hash": "b22f0e849e00873f73146751f566da74",
+    "mtime": 1798221771.3919995,
+    "seen": 1798221954.497067,
+    "ast_hash": "c26c02b8b04da02a344f7b26ba410a20",
     "semantic_hash": ""
   },
   "backend/test/adm0038WebExplorer.test.js": {
@@ -2700,9 +2700,9 @@
     "semantic_hash": ""
   },
   "backend/services/remoteBrowserBridge.js": {
-    "mtime": 1797547177.6647875,
-    "seen": 1797547359.1274755,
-    "ast_hash": "8b9ae471460d00378726a548be53e8d3",
+    "mtime": 1798221605.6691754,
+    "seen": 1798221954.497067,
+    "ast_hash": "e443b355fb5ce039efada721def1f28a",
     "semantic_hash": ""
   },
   "services/remote-browser/package.json": {
@@ -2802,15 +2802,27 @@
     "semantic_hash": ""
   },
   "backend/services/consultaPedidosBankSyncService.js": {
-    "mtime": 1798136932.5593376,
-    "seen": 1798137193.5230482,
-    "ast_hash": "89ef70bbc3d55b9312c6c23e9a75cfbf",
+    "mtime": 1798221525.3875613,
+    "seen": 1798221954.497067,
+    "ast_hash": "dbdbe50b3ae155edf7321941c7ce6a72",
     "semantic_hash": ""
   },
   "backend/test/consultaPedidosBankSync.test.js": {
     "mtime": 1798136884.6952426,
     "seen": 1798137193.5230482,
     "ast_hash": "df26498d5f879502458af01b08d4857d",
+    "semantic_hash": ""
+  },
+  "backend/test/securityHardening2026.test.js": {
+    "mtime": 1798221823.7699788,
+    "seen": 1798221954.497067,
+    "ast_hash": "8e0eb7405c0dd7bd788cf5440f83af54",
+    "semantic_hash": ""
+  },
+  "backend/utils/secretCrypto.js": {
+    "mtime": 1798221892.2107298,
+    "seen": 1798221954.497067,
+    "ast_hash": "3d4ec991c1fd695cf5c209af8ee0fd8b",
     "semantic_hash": ""
   }
 }
