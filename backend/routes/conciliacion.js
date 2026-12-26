@@ -786,12 +786,18 @@ router.post('/aplicar', authenticateToken, requirePermission(conciliacionManageP
 
     const expectedCuentaId = cuenta_bancaria_id ? parseInt(cuenta_bancaria_id, 10) : null;
     const normalizedItems = [];
+    const seenItemKeys = new Set();
     for (const raw of items) {
         const id = parseInt(raw?.id, 10);
         const tipo = String(raw?.origen_tipo || raw?.tipo || '').toUpperCase();
         if (!Number.isInteger(id) || id <= 0 || (tipo !== 'MOV' && tipo !== 'CK')) {
             return res.status(400).json({ message: 'Uno o más documentos seleccionados tienen identificador o tipo inválido.' });
         }
+        const itemKey = `${tipo}_${id}`;
+        if (seenItemKeys.has(itemKey)) {
+            return res.status(400).json({ message: `El documento ${tipo} #${id} está repetido en el lote. Cada documento solo puede procesarse una vez (1-a-1).` });
+        }
+        seenItemKeys.add(itemKey);
         let itemFecha = defaultDbFecha;
         if (esConciliar && raw?.fecha_aplicado) {
             itemFecha = parseStrictDBDate(raw.fecha_aplicado);
@@ -1088,7 +1094,8 @@ router.post('/parse-extracto', express.json({ limit: '20mb' }), authenticateToke
             bancoCodigo: ctx.cuenta.banco_codigo,
             otrasCuentasInternas: ctx.otrasCuentasInternas,
             movimientosOtrasCuentas: ctx.movimientosOtrasCuentas,
-            transferCounterpartsByGroup: ctx.transferCounterpartsByGroup
+            transferCounterpartsByGroup: ctx.transferCounterpartsByGroup,
+            loadWiderContextFn: (widerLookback) => loadStatementMatchingContext(db, cuentaId, { lookbackDays: widerLookback })
         });
 
         const minYmd = (parsed.transacciones || [])
@@ -1192,7 +1199,8 @@ async function handleParseMultimodalStatement(req, res) {
             bancoCodigo: ctx.cuenta.banco_codigo,
             otrasCuentasInternas: ctx.otrasCuentasInternas,
             movimientosOtrasCuentas: ctx.movimientosOtrasCuentas,
-            transferCounterpartsByGroup: ctx.transferCounterpartsByGroup
+            transferCounterpartsByGroup: ctx.transferCounterpartsByGroup,
+            loadWiderContextFn: (widerLookback) => loadStatementMatchingContext(db, cuentaId, { lookbackDays: widerLookback })
         });
 
         let extractoYaImportado = null;
@@ -1580,6 +1588,7 @@ router.post('/crear-masivo-y-aplicar', express.json({ limit: '20mb' }), authenti
     }
 
     const preparedCoincidencias = [];
+    const seenCoincKeys = new Set();
     for (let idx = 0; idx < coincArr.length; idx++) {
         const c = coincArr[idx] || {};
         const id = parseInt(c.id, 10);
@@ -1589,6 +1598,12 @@ router.post('/crear-masivo-y-aplicar', express.json({ limit: '20mb' }), authenti
             validationErrors.push(`Coincidencia #${idx + 1}: datos inválidos.`);
             continue;
         }
+        const cKey = `${tipo}_${id}`;
+        if (seenCoincKeys.has(cKey)) {
+            validationErrors.push(`Coincidencia #${idx + 1}: el documento ${tipo} #${id} está repetido en el lote (solo se permite cruce 1-a-1).`);
+            continue;
+        }
+        seenCoincKeys.add(cKey);
         preparedCoincidencias.push({ id, tipo, fecha_aplicado: fApl });
     }
 

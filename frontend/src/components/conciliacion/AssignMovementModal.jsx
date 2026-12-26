@@ -11,6 +11,7 @@ export default function AssignMovementModal({
     assignTab,
     setAssignTab,
     pendientesCount,
+    compatiblePendingCount = 0,
     assignFormData,
     setAssignFormData,
     opcionesTipoRemesa,
@@ -159,7 +160,7 @@ export default function AssignMovementModal({
                             className={assignTab === 'VINCULAR' ? 'btn-primary' : 'btn-secondary'}
                             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 1rem', fontSize: '0.82rem', fontWeight: '600' }}
                         >
-                            <Link2 size={15} /> Vincular a Pendiente Existente ({pendientesCount})
+                            <Link2 size={15} /> Vincular a Pendiente Existente ({compatiblePendingCount > 0 ? `${compatiblePendingCount} coinciden · ` : ''}{pendientesCount})
                         </button>
                     )}
                 </div>
@@ -701,17 +702,35 @@ export default function AssignMovementModal({
                                     fontSize: '0.76rem',
                                     color: '#fbbf24'
                                 }}>
-                                    <span>
-                                        No hay pendientes con el mismo monto (<strong>${formatMoney(targetMonto)}</strong>) y dirección (<strong>{targetDir}</strong>). Solo se permite vincular coincidencias exactas.
-                                    </span>
-                                    <button
-                                        type="button"
-                                        onClick={() => setAssignTab('CREAR')}
-                                        className="btn-primary"
-                                        style={{ height: '28px', padding: '0 0.7rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                    >
-                                        <Plus size={13} /> Crear Nuevo Movimiento
-                                    </button>
+                                    {linkSearchTerm && compatiblePendingCount > 0 ? (
+                                        <>
+                                            <span>
+                                                El filtro &ldquo;{linkSearchTerm}&rdquo; oculta <strong>{compatiblePendingCount}</strong> pendiente(s) compatible(s) por <strong>${formatMoney(targetMonto)}</strong> ({targetDir}).
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setLinkSearchTerm('')}
+                                                className="btn-primary"
+                                                style={{ height: '28px', padding: '0 0.7rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#10b981' }}
+                                            >
+                                                Mostrar {compatiblePendingCount} compatible(s)
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <span>
+                                                No hay pendientes con el mismo monto (<strong>${formatMoney(targetMonto)}</strong>) y dirección (<strong>{targetDir}</strong>). Solo se permite vincular coincidencias exactas.
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setAssignTab('CREAR')}
+                                                className="btn-primary"
+                                                style={{ height: '28px', padding: '0 0.7rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                            >
+                                                <Plus size={13} /> Crear Nuevo Movimiento
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             )}
 

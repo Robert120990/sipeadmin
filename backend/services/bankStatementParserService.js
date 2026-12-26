@@ -129,6 +129,8 @@ function parseDelimitedRows(text) {
     // Detectar delimitador predominante fuera de comillas en las primeras 10 líneas
     const sampleLines = cleanText.split('\n').filter(l => l.trim()).slice(0, 10);
     const counts = { '\t': 0, ';': 0, ',': 0 };
+    let nonNumericCommas = 0;
+    let multiSpaceLines = 0;
     for (const line of sampleLines) {
         let inQ = false;
         for (let i = 0; i < line.length; i++) {
@@ -136,8 +138,27 @@ function parseDelimitedRows(text) {
             if (ch === '"') inQ = !inQ;
             else if (!inQ && Object.prototype.hasOwnProperty.call(counts, ch)) {
                 counts[ch]++;
+                if (ch === ',') {
+                    const prevCh = i > 0 ? line[i - 1] : '';
+                    const nextRest = line.slice(i + 1, i + 6);
+                    const isThousandsComma = /\d/.test(prevCh) && /^\d{3}(?:\.\d|,\d|\s|$)/.test(nextRest);
+                    if (!isThousandsComma) nonNumericCommas++;
+                }
             }
         }
+        if (line.trim().split(/\s{2,}/).filter(Boolean).length >= 2) {
+            multiSpaceLines++;
+        }
+    }
+
+    // Fallback seguro para filas copiadas de PDFs o banca en línea separadas por 2+ espacios (sin tabs, ';' ni comas CSV)
+    if (counts['\t'] === 0 && counts[';'] === 0 && nonNumericCommas === 0 && multiSpaceLines > 0) {
+        return cleanText
+            .split('\n')
+            .map(l => l.trim())
+            .filter(Boolean)
+            .map(l => l.split(/\s{2,}/).map(c => c.trim().replace(/^"+|"+$/g, '')).filter(c => c !== ''))
+            .filter(r => r.length > 0);
     }
 
     let delimiter = ',';
@@ -2268,7 +2289,7 @@ function detectGroupedMatches(transacciones = [], pendientes = []) {
     );
 
     const unmatchedTx = (Array.isArray(transacciones) ? transacciones : []).filter((tx) =>
-        tx && !tx.match && Number(tx.monto || 0) > 0
+        tx && !tx.match && tx.matchType !== 'COINCIDENCIAS_MULTIPLES' && Number(tx.monto || 0) > 0
     );
 
     const usedGroupedPending = new Set();
@@ -2509,7 +2530,7 @@ function detectInternalTransferForStatementRow(tx, context = {}) {
     const hasTransferKw = INTERNAL_TRANSFER_KEYWORD_RE.test(txDescUpper) || /\bACH\b/i.test(txDescUpper);
     const curDigits = extractAccountDigits(cuentaNumero);
     const curLast4 = curDigits.length >= 4 ? curDigits.slice(-4) : null;
-    const isUnmatchedOrDiffAlert = !tx.match || tx.matchType === 'ALERTA_DIFERENCIA_MONTO';
+    const isUnmatchedOrDiffAlert = (!tx.match && tx.matchType !== 'COINCIDENCIAS_MULTIPLES') || tx.matchType === 'ALERTA_DIFERENCIA_MONTO';
 
     // 1. Fila cuyo cruce en libros ya tiene transfer_group_id
     if (tx.match && tx.matchType !== 'ALERTA_DIFERENCIA_MONTO' && tx.match.origen_tipo === 'MOV' && tx.match.transfer_group_id) {
@@ -2745,9 +2766,18 @@ function runDeterministicMatchingAndEnrichment({
 }) {
     const usedPendingKeys = new Set();
     const usedConciliatedKeys = new Set();
-    const normDoc = (v) => String(v || '').trim().replace(/^0+/, '').toUpperCase();
+    const normDoc = (v) => String(v || '').trim().replace(/[\s-]+/g, '').replace(/^0+/, '').toUpperCase();
+    const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const getPendingDir = getNormalizedPendingDir;
     const getPendingDateYMD = getNormalizedPendingDateYMD;
+    const getPendingMonto = (p) => {
+        if (!p) return 0;
+        if (p.origen_tipo === 'MOV') {
+            const eff = Math.max(Number(p.cargo || 0), Number(p.abono || 0));
+            return eff > 0 ? round2(eff) : round2(Number(p.monto || 0));
+        }
+        return round2(Number(p.monto || p.cargo || p.abono || 0));
+    };
     const getDateFieldYMD = (val) => {
         if (!val) return null;
         if (val instanceof Date && !Number.isNaN(val.getTime())) {
@@ -2761,95 +2791,227 @@ function runDeterministicMatchingAndEnrichment({
         if (!ymdA || !ymdB) return 999;
         return getYmdDaysDiff(ymdA, ymdB);
     };
+    const buildMatchPayload = (p, yaConciliado = false) => ({
+        id: p.id,
+        origen_tipo: p.origen_tipo,
+        documento: p.documento,
+        concepto: p.concepto,
+        beneficiario: p.beneficiario || '',
+        monto: getPendingMonto(p),
+        fecha: parseBankDate(p.fecha)?.display || '',
+        fecha_ymd: getPendingDateYMD(p),
+        ya_conciliado: yaConciliado,
+        ...(p.transfer_group_id ? { transfer_group_id: p.transfer_group_id } : {})
+    });
+    const sortCandidatesForTx = (list, txYmd) => [...list].sort((a, b) => {
+        const aYmd = getPendingDateYMD(a);
+        const bYmd = getPendingDateYMD(b);
+        const diffA = daysDiff(aYmd, txYmd);
+        const diffB = daysDiff(bYmd, txYmd);
+        if (diffA !== diffB) return diffA - diffB;
+        if (txYmd && aYmd && bYmd) {
+            const aOnOrBefore = aYmd <= txYmd ? 0 : 1;
+            const bOnOrBefore = bYmd <= txYmd ? 0 : 1;
+            if (aOnOrBefore !== bOnOrBefore) return aOnOrBefore - bOnOrBefore;
+            const cmpYmd = aYmd.localeCompare(bYmd);
+            if (cmpYmd !== 0) return cmpYmd;
+        }
+        return Number(a.id || 0) - Number(b.id || 0);
+    });
 
-    const matchedList = parsedTransactions.map(tx => {
-        const txDoc = normDoc(tx.documento);
-        const txDir = tx.tipo;
+    const matchStates = parsedTransactions.map((tx) => ({
+        tx,
+        txDoc: normDoc(tx.documento),
+        txDir: tx.tipo,
+        txMonto: round2(Number(tx.monto || 0)),
+        match: null,
+        matchType: 'NINGUNO',
+        autoConciliable: false,
+        diferenciaMonto: 0,
+        candidatosMatch: [],
+        candidatosTotal: 0
+    }));
 
-        // 0. Verificar si ya existe conciliado (anti-duplicado por re-importación con consumo 1:1)
+    // Paso 0: Verificar si ya existe conciliado (anti-duplicado por re-importación con consumo 1:1)
+    for (const st of matchStates) {
+        const hasPendingExactDoc = Boolean(st.txDoc) && pendientes.some(p =>
+            getPendingDir(p) === st.txDir &&
+            normDoc(p.documento) === st.txDoc &&
+            Math.abs(getPendingMonto(p) - st.txMonto) < 0.01
+        );
         const alreadyConciliated = conciliadosExistentes.find(c => {
             const cKey = `${c.origen_tipo || 'MOV'}_${c.id}`;
             if (usedConciliatedKeys.has(cKey)) return false;
-            if (getPendingDir(c) !== txDir) return false;
-            if (Math.abs(Number(c.monto || 0) - tx.monto) >= 0.01) return false;
+            if (getPendingDir(c) !== st.txDir) return false;
+            if (Math.abs(getPendingMonto(c) - st.txMonto) >= 0.01) return false;
             const cDoc = normDoc(c.documento);
-            if (txDoc && cDoc) {
-                return txDoc === cDoc;
+            if (st.txDoc && cDoc) {
+                return st.txDoc === cDoc;
+            }
+            if (st.txDoc && !cDoc && hasPendingExactDoc) {
+                return false;
             }
             const cAplYmd = getDateFieldYMD(c.fecha_aplicado);
             const cFechaYmd = getPendingDateYMD(c);
-            return Boolean((cAplYmd && cAplYmd === tx.fecha_ymd) || (cFechaYmd && cFechaYmd === tx.fecha_ymd));
+            return Boolean((cAplYmd && cAplYmd === st.tx.fecha_ymd) || (cFechaYmd && cFechaYmd === st.tx.fecha_ymd));
         });
-
-        let match = null;
-        let matchType = 'NINGUNO';
-        let autoConciliable = false;
-        let diferenciaMonto = 0;
 
         if (alreadyConciliated) {
             usedConciliatedKeys.add(`${alreadyConciliated.origen_tipo || 'MOV'}_${alreadyConciliated.id}`);
-            matchType = 'YA_CONCILIADO';
-            match = {
-                id: alreadyConciliated.id,
-                origen_tipo: alreadyConciliated.origen_tipo,
-                documento: alreadyConciliated.documento,
-                concepto: alreadyConciliated.concepto,
-                beneficiario: alreadyConciliated.beneficiario || '',
-                monto: Number(alreadyConciliated.monto || 0),
-                fecha: parseBankDate(alreadyConciliated.fecha)?.display || '',
-                ya_conciliado: true
-            };
-        } else {
-            const available = pendientes.filter(p => !usedPendingKeys.has(`${p.origen_tipo}_${p.id}`) && getPendingDir(p) === txDir);
+            st.matchType = 'YA_CONCILIADO';
+            st.match = alreadyConciliated;
+        }
+    }
 
-            // 1. Exacto por documento y monto (±0.01) + misma dirección
-            if (txDoc) {
-                match = available.find(p => normDoc(p.documento) === txDoc && Math.abs(Number(p.monto || 0) - tx.monto) < 0.01) || null;
-                if (match) {
-                    matchType = 'EXACTO_DOC_MONTO';
-                    autoConciliable = true;
-                }
-            }
+    // Paso 1: Exacto por documento (en columna DOC o único embebido en descripción) + monto (±0.01) + misma dirección
+    for (const st of matchStates) {
+        if (st.matchType !== 'NINGUNO') continue;
+        const available = pendientes.filter(p => !usedPendingKeys.has(`${p.origen_tipo}_${p.id}`) && getPendingDir(p) === st.txDir);
+        let found = null;
 
-            // 2. Exacto por fecha cercana (±2 días) y monto único + misma dirección
-            if (!match) {
-                const byDateAmt = available.filter(p =>
-                    Math.abs(Number(p.monto || 0) - tx.monto) < 0.01 &&
-                    daysDiff(getPendingDateYMD(p), tx.fecha_ymd) <= 2
-                );
-                if (byDateAmt.length === 1) {
-                    match = byDateAmt[0];
-                    matchType = 'EXACTO_FECHA_MONTO_UNICO';
-                    autoConciliable = true;
-                }
-            }
-
-            // 3. Sugerido por monto único en toda la lista (requiere confirmación visual)
-            if (!match) {
-                const byAmt = available.filter(p => Math.abs(Number(p.monto || 0) - tx.monto) < 0.01);
-                if (byAmt.length === 1) {
-                    match = byAmt[0];
-                    matchType = 'SUGERIDO_MONTO_UNICO';
-                    autoConciliable = false;
-                }
-            }
-
-            // 4. Alerta por mismo documento pero monto distinto (NO auto-conciliable)
-            if (!match && txDoc) {
-                const docDiffAmt = available.find(p => normDoc(p.documento) === txDoc);
-                if (docDiffAmt) {
-                    match = docDiffAmt;
-                    matchType = 'ALERTA_DIFERENCIA_MONTO';
-                    autoConciliable = false;
-                    diferenciaMonto = round2(tx.monto - Number(docDiffAmt.monto || 0));
-                }
-            }
-
-            if (match && matchType !== 'ALERTA_DIFERENCIA_MONTO') {
-                usedPendingKeys.add(`${match.origen_tipo}_${match.id}`);
+        if (st.txDoc) {
+            found = available.find(p => normDoc(p.documento) === st.txDoc && Math.abs(getPendingMonto(p) - st.txMonto) < 0.01) || null;
+        }
+        if (!found && st.tx.descripcion) {
+            const descUpper = String(st.tx.descripcion || '').toUpperCase();
+            const descDocMatches = available.filter(p => {
+                if (Math.abs(getPendingMonto(p) - st.txMonto) >= 0.01) return false;
+                const pDoc = normDoc(p.documento);
+                if (pDoc.length < 5 || !/^[A-Z0-9]+$/.test(pDoc)) return false;
+                const tokenRe = new RegExp(`(?<![A-Z0-9])0*${escapeRegex(pDoc)}(?![A-Z0-9])`, 'i');
+                return tokenRe.test(descUpper);
+            });
+            if (descDocMatches.length === 1) {
+                found = descDocMatches[0];
             }
         }
 
+        if (found) {
+            st.match = found;
+            st.matchType = 'EXACTO_DOC_MONTO';
+            st.autoConciliable = true;
+            usedPendingKeys.add(`${found.origen_tipo}_${found.id}`);
+        }
+    }
+
+    // Paso 2: Exacto por fecha cercana (±2 días) y monto único + misma dirección
+    // Blindaje:
+    // - No auto-conciliar si existe otro pendiente del mismo monto dentro de la ventana bancaria de compensación (±7 días, ej. fines de semana/feriados)
+    // - No auto-conciliar un pendiente fechado DESPUÉS del extracto si existe otro pendiente más antiguo del mismo monto
+    // - Ordenar por mejor ajuste de fecha para que un extracto descendente no robe un pendiente a una fila con fecha más cercana
+    const step2Candidates = [];
+    for (let sIdx = 0; sIdx < matchStates.length; sIdx++) {
+        const st = matchStates[sIdx];
+        if (st.matchType !== 'NINGUNO') continue;
+        const availableSameAmt = pendientes.filter(p =>
+            !usedPendingKeys.has(`${p.origen_tipo}_${p.id}`) &&
+            getPendingDir(p) === st.txDir &&
+            Math.abs(getPendingMonto(p) - st.txMonto) < 0.01
+        );
+        const byDateAmt = availableSameAmt.filter(p => daysDiff(getPendingDateYMD(p), st.tx.fecha_ymd) <= 2);
+        const byTransitWindow = availableSameAmt.filter(p => daysDiff(getPendingDateYMD(p), st.tx.fecha_ymd) <= 7);
+        if (byDateAmt.length === 1 && byTransitWindow.length === 1) {
+            const cand = byDateAmt[0];
+            const candYmd = getPendingDateYMD(cand);
+            const isFuturePending = Boolean(st.tx.fecha_ymd && candYmd && candYmd > st.tx.fecha_ymd);
+            if (isFuturePending && availableSameAmt.length > 1) {
+                continue;
+            }
+            step2Candidates.push({
+                sIdx,
+                st,
+                cand,
+                pKey: `${cand.origen_tipo}_${cand.id}`,
+                diff: daysDiff(candYmd, st.tx.fecha_ymd),
+                onOrBefore: isFuturePending ? 1 : 0
+            });
+        }
+    }
+    step2Candidates.sort((a, b) => a.diff - b.diff || a.onOrBefore - b.onOrBefore || a.sIdx - b.sIdx);
+    for (const item of step2Candidates) {
+        if (item.st.matchType !== 'NINGUNO' || usedPendingKeys.has(item.pKey)) continue;
+        const tiedCompetitor = step2Candidates.some(other =>
+            other.sIdx !== item.sIdx &&
+            other.st.matchType === 'NINGUNO' &&
+            other.pKey === item.pKey &&
+            other.diff === item.diff &&
+            other.onOrBefore === item.onOrBefore
+        );
+        item.st.match = item.cand;
+        item.st.matchType = tiedCompetitor ? 'SUGERIDO_MONTO_UNICO' : 'EXACTO_FECHA_MONTO_UNICO';
+        item.st.autoConciliable = !tiedCompetitor;
+        usedPendingKeys.add(item.pKey);
+    }
+
+    // Paso 3: Sugerido por monto único en toda la lista (requiere confirmación visual), priorizando fecha más cercana
+    const step3Candidates = [];
+    for (let sIdx = 0; sIdx < matchStates.length; sIdx++) {
+        const st = matchStates[sIdx];
+        if (st.matchType !== 'NINGUNO') continue;
+        const byAmt = pendientes.filter(p =>
+            !usedPendingKeys.has(`${p.origen_tipo}_${p.id}`) &&
+            getPendingDir(p) === st.txDir &&
+            Math.abs(getPendingMonto(p) - st.txMonto) < 0.01
+        );
+        if (byAmt.length === 1) {
+            const cand = byAmt[0];
+            const candYmd = getPendingDateYMD(cand);
+            step3Candidates.push({
+                sIdx,
+                st,
+                cand,
+                pKey: `${cand.origen_tipo}_${cand.id}`,
+                diff: daysDiff(candYmd, st.tx.fecha_ymd),
+                onOrBefore: (st.tx.fecha_ymd && candYmd && candYmd <= st.tx.fecha_ymd) ? 0 : 1
+            });
+        }
+    }
+    step3Candidates.sort((a, b) => a.diff - b.diff || a.onOrBefore - b.onOrBefore || a.sIdx - b.sIdx);
+    for (const item of step3Candidates) {
+        if (item.st.matchType !== 'NINGUNO' || usedPendingKeys.has(item.pKey)) continue;
+        item.st.match = item.cand;
+        item.st.matchType = 'SUGERIDO_MONTO_UNICO';
+        item.st.autoConciliable = false;
+        usedPendingKeys.add(item.pKey);
+    }
+
+    // Paso 4: Múltiples pendientes con el mismo monto y dirección (requiere selección manual explícita, NO marcar como "Nuevo")
+    for (const st of matchStates) {
+        if (st.matchType !== 'NINGUNO') continue;
+        const available = pendientes.filter(p => !usedPendingKeys.has(`${p.origen_tipo}_${p.id}`) && getPendingDir(p) === st.txDir);
+        const byAmt = available.filter(p => Math.abs(getPendingMonto(p) - st.txMonto) < 0.01);
+        if (byAmt.length >= 2) {
+            const sorted = sortCandidatesForTx(byAmt, st.tx.fecha_ymd);
+            st.match = null;
+            st.matchType = 'COINCIDENCIAS_MULTIPLES';
+            st.autoConciliable = false;
+            st.candidatosTotal = sorted.length;
+            st.candidatosMatch = sorted.slice(0, 20).map((p) => {
+                const diff = daysDiff(getPendingDateYMD(p), st.tx.fecha_ymd);
+                return {
+                    ...buildMatchPayload(p, false),
+                    diff_dias: diff,
+                    en_ventana_fecha: diff <= 7
+                };
+            });
+        }
+    }
+
+    // Paso 5: Alerta por mismo documento pero monto distinto (NO auto-conciliable)
+    for (const st of matchStates) {
+        if (st.matchType !== 'NINGUNO' || !st.txDoc) continue;
+        const available = pendientes.filter(p => !usedPendingKeys.has(`${p.origen_tipo}_${p.id}`) && getPendingDir(p) === st.txDir);
+        const docDiffAmt = available.find(p => normDoc(p.documento) === st.txDoc);
+        if (docDiffAmt) {
+            st.match = docDiffAmt;
+            st.matchType = 'ALERTA_DIFERENCIA_MONTO';
+            st.autoConciliable = false;
+            st.diferenciaMonto = round2(st.txMonto - getPendingMonto(docDiffAmt));
+        }
+    }
+
+    const matchedList = matchStates.map((st) => {
+        const { tx, match, matchType, autoConciliable, diferenciaMonto, candidatosMatch, candidatosTotal } = st;
         const conceptoSugerido = CONCEPTOS_SUGERIDOS.find(cs =>
             tx.descripcion.includes(cs) ||
             (match && match.concepto && String(match.concepto).toUpperCase().includes(cs))
@@ -2860,21 +3022,13 @@ function runDeterministicMatchingAndEnrichment({
             documento: tx.documento || (match && matchType !== 'YA_CONCILIADO' ? match.documento : ''),
             descripcion: tx.descripcion || (match ? String(match.concepto || '').toUpperCase() : ''),
             conceptoSugerido,
-            match: match ? {
-                id: match.id,
-                origen_tipo: match.origen_tipo,
-                documento: match.documento,
-                concepto: match.concepto,
-                beneficiario: match.beneficiario || '',
-                monto: Number(match.monto || 0),
-                fecha: parseBankDate(match.fecha)?.display || '',
-                ya_conciliado: matchType === 'YA_CONCILIADO',
-                ...(match.transfer_group_id ? { transfer_group_id: match.transfer_group_id } : {})
-            } : null,
+            match: match ? buildMatchPayload(match, matchType === 'YA_CONCILIADO') : null,
             matchType,
             auto_conciliable: autoConciliable,
             es_duplicado_probable: matchType === 'YA_CONCILIADO',
-            diferencia_monto: diferenciaMonto
+            diferencia_monto: diferenciaMonto,
+            candidatos_match: candidatosMatch,
+            candidatos_total: candidatosTotal
         };
     });
 
@@ -2908,7 +3062,7 @@ function runDeterministicMatchingAndEnrichment({
         if (!transferDetection) {
             return { ...tx, transferencia_interna_detectada: null };
         }
-        const shouldSuggestTr = !tx.regla_aplicada && !tx.match;
+        const shouldSuggestTr = !tx.regla_aplicada && !tx.match && tx.matchType !== 'COINCIDENCIAS_MULTIPLES';
         const enrichedMatch = tx.match ? {
             ...tx.match,
             es_transferencia_interna: true,
@@ -2954,9 +3108,10 @@ function runDeterministicMatchingAndEnrichment({
             neto: round2(totalAbonos - totalCargos),
             exactos_auto: enriched.filter(t => t.auto_conciliable).length,
             sugeridos_revision: enriched.filter(t => t.match && !t.auto_conciliable && !t.es_duplicado_probable && t.matchType !== 'ALERTA_DIFERENCIA_MONTO').length,
+            coincidencias_multiples: enriched.filter(t => t.matchType === 'COINCIDENCIAS_MULTIPLES').length,
             alertas_diferencia: enriched.filter(t => t.matchType === 'ALERTA_DIFERENCIA_MONTO').length,
             duplicados_probables: enriched.filter(t => t.es_duplicado_probable).length,
-            nuevos_sin_cruce: enriched.filter(t => !t.match).length,
+            nuevos_sin_cruce: enriched.filter(t => !t.match && t.matchType !== 'COINCIDENCIAS_MULTIPLES').length,
             transferencias_internas_detectadas: enriched.filter(t => Boolean(t.transferencia_interna_detectada)).length,
             descartadas_count: filasDescartadas.length,
             reglas_aplicadas: rulesResult.reglas_aplicadas_count,
@@ -3021,6 +3176,7 @@ async function extractBankStatementWithGemini({
     otrasCuentasInternas = [],
     movimientosOtrasCuentas = [],
     transferCounterpartsByGroup = new Map(),
+    loadWiderContextFn = null,
     generateWithGeminiFn = null
 } = {}) {
     const { files: normalizedFiles, fileHash } = normalizeStatementFiles({
@@ -3212,6 +3368,39 @@ async function extractBankStatementWithGemini({
         balanceCheck.saldo_final_extracto = metaSaldoFin.amount;
     }
 
+    let matchPendientes = pendientes;
+    let matchConciliados = conciliadosExistentes;
+    let matchRules = rules;
+    let matchTiposRemesas = tiposRemesas;
+    let matchAllTiposRemesas = allTiposRemesas;
+    let matchOtrasCuentas = otrasCuentasInternas;
+    let matchMovsOtrasCuentas = movimientosOtrasCuentas;
+    let matchTransferCounterparts = transferCounterpartsByGroup;
+
+    if (typeof loadWiderContextFn === 'function' && parsedTransactions.length > 0) {
+        const minYmd = parsedTransactions
+            .map(t => t.fecha_ymd)
+            .filter(Boolean)
+            .sort()[0];
+        if (minYmd) {
+            const diffDays = Math.ceil((Date.now() - new Date(`${minYmd}T12:00:00Z`).getTime()) / 86400000);
+            if (diffDays > 175) {
+                const widerLookback = Math.min(3650, diffDays + 45);
+                const widerCtx = await loadWiderContextFn(widerLookback);
+                if (widerCtx) {
+                    matchPendientes = widerCtx.pendientes ?? matchPendientes;
+                    matchConciliados = widerCtx.conciliadosExistentes ?? matchConciliados;
+                    matchRules = widerCtx.rules ?? matchRules;
+                    matchTiposRemesas = widerCtx.tiposRemesas ?? matchTiposRemesas;
+                    matchAllTiposRemesas = widerCtx.allTiposRemesas ?? matchAllTiposRemesas;
+                    matchOtrasCuentas = widerCtx.otrasCuentasInternas ?? matchOtrasCuentas;
+                    matchMovsOtrasCuentas = widerCtx.movimientosOtrasCuentas ?? matchMovsOtrasCuentas;
+                    matchTransferCounterparts = widerCtx.transferCounterpartsByGroup ?? matchTransferCounterparts;
+                }
+            }
+        }
+    }
+
     const bancoDetectado = String(extracted.banco_detectado || bancoFormato || 'AUTO').trim().toUpperCase().slice(0, 40);
     const matched = runDeterministicMatchingAndEnrichment({
         parsedTransactions,
@@ -3221,18 +3410,18 @@ async function extractBankStatementWithGemini({
         bancoFormato: bancoDetectado || String(bancoFormato || 'AUTO').toUpperCase(),
         columnasDetectadas: null,
         preferMDY: false,
-        pendientes,
-        conciliadosExistentes,
-        rules,
-        tiposRemesas,
-        allTiposRemesas,
+        pendientes: matchPendientes,
+        conciliadosExistentes: matchConciliados,
+        rules: matchRules,
+        tiposRemesas: matchTiposRemesas,
+        allTiposRemesas: matchAllTiposRemesas,
         cuentaId,
         cuentaNumero,
         empresaId,
         bancoCodigo,
-        otrasCuentasInternas,
-        movimientosOtrasCuentas,
-        transferCounterpartsByGroup
+        otrasCuentasInternas: matchOtrasCuentas,
+        movimientosOtrasCuentas: matchMovsOtrasCuentas,
+        transferCounterpartsByGroup: matchTransferCounterparts
     });
 
     return {
@@ -3563,6 +3752,7 @@ module.exports = {
     applyClassificationRules,
     detectGroupedMatches,
     detectInternalTransferForStatementRow,
+    runDeterministicMatchingAndEnrichment,
     extractBankStatementWithGemini,
     parseAndMatchBankStatement
 };

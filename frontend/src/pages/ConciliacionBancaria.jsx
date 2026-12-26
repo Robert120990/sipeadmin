@@ -783,6 +783,18 @@ export default function ConciliacionBancaria() {
         setViewerOpen(true);
     };
 
+    const matchesMontoQuery = (montoVal, rawQuery) => {
+        const qTrim = String(rawQuery || '').trim().toLowerCase();
+        if (!qTrim) return false;
+        const num = Number(montoVal || 0);
+        if (!Number.isFinite(num)) return false;
+        const qClean = qTrim.replace(/[$,\s]/g, '');
+        return (
+            (Boolean(qClean) && (String(num).includes(qClean) || num.toFixed(2).includes(qClean))) ||
+            formatMoney(num).toLowerCase().includes(qTrim)
+        );
+    };
+
     const filteredMovimientos = useMemo(() => {
         let base = movimientosConciliados;
         if (onlyInternalTransfers) {
@@ -801,7 +813,7 @@ export default function ConciliacionBancaria() {
             String(item.transfer_contraparte?.empresa_nombre || '').toLowerCase().includes(q) ||
             String(item.fecha_display || '').includes(q) ||
             String(item.fecha_aplicado_display || '').includes(q) ||
-            String(item.monto_display || '').includes(q)
+            matchesMontoQuery(item.monto_display ?? item.monto, q)
         );
     }, [movimientosConciliados, onlyInternalTransfers, searchTerm]);
 
@@ -827,7 +839,7 @@ export default function ConciliacionBancaria() {
             String(item.transfer_contraparte?.banco_nombre || '').toLowerCase().includes(q) ||
             String(item.transfer_contraparte?.empresa_nombre || '').toLowerCase().includes(q) ||
             String(item.fecha_display || '').includes(q) ||
-            String(item.monto_display || '').includes(q)
+            matchesMontoQuery(item.monto_display ?? item.monto, q)
         );
     }, [pendientes, onlyInternalTransfers, agingFilter, searchTerm]);
 
@@ -1591,7 +1603,13 @@ export default function ConciliacionBancaria() {
                 setAppliedSugerenciaIdxs(new Set());
                 if (txList.length > 0) {
                     const autoIdx = txList
-                        .map((t, i) => (!t.es_duplicado_probable && t.matchType !== 'ALERTA_DIFERENCIA_MONTO' ? i : -1))
+                        .map((t, i) => (
+                            !t.es_duplicado_probable &&
+                            t.matchType !== 'ALERTA_DIFERENCIA_MONTO' &&
+                            t.matchType !== 'COINCIDENCIAS_MULTIPLES'
+                                ? i
+                                : -1
+                        ))
                         .filter(i => i >= 0);
                     setSelectedExtractIndices(new Set(autoIdx));
                 } else {
@@ -1626,7 +1644,13 @@ export default function ConciliacionBancaria() {
             setAppliedSugerenciaIdxs(new Set());
             if (txList.length > 0) {
                 const autoIdx = txList
-                    .map((t, i) => (!t.es_duplicado_probable && t.matchType !== 'ALERTA_DIFERENCIA_MONTO' ? i : -1))
+                    .map((t, i) => (
+                        !t.es_duplicado_probable &&
+                        t.matchType !== 'ALERTA_DIFERENCIA_MONTO' &&
+                        t.matchType !== 'COINCIDENCIAS_MULTIPLES'
+                            ? i
+                            : -1
+                    ))
                     .filter(i => i >= 0);
                 setSelectedExtractIndices(new Set(autoIdx));
             } else {
@@ -1650,13 +1674,93 @@ export default function ConciliacionBancaria() {
     const handleSelectAllExtract = () => {
         if (!parsedExtract || !parsedExtract.transacciones) return;
         const selectable = parsedExtract.transacciones
-            .map((t, i) => (!t.procesado && !t.es_duplicado_probable ? i : -1))
+            .map((t, i) => (
+                !t.procesado &&
+                !t.es_duplicado_probable &&
+                t.matchType !== 'ALERTA_DIFERENCIA_MONTO' &&
+                !(t.matchType === 'COINCIDENCIAS_MULTIPLES' && !t.match)
+                    ? i
+                    : -1
+            ))
             .filter(i => i >= 0);
         if (selectedExtractIndices.size === selectable.length && selectable.length > 0) {
             setSelectedExtractIndices(new Set());
         } else {
             setSelectedExtractIndices(new Set(selectable));
         }
+    };
+
+    const handleSelectCandidateMatch = (idx, candidateKey) => {
+        if (!parsedExtract?.transacciones?.[idx]) return;
+        const current = parsedExtract.transacciones[idx];
+        if (current.procesado || current.es_duplicado_probable) return;
+
+        if (!candidateKey) {
+            setParsedExtract(prev => {
+                if (!prev?.transacciones?.[idx]) return prev;
+                const nextTx = [...prev.transacciones];
+                nextTx[idx] = {
+                    ...nextTx[idx],
+                    match: null,
+                    matchType: Array.isArray(nextTx[idx].candidatos_match) && nextTx[idx].candidatos_match.length >= 2
+                        ? 'COINCIDENCIAS_MULTIPLES'
+                        : 'NINGUNO',
+                    auto_conciliable: false
+                };
+                return { ...prev, transacciones: nextTx };
+            });
+            setSelectedExtractIndices(prev => {
+                const next = new Set(prev);
+                next.delete(idx);
+                return next;
+            });
+            return;
+        }
+
+        const cand = (current.candidatos_match || []).find(
+            c => `${c.origen_tipo}_${c.id}` === candidateKey
+        );
+        if (!cand) return;
+
+        const alreadyClaimedIdx = parsedExtract.transacciones.findIndex((other, i) =>
+            i !== idx &&
+            other?.match &&
+            !other.es_duplicado_probable &&
+            other.matchType !== 'ALERTA_DIFERENCIA_MONTO' &&
+            `${other.match.origen_tipo}_${other.match.id}` === candidateKey
+        );
+        if (alreadyClaimedIdx >= 0) {
+            addToast(`Ese pendiente (#${cand.documento || cand.id}) ya está asignado a la fila #${alreadyClaimedIdx + 1} del extracto.`, 'warning');
+            return;
+        }
+
+        setParsedExtract(prev => {
+            if (!prev?.transacciones?.[idx]) return prev;
+            const nextTx = [...prev.transacciones];
+            nextTx[idx] = {
+                ...nextTx[idx],
+                match: {
+                    id: cand.id,
+                    origen_tipo: cand.origen_tipo,
+                    documento: cand.documento,
+                    concepto: cand.concepto,
+                    beneficiario: cand.beneficiario || '',
+                    monto: Number(cand.monto || 0),
+                    fecha: cand.fecha || '',
+                    fecha_ymd: cand.fecha_ymd || null,
+                    ya_conciliado: false,
+                    ...(cand.transfer_group_id ? { transfer_group_id: cand.transfer_group_id } : {})
+                },
+                matchType: 'SELECCIONADO_MANUAL',
+                auto_conciliable: false
+            };
+            return { ...prev, transacciones: nextTx };
+        });
+        setSelectedExtractIndices(prev => {
+            const next = new Set(prev);
+            next.add(idx);
+            return next;
+        });
     };
 
     const updateExtractRowClassification = (idx, patch) => {
@@ -1817,7 +1921,19 @@ export default function ConciliacionBancaria() {
             return;
         }
 
-        const ok = await confirm(`¿Deseas conciliar automáticamente las ${matches.length} coincidencias encontradas usando la fecha real de cada transacción del extracto?`);
+        const uniqueMatchKeys = new Set(matches.map(m => `${m.origen_tipo}_${m.id}`));
+        if (uniqueMatchKeys.size !== matches.length) {
+            addToast('Dos o más filas del extracto apuntan al mismo documento pendiente. Ajuste la selección para mantener cruce 1-a-1.', 'warning');
+            return;
+        }
+
+        const suggestedOnlyCount = parsedExtract.transacciones.filter(
+            t => t.match && t.match.id && !t.procesado && !t.es_duplicado_probable && t.matchType === 'SUGERIDO_MONTO_UNICO'
+        ).length;
+        const confirmMsg = suggestedOnlyCount > 0
+            ? `¿Deseas conciliar las ${matches.length} coincidencias encontradas usando la fecha real de cada transacción del extracto? (Incluye ${suggestedOnlyCount} sugerencia(s) por monto fuera de ventana ±2d; confirme que las fechas correspondan).`
+            : `¿Deseas conciliar automáticamente las ${matches.length} coincidencias encontradas usando la fecha real de cada transacción del extracto?`;
+        const ok = await confirm(confirmMsg);
         if (!ok) return;
 
         setSubmitting(true);
@@ -2041,6 +2157,11 @@ export default function ConciliacionBancaria() {
                 const updatedTx = [...parsedExtract.transacciones];
                 updatedTx[index] = { ...updatedTx[index], procesado: true };
                 setParsedExtract({ ...parsedExtract, transacciones: updatedTx });
+                setSelectedExtractIndices(prev => {
+                    const next = new Set(prev);
+                    next.delete(index);
+                    return next;
+                });
             }
             fetchData({ preserveSelection: true });
         } catch (err) {
@@ -2240,7 +2361,7 @@ export default function ConciliacionBancaria() {
                 }];
             }
         } else {
-            const bancoPend = pendientes.filter(p => cruceBancoPendingKeys.has(p.key) && !cruceLibroKeys.has(p.key));
+            const bancoPend = pendientes.filter(p => !isPendingPostCutoff(p) && cruceBancoPendingKeys.has(p.key) && !cruceLibroKeys.has(p.key));
             sumBanco = round2(bancoPend.reduce((s, p) => s + Number(p.monto_display || p.monto || 0), 0));
             bancoPend.forEach(p => allDirs.add(getRowDirection(p)));
             bancoItemsPayload = bancoPend.map(p => ({ id: p.id, origen_tipo: p.origen_tipo }));
@@ -2295,7 +2416,6 @@ export default function ConciliacionBancaria() {
     const handleOpenAssignModal = (row, index, overrides = null) => {
         setAssignTargetRow(row);
         setAssignTargetIndex(index !== undefined ? index : null);
-        setAssignTab('CREAR');
 
         let ymdFecha = row?.fecha_ymd || todayStr;
         if (!row?.fecha_ymd && row?.fecha) {
@@ -2313,6 +2433,24 @@ export default function ConciliacionBancaria() {
         }
 
         const effectiveTipo = overrides?.tipo || row?.tipo || 'CARGO';
+        const rowMontoNum = Number(row?.monto || 0);
+        const unconciliatedPendientes = pendientes.filter(p => !isPendingPostCutoff(p));
+        const hasCompatiblePending = Boolean(row) && (
+            (Array.isArray(row.candidatos_match) && row.candidatos_match.length > 0) ||
+            unconciliatedPendientes.some(p => {
+                const pDir = (p.origen_tipo === 'CK' || Number(p.cargo || 0) > 0) ? 'CARGO' : 'ABONO';
+                const pMonto = Number(p.monto_display ?? p.monto ?? 0);
+                return pDir === effectiveTipo && Math.abs(pMonto - rowMontoNum) < 0.01;
+            })
+        );
+        const initialTab = overrides?.initialTab
+            ? overrides.initialTab
+            : (overrides?.es_transferencia_interna
+                ? 'CREAR'
+                : (row && (row.matchType === 'COINCIDENCIAS_MULTIPLES' || (!row.match && hasCompatiblePending))
+                    ? 'VINCULAR'
+                    : 'CREAR'));
+        setAssignTab(initialTab);
         const isCargo = effectiveTipo === 'CARGO';
         const matchingOptions = tiposRemesasCuenta.filter(tr => {
             const cod = String(tr.codigo || tr.id || '').toUpperCase().trim();
@@ -2379,7 +2517,12 @@ export default function ConciliacionBancaria() {
             aplicar_contraparte: false,
             fecha_aplicado_contraparte: ymdFecha || todayStr
         });
-        setLinkSearchTerm(row?.documento || '');
+        const rawRowDoc = String(row?.documento || '').trim();
+        const docMatchesAnyPending = Boolean(rawRowDoc) && unconciliatedPendientes.some(p =>
+            String(p.documento || '').toLowerCase().includes(rawRowDoc.toLowerCase()) ||
+            String(p.concepto || '').toLowerCase().includes(rawRowDoc.toLowerCase())
+        );
+        setLinkSearchTerm(docMatchesAnyPending ? rawRowDoc : '');
         setShowAssignModal(true);
     };
 
@@ -2612,20 +2755,35 @@ export default function ConciliacionBancaria() {
             addToast(res.data.message || 'Documento vinculado y conciliado exitosamente', 'success');
 
             if (parsedExtract && assignTargetIndex !== null) {
-                const updatedTx = [...parsedExtract.transacciones];
-                updatedTx[assignTargetIndex] = {
-                    ...updatedTx[assignTargetIndex],
-                    procesado: true,
-                    match: {
-                        id: pendingItem.id,
-                        origen_tipo: pendingItem.origen_tipo,
-                        documento: pendingItem.documento,
-                        concepto: pendingItem.concepto,
-                        beneficiario: pendingItem.beneficiario,
-                        monto: pendingItem.monto,
-                        fecha: pendingItem.fecha_display
+                const linkedKey = `${pendingItem.origen_tipo}_${pendingItem.id}`;
+                const updatedTx = parsedExtract.transacciones.map((txRow, i) => {
+                    if (i === assignTargetIndex) {
+                        return {
+                            ...txRow,
+                            procesado: true,
+                            matchType: 'SELECCIONADO_MANUAL',
+                            match: {
+                                id: pendingItem.id,
+                                origen_tipo: pendingItem.origen_tipo,
+                                documento: pendingItem.documento,
+                                concepto: pendingItem.concepto,
+                                beneficiario: pendingItem.beneficiario,
+                                monto: Number(pendingItem.monto_display ?? pendingItem.monto ?? 0),
+                                fecha: pendingItem.fecha_display
+                            }
+                        };
                     }
-                };
+                    if (!txRow.procesado && txRow.match && `${txRow.match.origen_tipo}_${txRow.match.id}` === linkedKey) {
+                        return {
+                            ...txRow,
+                            match: null,
+                            matchType: Array.isArray(txRow.candidatos_match) && txRow.candidatos_match.length >= 2
+                                ? 'COINCIDENCIAS_MULTIPLES'
+                                : 'NINGUNO'
+                        };
+                    }
+                    return txRow;
+                });
                 setParsedExtract({ ...parsedExtract, transacciones: updatedTx });
                 setSelectedExtractIndices(prev => {
                     const next = new Set(prev);
@@ -2656,11 +2814,21 @@ export default function ConciliacionBancaria() {
         }
 
         const withMatch = selectedItems.filter(t => t.match && t.matchType !== 'ALERTA_DIFERENCIA_MONTO');
-        const withoutMatch = selectedItems.filter(t => !t.match);
+        const withUnresolvedMulti = selectedItems.filter(t => t.matchType === 'COINCIDENCIAS_MULTIPLES' && !t.match);
+        const withoutMatch = selectedItems.filter(t => !t.match && t.matchType !== 'COINCIDENCIAS_MULTIPLES');
         const withDiffAlert = selectedItems.filter(t => t.matchType === 'ALERTA_DIFERENCIA_MONTO');
 
         if (withDiffAlert.length > 0) {
             addToast(`Hay ${withDiffAlert.length} fila(s) con alerta de diferencia de monto. Revíselas con "Asignar" antes de procesar el lote.`, 'warning');
+            return;
+        }
+        if (withUnresolvedMulti.length > 0) {
+            addToast(`Hay ${withUnresolvedMulti.length} fila(s) con múltiples coincidencias pendientes sin seleccionar. Elija el pendiente correspondiente en la fila antes de procesar.`, 'warning');
+            return;
+        }
+        const matchKeysSet = new Set(withMatch.map(t => `${t.match.origen_tipo}_${t.match.id}`));
+        if (matchKeysSet.size !== withMatch.length) {
+            addToast('Dos o más filas seleccionadas apuntan al mismo documento pendiente. Ajuste la selección para mantener cruce 1-a-1.', 'warning');
             return;
         }
 
@@ -2727,26 +2895,95 @@ export default function ConciliacionBancaria() {
         }
     };
 
+    const linkablePendientes = useMemo(() => {
+        const list = [];
+        const seenKeys = new Set();
+        for (const p of pendientes) {
+            if (isPendingPostCutoff(p)) continue;
+            const key = p.key || `${p.origen_tipo}_${p.id}`;
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+            list.push(p);
+        }
+        // Incorporar candidatos del backend que puedan estar fuera del filtro de corte "Hasta" de la vista principal
+        const extraCandidates = [];
+        if (Array.isArray(assignTargetRow?.candidatos_match)) {
+            extraCandidates.push(...assignTargetRow.candidatos_match);
+        }
+        if (assignTargetRow?.match && !assignTargetRow.match.ya_conciliado && assignTargetRow.match.id) {
+            extraCandidates.push(assignTargetRow.match);
+        }
+        const rowDir = String(assignTargetRow?.tipo || assignFormData.tipo || 'CARGO').toUpperCase();
+        for (const cand of extraCandidates) {
+            if (!cand?.id || !cand?.origen_tipo) continue;
+            const key = `${cand.origen_tipo}_${cand.id}`;
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+            const isCargo = cand.origen_tipo === 'CK' || rowDir === 'CARGO';
+            const montoNum = Number(cand.monto || 0);
+            list.push({
+                id: cand.id,
+                key,
+                origen_tipo: cand.origen_tipo,
+                tipo: cand.origen_tipo === 'CK' ? 'CH' : (isCargo ? 'NC' : 'RM'),
+                documento: cand.documento || '',
+                concepto: cand.concepto || '',
+                beneficiario: cand.beneficiario || '',
+                fecha_display: cand.fecha || '',
+                fecha_ymd: cand.fecha_ymd || '',
+                monto: montoNum,
+                monto_display: montoNum,
+                cargo: isCargo ? montoNum : 0,
+                abono: isCargo ? 0 : montoNum
+            });
+        }
+        return list;
+    }, [pendientes, assignTargetRow, assignFormData.tipo]);
+
+    const compatiblePendientesCountForLink = useMemo(() => {
+        const targetMonto = Number(assignFormData.monto || 0);
+        const targetDir = String(assignFormData.tipo || 'CARGO').toUpperCase();
+        return linkablePendientes.filter(p => {
+            const pDir = (p.origen_tipo === 'CK' || Number(p.cargo || 0) > 0) ? 'CARGO' : 'ABONO';
+            const pMonto = Number(p.monto_display ?? p.monto ?? 0);
+            return pDir === targetDir && Math.abs(pMonto - targetMonto) < 0.01;
+        }).length;
+    }, [linkablePendientes, assignFormData.monto, assignFormData.tipo]);
+
     const filteredPendientesForLink = useMemo(() => {
         const targetMonto = Number(assignFormData.monto || 0);
         const targetDir = String(assignFormData.tipo || 'CARGO').toUpperCase();
+        const targetYmd = assignFormData.fecha || '';
+        const targetMs = targetYmd ? new Date(`${targetYmd}T12:00:00Z`).getTime() : NaN;
         const base = !linkSearchTerm
-            ? [...pendientes]
-            : pendientes.filter(p => {
+            ? [...linkablePendientes]
+            : linkablePendientes.filter(p => {
                 const q = linkSearchTerm.toLowerCase();
                 return String(p.documento || '').toLowerCase().includes(q) ||
                     String(p.concepto || '').toLowerCase().includes(q) ||
                     String(p.beneficiario || '').toLowerCase().includes(q) ||
-                    String(p.monto_display || '').includes(q);
+                    String(p.fecha_display || '').includes(q) ||
+                    matchesMontoQuery(p.monto_display ?? p.monto, q);
             });
         return base.sort((a, b) => {
             const aDir = (a.origen_tipo === 'CK' || Number(a.cargo || 0) > 0) ? 'CARGO' : 'ABONO';
             const bDir = (b.origen_tipo === 'CK' || Number(b.cargo || 0) > 0) ? 'CARGO' : 'ABONO';
-            const aExact = aDir === targetDir && Math.abs(Number(a.monto_display || a.monto || 0) - targetMonto) < 0.01 ? 1 : 0;
-            const bExact = bDir === targetDir && Math.abs(Number(b.monto_display || b.monto || 0) - targetMonto) < 0.01 ? 1 : 0;
-            return bExact - aExact;
+            const aExact = aDir === targetDir && Math.abs(Number(a.monto_display ?? a.monto ?? 0) - targetMonto) < 0.01 ? 1 : 0;
+            const bExact = bDir === targetDir && Math.abs(Number(b.monto_display ?? b.monto ?? 0) - targetMonto) < 0.01 ? 1 : 0;
+            if (bExact !== aExact) return bExact - aExact;
+            if (aExact === 1 && Number.isFinite(targetMs)) {
+                const aYmd = a.fecha_ymd || '';
+                const bYmd = b.fecha_ymd || '';
+                const aDiff = aYmd ? Math.abs(new Date(`${aYmd}T12:00:00Z`).getTime() - targetMs) : Number.MAX_SAFE_INTEGER;
+                const bDiff = bYmd ? Math.abs(new Date(`${bYmd}T12:00:00Z`).getTime() - targetMs) : Number.MAX_SAFE_INTEGER;
+                if (aDiff !== bDiff) return aDiff - bDiff;
+                const aBefore = aYmd && aYmd <= targetYmd ? 0 : 1;
+                const bBefore = bYmd && bYmd <= targetYmd ? 0 : 1;
+                if (aBefore !== bBefore) return aBefore - bBefore;
+            }
+            return 0;
         });
-    }, [pendientes, linkSearchTerm, assignFormData.monto, assignFormData.tipo]);
+    }, [linkablePendientes, linkSearchTerm, assignFormData.monto, assignFormData.tipo, assignFormData.fecha]);
 
     const editTipoRemesaOptions = useMemo(() => {
         if (!selectedItem || selectedItem.origen_tipo === 'CK') return [];
@@ -4570,14 +4807,20 @@ export default function ConciliacionBancaria() {
                 footer={(
                     <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
                         <div>
-                            {parsedExtract && (
-                                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                                    Total: <strong>{parsedExtract.total_procesadas}</strong> |{' '}
-                                    Coincidencias: <strong style={{ color: '#10b981' }}>{parsedExtract.transacciones.filter(t => t.match && !t.procesado && !t.es_duplicado_probable).length}</strong> |{' '}
-                                    Duplicados: <strong style={{ color: '#f59e0b' }}>{parsedExtract.resumen_extracto?.duplicados_probables || 0}</strong> |{' '}
-                                    Seleccionados: <strong>{selectedExtractIndices.size}</strong>
-                                </span>
-                            )}
+                            {parsedExtract && (() => {
+                                const multiPendingCount = parsedExtract.transacciones.filter(t => !t.procesado && t.matchType === 'COINCIDENCIAS_MULTIPLES' && !t.match).length;
+                                return (
+                                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                                        Total: <strong>{parsedExtract.total_procesadas}</strong> |{' '}
+                                        Coincidencias: <strong style={{ color: '#10b981' }}>{parsedExtract.transacciones.filter(t => t.match && !t.procesado && !t.es_duplicado_probable && t.matchType !== 'ALERTA_DIFERENCIA_MONTO').length}</strong> |{' '}
+                                        {multiPendingCount > 0 && (
+                                            <>Por elegir: <strong style={{ color: '#fbbf24' }}>{multiPendingCount}</strong> |{' '}</>
+                                        )}
+                                        Duplicados: <strong style={{ color: '#f59e0b' }}>{parsedExtract.resumen_extracto?.duplicados_probables || 0}</strong> |{' '}
+                                        Seleccionados: <strong>{selectedExtractIndices.size}</strong>
+                                    </span>
+                                );
+                            })()}
                         </div>
                         <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
                             <button onClick={handleRequestCloseImportModal} className="btn-secondary" disabled={submitting}>
@@ -4753,6 +4996,11 @@ export default function ConciliacionBancaria() {
                                         ⇄ Transf. Internas: {parsedExtract.resumen_extracto.transferencias_internas_detectadas}
                                     </span>
                                 )}
+                                {parsedExtract.transacciones.filter(t => !t.procesado && t.matchType === 'COINCIDENCIAS_MULTIPLES' && !t.match).length > 0 && (
+                                    <span style={{ padding: '0.12rem 0.45rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.2)', color: '#fbbf24', fontWeight: 700 }}>
+                                        {parsedExtract.transacciones.filter(t => !t.procesado && t.matchType === 'COINCIDENCIAS_MULTIPLES' && !t.match).length} por elegir (múltiples coincidencias)
+                                    </span>
+                                )}
                                 <span>Cargos Extracto: <strong style={{ color: '#ef4444' }}>${formatMoney(parsedExtract.resumen_extracto?.total_cargos)}</strong></span>
                                 <span>·</span>
                                 <span>Abonos Extracto: <strong style={{ color: '#10b981' }}>${formatMoney(parsedExtract.resumen_extracto?.total_abonos)}</strong></span>
@@ -4879,7 +5127,7 @@ export default function ConciliacionBancaria() {
                                         </div>
                                         <div style={{ maxHeight: '150px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '6px', padding: '0.4rem' }}>
                                             <div style={{ fontWeight: 700, marginBottom: '0.25rem', color: 'var(--text-muted)' }}>2. Partidas Pendientes en Libros:</div>
-                                            {pendientes.map(p => {
+                                            {pendientes.filter(p => !isPendingPostCutoff(p)).map(p => {
                                                 const checked = importCruceLibroKeys.has(p.key);
                                                 return (
                                                     <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.2rem 0', cursor: 'pointer', fontSize: '0.74rem' }}>
@@ -4937,41 +5185,56 @@ export default function ConciliacionBancaria() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {parsedExtract.transacciones.map((t, idx) => {
-                                            const hasMatch = Boolean(t.match);
-                                            const isSelected = selectedExtractIndices.has(idx);
-                                            const isDup = Boolean(t.es_duplicado_probable);
-                                            const isDiffAlert = t.matchType === 'ALERTA_DIFERENCIA_MONTO';
-                                            const canInlineEdit = !t.procesado && !hasMatch && !isDup;
+                                        {(() => {
+                                            const claimedMatchKeyOwner = new Map();
+                                            parsedExtract.transacciones.forEach((rowTx, rowIdx) => {
+                                                if (rowTx?.match && !rowTx.es_duplicado_probable && rowTx.matchType !== 'ALERTA_DIFERENCIA_MONTO') {
+                                                    claimedMatchKeyOwner.set(`${rowTx.match.origen_tipo}_${rowTx.match.id}`, rowIdx);
+                                                }
+                                            });
+                                            return parsedExtract.transacciones.map((t, idx) => {
+                                                const hasMatch = Boolean(t.match);
+                                                const isSelected = selectedExtractIndices.has(idx);
+                                                const isDup = Boolean(t.es_duplicado_probable);
+                                                const isDiffAlert = t.matchType === 'ALERTA_DIFERENCIA_MONTO';
+                                                const hasMultipleCandidates = Array.isArray(t.candidatos_match) && t.candidatos_match.length >= 2;
+                                                const isMultiUnresolved = t.matchType === 'COINCIDENCIAS_MULTIPLES' && !hasMatch;
+                                                const canInlineEdit = !t.procesado && !hasMatch && !isDup && !isMultiUnresolved;
+                                                const selectedCandidateKey = hasMatch && !isDup && !isDiffAlert
+                                                    ? `${t.match.origen_tipo}_${t.match.id}`
+                                                    : '';
 
-                                            return (
-                                                <tr
-                                                    key={idx}
-                                                    style={{
-                                                        borderBottom: '1px solid rgba(255,255,255,0.05)',
-                                                        background: t.procesado
-                                                            ? 'rgba(16, 185, 129, 0.12)'
-                                                            : isDup
-                                                                ? 'rgba(245, 158, 11, 0.08)'
-                                                                : isDiffAlert
-                                                                    ? 'rgba(239, 68, 68, 0.08)'
-                                                                    : hasMatch
-                                                                        ? 'rgba(16, 185, 129, 0.06)'
-                                                                        : isSelected
-                                                                            ? 'rgba(37, 99, 235, 0.05)'
-                                                                            : 'transparent'
-                                                    }}
-                                                >
-                                                    <td style={{ textAlign: 'center', padding: '0.45rem 0.5rem' }}>
-                                                        <button
-                                                            type="button"
-                                                            disabled={t.procesado || isDup}
-                                                            onClick={() => handleToggleSelectExtract(idx)}
-                                                            style={{ background: 'none', color: isSelected ? 'var(--primary)' : 'var(--text-muted)', padding: 0, opacity: (t.procesado || isDup) ? 0.35 : 1 }}
-                                                        >
-                                                            {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
-                                                        </button>
-                                                    </td>
+                                                return (
+                                                    <tr
+                                                        key={idx}
+                                                        style={{
+                                                            borderBottom: '1px solid rgba(255,255,255,0.05)',
+                                                            background: t.procesado
+                                                                ? 'rgba(16, 185, 129, 0.12)'
+                                                                : isDup
+                                                                    ? 'rgba(245, 158, 11, 0.08)'
+                                                                    : isDiffAlert
+                                                                        ? 'rgba(239, 68, 68, 0.08)'
+                                                                        : isMultiUnresolved
+                                                                            ? 'rgba(245, 158, 11, 0.1)'
+                                                                            : hasMatch
+                                                                                ? 'rgba(16, 185, 129, 0.06)'
+                                                                                : isSelected
+                                                                                    ? 'rgba(37, 99, 235, 0.05)'
+                                                                                    : 'transparent'
+                                                        }}
+                                                    >
+                                                        <td style={{ textAlign: 'center', padding: '0.45rem 0.5rem' }}>
+                                                            <button
+                                                                type="button"
+                                                                disabled={t.procesado || isDup || isMultiUnresolved}
+                                                                title={isMultiUnresolved ? 'Seleccione primero una coincidencia en esta fila o use "Nuevo" para crear un movimiento nuevo' : undefined}
+                                                                onClick={() => handleToggleSelectExtract(idx)}
+                                                                style={{ background: 'none', color: isSelected ? 'var(--primary)' : 'var(--text-muted)', padding: 0, opacity: (t.procesado || isDup || isMultiUnresolved) ? 0.35 : 1 }}
+                                                            >
+                                                                {isSelected ? <CheckSquare size={15} /> : <Square size={15} />}
+                                                            </button>
+                                                        </td>
                                                     <td style={{ padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>{t.fecha}</td>
                                                     <td style={{ padding: '0.45rem 0.5rem', fontFamily: 'monospace', fontWeight: '600' }}>{t.documento || '-'}</td>
                                                     <td style={{ padding: '0.45rem 0.5rem', maxWidth: '330px' }} title={t.descripcion}>
@@ -5100,10 +5363,66 @@ export default function ConciliacionBancaria() {
                                                             <span style={{ color: '#ef4444', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
                                                                 <AlertCircle size={14} /> Doc coincide pero difiere por ${formatMoney(t.diferencia_monto)}
                                                             </span>
+                                                        ) : isMultiUnresolved ? (
+                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                                                <span style={{ color: '#fbbf24', fontWeight: '700', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                                                                    <AlertTriangle size={13} /> {t.candidatos_total || t.candidatos_match.length} coincidencias pendientes (${formatMoney(t.monto)})
+                                                                </span>
+                                                                <select
+                                                                    aria-label="Seleccionar pendiente coincidente"
+                                                                    value=""
+                                                                    onChange={e => handleSelectCandidateMatch(idx, e.target.value)}
+                                                                    style={{ height: '28px', fontSize: '0.72rem', padding: '0 0.4rem', width: '100%', maxWidth: '310px', borderColor: 'rgba(245, 158, 11, 0.55)' }}
+                                                                >
+                                                                    <option value="">-- Elegir pendiente a conciliar ({t.candidatos_match.length}) --</option>
+                                                                    {t.candidatos_match.map((cand) => {
+                                                                        const cKey = `${cand.origen_tipo}_${cand.id}`;
+                                                                        const ownerIdx = claimedMatchKeyOwner.get(cKey);
+                                                                        const takenByOther = ownerIdx !== undefined && ownerIdx !== idx;
+                                                                        const diffTag = cand.diff_dias === 0 ? 'mismo día' : (Number.isFinite(cand.diff_dias) && cand.diff_dias < 999 ? `±${cand.diff_dias}d` : '');
+                                                                        const descShort = String(cand.concepto || cand.beneficiario || '').slice(0, 32);
+                                                                        return (
+                                                                            <option key={cKey} value={cKey} disabled={takenByOther}>
+                                                                                {cand.fecha} · #{cand.documento || cand.id} · {descShort}{diffTag ? ` (${diffTag})` : ''}{takenByOther ? ' [Ya asignado]' : ''}
+                                                                            </option>
+                                                                        );
+                                                                    })}
+                                                                </select>
+                                                            </div>
                                                         ) : hasMatch ? (
-                                                            <span style={{ color: '#10b981', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                                                                <CheckCircle2 size={14} /> Cruce ({t.matchType}) con {t.match.origen_tipo === 'CK' ? 'Cheque' : 'Mov'} #{t.match.documento}
-                                                            </span>
+                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                                                <span style={{ color: t.matchType === 'SUGERIDO_MONTO_UNICO' ? '#fbbf24' : '#10b981', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
+                                                                    {t.matchType === 'SUGERIDO_MONTO_UNICO' ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+                                                                    {t.matchType === 'SUGERIDO_MONTO_UNICO' ? 'Sugerido (verificar fecha)' : `Cruce (${t.matchType})`} con {t.match.origen_tipo === 'CK' ? 'Cheque' : 'Mov'} #{t.match.documento || t.match.id}
+                                                                </span>
+                                                                {(t.match.fecha || t.match.concepto) && (
+                                                                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                                                        {t.match.fecha}{t.match.fecha && t.match.concepto ? ' · ' : ''}{String(t.match.concepto || '').slice(0, 42)}
+                                                                    </span>
+                                                                )}
+                                                                {hasMultipleCandidates && (
+                                                                    <select
+                                                                        aria-label="Cambiar pendiente coincidente"
+                                                                        value={selectedCandidateKey}
+                                                                        onChange={e => handleSelectCandidateMatch(idx, e.target.value)}
+                                                                        style={{ height: '26px', fontSize: '0.71rem', padding: '0 0.35rem', width: '100%', maxWidth: '310px', marginTop: '2px' }}
+                                                                    >
+                                                                        <option value="">-- Quitar selección --</option>
+                                                                        {t.candidatos_match.map((cand) => {
+                                                                            const cKey = `${cand.origen_tipo}_${cand.id}`;
+                                                                            const ownerIdx = claimedMatchKeyOwner.get(cKey);
+                                                                            const takenByOther = ownerIdx !== undefined && ownerIdx !== idx;
+                                                                            const diffTag = cand.diff_dias === 0 ? 'mismo día' : (Number.isFinite(cand.diff_dias) && cand.diff_dias < 999 ? `±${cand.diff_dias}d` : '');
+                                                                            const descShort = String(cand.concepto || cand.beneficiario || '').slice(0, 32);
+                                                                            return (
+                                                                                <option key={cKey} value={cKey} disabled={takenByOther}>
+                                                                                    {cand.fecha} · #{cand.documento || cand.id} · {descShort}{diffTag ? ` (${diffTag})` : ''}{takenByOther ? ' [Ya asignado]' : ''}
+                                                                                </option>
+                                                                            );
+                                                                        })}
+                                                                    </select>
+                                                                )}
+                                                            </div>
                                                         ) : (
                                                             <span style={{ color: 'var(--text-muted)' }}>Nuevo (sin coincidencia)</span>
                                                         )}
@@ -5125,6 +5444,27 @@ export default function ConciliacionBancaria() {
                                                             <span style={{ color: '#10b981', fontWeight: '700', fontSize: '0.78rem' }}>✓ Listo</span>
                                                         ) : isDup ? (
                                                             <span style={{ color: '#fbbf24', fontSize: '0.72rem' }}>Omitido</span>
+                                                        ) : isMultiUnresolved ? (
+                                                            <div style={{ display: 'flex', gap: '4px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleOpenAssignModal(t, idx, { initialTab: 'VINCULAR' })}
+                                                                    className="btn-primary"
+                                                                    style={{ padding: '4px 8px', fontSize: '0.72rem', background: '#10b981', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                                                                    title="Ver y vincular a uno de los pendientes coincidentes"
+                                                                >
+                                                                    <Link2 size={12} /> Vincular
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleOpenAssignModal(t, idx, { initialTab: 'CREAR' })}
+                                                                    className="btn-secondary"
+                                                                    style={{ padding: '4px 8px', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                                                                    title="Crear como movimiento nuevo en lugar de vincular"
+                                                                >
+                                                                    <Plus size={12} /> Nuevo
+                                                                </button>
+                                                            </div>
                                                         ) : hasMatch && !isDiffAlert ? (
                                                             <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
                                                                 <button
@@ -5139,7 +5479,7 @@ export default function ConciliacionBancaria() {
                                                                 </button>
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => handleOpenAssignModal(t, idx)}
+                                                                    onClick={() => handleOpenAssignModal(t, idx, { initialTab: 'VINCULAR' })}
                                                                     className="btn-secondary"
                                                                     style={{ padding: '3px 6px', fontSize: '0.72rem' }}
                                                                     title="Cambiar asignación o crear nuevo"
@@ -5209,7 +5549,8 @@ export default function ConciliacionBancaria() {
                                                     </td>
                                                 </tr>
                                             );
-                                        })}
+                                            });
+                                        })()}
                                     </tbody>
                                 </table>
                             </div>
@@ -5624,7 +5965,8 @@ export default function ConciliacionBancaria() {
                 assignTargetRow={assignTargetRow}
                 assignTab={assignTab}
                 setAssignTab={setAssignTab}
-                pendientesCount={pendientes.length}
+                pendientesCount={linkablePendientes.length}
+                compatiblePendingCount={compatiblePendientesCountForLink}
                 assignFormData={assignFormData}
                 setAssignFormData={setAssignFormData}
                 opcionesTipoRemesa={opcionesTipoRemesa}

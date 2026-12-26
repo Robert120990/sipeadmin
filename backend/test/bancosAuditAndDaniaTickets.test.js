@@ -980,4 +980,314 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
         assert.ok(concilCode.includes('originalFechaAplicado'), 'handleSaveEdit debe rastrear cambios en fecha_aplicado');
         assert.doesNotMatch(concilCode, /gridTemplateColumns/, 'ConciliacionBancaria no debe usar gridTemplateColumns inline');
     });
+
+    it('ADM-0042: detecta COINCIDENCIAS_MULTIPLES con candidatos ordenados, desambigua multi-pasada/doc en descripción y expone selector inline en UI', () => {
+        const { parseAndMatchBankStatement } = require('../services/bankStatementParserService');
+
+        const pendientesBase = [
+            {
+                id: 1725707,
+                origen_tipo: 'MOV',
+                documento: '0231966361',
+                concepto: 'OTRAS REMESAS',
+                monto: 60,
+                cargo: 0,
+                abono: 60,
+                fecha: '2026-12-24'
+            },
+            {
+                id: 1725649,
+                origen_tipo: 'MOV',
+                documento: '0231979020',
+                concepto: 'CARROS A ESCALA',
+                monto: 60,
+                cargo: 0,
+                abono: 60,
+                fecha: '2026-12-23'
+            },
+            {
+                id: 1725999,
+                origen_tipo: 'CK',
+                documento: '9521782',
+                concepto: 'CHEQUE PROVEEDOR MISMO MONTO',
+                monto: 60,
+                cargo: 60,
+                abono: 0,
+                fecha: '2026-12-24'
+            }
+        ];
+
+        // 1) Caso exacto reportado en ADM-0042: 1 fila extracto SERSAPROSA ($60) vs 2 remesas pendientes ($60)
+        const resAdm42 = parseAndMatchBankStatement({
+            rawData: '24/12/2026\t43332799\tREMESA CUENTA CORRIENTE SERSAPROSA\t60.00',
+            bancoFormato: 'AUTO',
+            pendientes: pendientesBase,
+            conciliadosExistentes: []
+        });
+        assert.equal(resAdm42.transacciones.length, 1);
+        const tx0 = resAdm42.transacciones[0];
+        assert.equal(tx0.matchType, 'COINCIDENCIAS_MULTIPLES');
+        assert.equal(tx0.match, null);
+        assert.equal(tx0.auto_conciliable, false);
+        assert.equal(tx0.candidatos_total, 2);
+        assert.equal(tx0.candidatos_match.length, 2);
+        // No incluye el cheque CARGO de $60.00 (respeta dirección ABONO)
+        assert.deepEqual(tx0.candidatos_match.map(c => c.id), [1725707, 1725649]);
+        assert.equal(tx0.candidatos_match[0].diff_dias, 0);
+        assert.equal(tx0.candidatos_match[1].diff_dias, 1);
+        assert.equal(resAdm42.resumen_extracto.coincidencias_multiples, 1);
+        assert.equal(resAdm42.resumen_extracto.nuevos_sin_cruce, 0);
+
+        // 2) Multi-pasada: si una fila posterior coincide exactamente por doc (#0231966361), la primera queda con match único (#0231979020)
+        const resMultiPass = parseAndMatchBankStatement({
+            rawData: [
+                '24/12/2026\t43332799\tREMESA CUENTA CORRIENTE SERSAPROSA\t60.00',
+                '24/12/2026\t0231966361\tREMESA OTRAS\t60.00'
+            ].join('\n'),
+            bancoFormato: 'AUTO',
+            pendientes: pendientesBase,
+            conciliadosExistentes: []
+        });
+        assert.equal(resMultiPass.transacciones[1].matchType, 'EXACTO_DOC_MONTO');
+        assert.equal(resMultiPass.transacciones[1].match?.id, 1725707);
+        assert.equal(resMultiPass.transacciones[0].matchType, 'EXACTO_FECHA_MONTO_UNICO');
+        assert.equal(resMultiPass.transacciones[0].match?.id, 1725649);
+
+        // 3) Dos filas de $60 sin doc coincidente reciben ambas el pool de candidatos sin auto-consumir erróneamente
+        const resTwoBank = parseAndMatchBankStatement({
+            rawData: [
+                '24/12/2026\t43332799\tREMESA CUENTA CORRIENTE SERSAPROSA\t60.00',
+                '25/12/2026\t43332800\tREMESA CUENTA CORRIENTE SERSAPROSA\t60.00'
+            ].join('\n'),
+            bancoFormato: 'AUTO',
+            pendientes: pendientesBase,
+            conciliadosExistentes: []
+        });
+        assert.equal(resTwoBank.transacciones[0].matchType, 'COINCIDENCIAS_MULTIPLES');
+        assert.equal(resTwoBank.transacciones[1].matchType, 'COINCIDENCIAS_MULTIPLES');
+        assert.equal(resTwoBank.transacciones[0].candidatos_match.length, 2);
+        assert.equal(resTwoBank.transacciones[1].candidatos_match.length, 2);
+
+        // 4) Desambiguación automática cuando el número de boleta aparece embebido en la descripción bancaria
+        const resEmbeddedDoc = parseAndMatchBankStatement({
+            rawData: '24/12/2026\t43332799\tREMESA SERSAPROSA BOLETA 0231979020\t60.00',
+            bancoFormato: 'AUTO',
+            pendientes: pendientesBase,
+            conciliadosExistentes: []
+        });
+        assert.equal(resEmbeddedDoc.transacciones[0].matchType, 'EXACTO_DOC_MONTO');
+        assert.equal(resEmbeddedDoc.transacciones[0].match?.id, 1725649);
+
+        // 5) Movimiento legacy con monto=0 pero abono=60 y documento con espacio ('2302 88594' vs '230288594')
+        const resLegacyDocSpace = parseAndMatchBankStatement({
+            rawData: '24/12/2026\t230288594\tREMESA ESTACION\t60.00',
+            bancoFormato: 'AUTO',
+            pendientes: [
+                {
+                    id: 9901,
+                    origen_tipo: 'MOV',
+                    documento: '2302 88594',
+                    concepto: 'REMESA TIENDA',
+                    monto: 0,
+                    cargo: 0,
+                    abono: 60,
+                    fecha: '2026-12-24'
+                }
+            ],
+            conciliadosExistentes: []
+        });
+        assert.equal(resLegacyDocSpace.transacciones[0].matchType, 'EXACTO_DOC_MONTO');
+        assert.equal(resLegacyDocSpace.transacciones[0].match?.id, 9901);
+        assert.equal(resLegacyDocSpace.transacciones[0].match?.monto, 60);
+
+        // 6) Contratos UI Frontend (ConciliacionBancaria.jsx + AssignMovementModal.jsx)
+        const concilCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/pages/ConciliacionBancaria.jsx'), 'utf8');
+        const assignModalCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/components/conciliacion/AssignMovementModal.jsx'), 'utf8');
+        assert.ok(concilCode.includes('COINCIDENCIAS_MULTIPLES'), 'ConciliacionBancaria debe manejar COINCIDENCIAS_MULTIPLES');
+        assert.ok(concilCode.includes('handleSelectCandidateMatch'), 'ConciliacionBancaria debe ofrecer selección inline de candidatos');
+        assert.ok(concilCode.includes('matchesMontoQuery'), 'Búsqueda debe soportar montos formateados (ej. 60.00 y $60.00)');
+        assert.ok(concilCode.includes('docMatchesAnyPending'), 'handleOpenAssignModal no debe ocultar pendientes con doc bancario sin coincidencia');
+        assert.ok(concilCode.includes('compatiblePendientesCountForLink'), 'Debe pasar conteo real de pendientes compatibles al modal');
+        assert.ok(assignModalCode.includes('compatiblePendingCount'), 'AssignMovementModal debe mostrar pendientes compatibles y botón para limpiar filtro');
+    });
+
+    it('ADM-0042 Blindaje Integral: ventana ±7d (fin de semana), competencia descendente, espacios con miles, PDF lookback, 1:1 HTTP 400 y cancelaciones', async () => {
+        const {
+            parseAndMatchBankStatement,
+            extractBankStatementWithGemini
+        } = require('../services/bankStatementParserService');
+
+        // 1) Ventana de compensación ±7d: remesa viernes (19/12, +3d) + lunes (22/12, 0d) NO auto-concilia la del lunes; expone ambas
+        const resWeekend = parseAndMatchBankStatement({
+            rawData: '22/12/2026\t55001\tREMESA CUENTA CORRIENTE SERSAPROSA\t600.00',
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 801, origen_tipo: 'MOV', documento: '11101', concepto: 'REMESA VIERNES', monto: 600, cargo: 0, abono: 600, fecha: '2026-12-19' },
+                { id: 802, origen_tipo: 'MOV', documento: '11102', concepto: 'REMESA LUNES', monto: 600, cargo: 0, abono: 600, fecha: '2026-12-22' }
+            ],
+            conciliadosExistentes: []
+        });
+        assert.equal(resWeekend.transacciones[0].matchType, 'COINCIDENCIAS_MULTIPLES');
+        assert.equal(resWeekend.transacciones[0].match, null);
+        assert.deepEqual(resWeekend.transacciones[0].candidatos_match.map(c => c.id), [802, 801]);
+
+        // 1b) Un pendiente viejo de hace 3 meses no bloquea el match exacto de uno reciente único en ventana ±7d
+        const resOldVsFresh = parseAndMatchBankStatement({
+            rawData: '24/12/2026\t55002\tREMESA SERSAPROSA\t600.00',
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 803, origen_tipo: 'MOV', documento: '11103', concepto: 'REMESA SEPTIEMBRE', monto: 600, cargo: 0, abono: 600, fecha: '2026-09-01' },
+                { id: 804, origen_tipo: 'MOV', documento: '11104', concepto: 'REMESA AYER', monto: 600, cargo: 0, abono: 600, fecha: '2026-12-23' }
+            ],
+            conciliadosExistentes: []
+        });
+        assert.equal(resOldVsFresh.transacciones[0].matchType, 'EXACTO_FECHA_MONTO_UNICO');
+        assert.equal(resOldVsFresh.transacciones[0].match?.id, 804);
+
+        // 1c) Pendiente fechado DESPUÉS del banco no se auto-concilia si existe uno más antiguo del mismo monto
+        const resFutureGuard = parseAndMatchBankStatement({
+            rawData: '22/12/2026\t55003\tREMESA SERSAPROSA\t600.00',
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 805, origen_tipo: 'MOV', documento: '11105', concepto: 'REMESA ANTERIOR', monto: 600, cargo: 0, abono: 600, fecha: '2026-12-10' },
+                { id: 806, origen_tipo: 'MOV', documento: '11106', concepto: 'REMESA POSTERIOR', monto: 600, cargo: 0, abono: 600, fecha: '2026-12-23' }
+            ],
+            conciliadosExistentes: []
+        });
+        assert.equal(resFutureGuard.transacciones[0].matchType, 'COINCIDENCIAS_MULTIPLES');
+        assert.equal(resFutureGuard.transacciones[0].match, null);
+
+        // 2) Competencia en extracto descendente: fila con fecha exacta (23/12) gana frente a fila lejana (25/12)
+        const resDescOrder = parseAndMatchBankStatement({
+            rawData: [
+                '25/12/2026\t99002\tREMESA SERSAPROSA\t60.00',
+                '23/12/2026\t99001\tREMESA SERSAPROSA\t60.00'
+            ].join('\n'),
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 810, origen_tipo: 'MOV', documento: '0231979020', concepto: 'CARROS A ESCALA', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-23' }
+            ],
+            conciliadosExistentes: []
+        });
+        assert.equal(resDescOrder.transacciones[1].matchType, 'EXACTO_FECHA_MONTO_UNICO');
+        assert.equal(resDescOrder.transacciones[1].match?.id, 810);
+        assert.equal(resDescOrder.transacciones[0].matchType, 'NINGUNO');
+
+        // 2b) Empate exacto de 2 filas del mismo día contra 1 pendiente baja a SUGERIDO_MONTO_UNICO (auto_conciliable = false)
+        const resTie = parseAndMatchBankStatement({
+            rawData: [
+                '24/12/2026\t99010\tREMESA A\t60.00',
+                '24/12/2026\t99011\tREMESA B\t60.00'
+            ].join('\n'),
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 811, origen_tipo: 'MOV', documento: '0231979020', concepto: 'CARROS A ESCALA', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-23' }
+            ],
+            conciliadosExistentes: []
+        });
+        assert.equal(resTie.transacciones[0].matchType, 'SUGERIDO_MONTO_UNICO');
+        assert.equal(resTie.transacciones[0].auto_conciliable, false);
+        assert.equal(resTie.transacciones[1].matchType, 'NINGUNO');
+
+        // 3) Pegado separado por múltiples espacios (sin tabs) incluyendo separador de miles en monto
+        const resSpaces = parseAndMatchBankStatement({
+            rawData: '24/12/2026      43332799       REMESA CUENTA CORRIENTE SERSAPROSA       1,250.00',
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 820, origen_tipo: 'MOV', documento: '777001', concepto: 'REMESA DIA', monto: 1250, cargo: 0, abono: 1250, fecha: '2026-12-24' }
+            ],
+            conciliadosExistentes: []
+        });
+        assert.equal(resSpaces.transacciones.length, 1);
+        assert.equal(resSpaces.transacciones[0].documento, '43332799');
+        assert.equal(resSpaces.transacciones[0].monto, 1250);
+        assert.equal(resSpaces.transacciones[0].matchType, 'EXACTO_FECHA_MONTO_UNICO');
+        assert.equal(resSpaces.transacciones[0].match?.id, 820);
+
+        // 4) Extracción PDF/Imagen expande lookback histórico sin re-llamar a Gemini y detecta YA_CONCILIADO
+        const minimalPdfBase64 = Buffer.from('%PDF-1.4\n%%EOF\n', 'ascii').toString('base64');
+        let geminiCalls = 0;
+        let widerLookbackRequested = null;
+        const pdfResult = await extractBankStatementWithGemini({
+            data_url: `data:application/pdf;base64,${minimalPdfBase64}`,
+            bancoFormato: 'PROMERICA',
+            pendientes: [],
+            conciliadosExistentes: [],
+            loadWiderContextFn: async (days) => {
+                widerLookbackRequested = days;
+                return {
+                    pendientes: [],
+                    conciliadosExistentes: [
+                        {
+                            id: 901,
+                            origen_tipo: 'MOV',
+                            documento: 'OLD-777',
+                            concepto: 'REMESA HISTORICA',
+                            monto: 250,
+                            cargo: 0,
+                            abono: 250,
+                            fecha: '2025-01-15',
+                            fecha_aplicado: '2025-01-15'
+                        }
+                    ]
+                };
+            },
+            generateWithGeminiFn: async () => {
+                geminiCalls += 1;
+                return {
+                    modelUsed: 'mock-gemini',
+                    text: JSON.stringify({
+                        banco_detectado: 'PROMERICA',
+                        moneda: 'USD',
+                        transacciones: [
+                            { fecha: '2025-01-15', documento: 'OLD-777', descripcion: 'REMESA HISTORICA', cargo: 0, abono: 250, monto: 250, tipo: 'ABONO' }
+                        ]
+                    })
+                };
+            }
+        });
+        assert.equal(geminiCalls, 1, 'No debe volver a llamar a Gemini al expandir lookback');
+        assert.ok(widerLookbackRequested > 180, 'Debe solicitar lookback ampliado para extractos históricos');
+        assert.equal(pdfResult.transacciones[0].matchType, 'YA_CONCILIADO');
+        assert.equal(pdfResult.transacciones[0].es_duplicado_probable, true);
+
+        // 5) Backend HTTP 400 rechaza documentos repetidos (1-a-1 estricto) en /aplicar y /crear-masivo-y-aplicar
+        const dupAplicar = await makeJsonReq(baseUrl, 'POST', '/api/bancos/conciliacion/aplicar', {
+            token: daniaToken,
+            body: {
+                cuenta_bancaria_id: 536,
+                fecha_aplicado: '2026-12-24',
+                items: [
+                    { id: 1527659, origen_tipo: 'MOV', fecha_aplicado: '2026-12-24' },
+                    { id: 1527659, origen_tipo: 'MOV', fecha_aplicado: '2026-12-25' }
+                ]
+            }
+        });
+        assert.equal(dupAplicar.status, 400);
+        assert.match(dupAplicar.body.message, /repetido|1-a-1/i);
+
+        const dupMasivo = await makeJsonReq(baseUrl, 'POST', '/api/bancos/conciliacion/crear-masivo-y-aplicar', {
+            token: daniaToken,
+            body: {
+                cuenta_bancaria_id: 536,
+                fecha_aplicado_general: '2026-12-24',
+                coincidencias_a_aplicar: [
+                    { id: 1527659, origen_tipo: 'MOV', fecha_aplicado: '2026-12-24' },
+                    { id: 1527659, origen_tipo: 'MOV', fecha_aplicado: '2026-12-25' }
+                ],
+                items: []
+            }
+        });
+        assert.equal(dupMasivo.status, 400);
+        assert.ok(Array.isArray(dupMasivo.body.errors) && dupMasivo.body.errors.some(e => /repetido|1-a-1/i.test(e)));
+
+        // 6) Contratos frontend: linkablePendientes excluye post-corte y api/ticketDiagnostics ignoran ERR_CANCELED sin falsear 500
+        const concilCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/pages/ConciliacionBancaria.jsx'), 'utf8');
+        const apiCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/services/api.js'), 'utf8');
+        const diagCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/utils/ticketDiagnostics.js'), 'utf8');
+        assert.ok(concilCode.includes('linkablePendientes'), 'Debe unificar pendientes vinculables excluyendo post-corte');
+        assert.ok(concilCode.includes('Sugerido (verificar fecha)'), 'Debe distinguir visualmente SUGERIDO_MONTO_UNICO');
+        assert.ok(apiCode.includes('ERR_CANCELED') && apiCode.includes('axios.isCancel'), 'api.js debe ignorar cancelaciones de AbortController');
+        assert.ok(diagCode.includes('ERR_CANCELED') && !diagCode.includes('l.status || 500'), 'ticketDiagnostics.js no debe convertir status 0/cancelado en HTTP 500');
+    });
 });
