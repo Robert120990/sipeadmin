@@ -75,6 +75,7 @@ export const initTicketDiagnosticsCollector = () => {
 
 export const recordNetworkErrorForTicket = (error) => {
     try {
+        if (error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError' || error?.name === 'AbortError') return;
         const status = error?.response?.status || 0;
         const url = error?.config?.url || '';
         if (!url || status === 401) return;
@@ -112,7 +113,7 @@ export const collectTicketDiagnosticsSnapshot = ({ subject = '', description = '
             route: l.page || route,
             method: l.method || 'GET',
             url: l.url || '/api',
-            status: l.status || 500,
+            status: l.status ?? 0,
             message: l.message || 'Error en petición API'
         }));
     const extraRuntime = globalLogs
