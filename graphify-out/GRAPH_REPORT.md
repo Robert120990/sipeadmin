@@ -1,17 +1,17 @@
-# Graph Report - SIPEOFI  (2026-12-25)
+# Graph Report - SIPEOFI  (2026-12-26)
 
 ## Corpus Check
-- 431 files · ~1,288,834 words
+- 431 files · ~1,292,727 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 3, .example 2, .bat 2)
 
 ## Summary
-- 4670 nodes · 13368 edges · 162 communities (155 shown, 7 thin omitted)
-- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 913 edges (avg confidence: 0.85)
+- 4670 nodes · 13371 edges · 166 communities (159 shown, 7 thin omitted)
+- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 914 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `36de6cac`
+- Built from commit: `9c98e0dd`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -38,7 +38,7 @@
 - backend/package.json
 - recordatoriosPagosService.js
 - 5. Resumen de Módulos y Tablas Principales
-- bankStatementParserService.js
+- fix_inverted_legacy_movimientos.js
 - bancos.js
 - backup-db.js
 - ref_fs
@@ -56,7 +56,7 @@
 - escapeHtml
 - telegramSentinelService.js
 - conciliacion.js
-- ref_node_path
+- useCachedApiAndLazyExport.test.js
 - conciliacionPeriodosRoutes.js
 - telegramAuditorService.js
 - cheques.js
@@ -125,7 +125,7 @@
 - scripts
 - telegramAdvancedCapabilities.test.js
 - energyLatamService.js
-- rrsRemesasSync.test.js
+- bankStatementParserService.js
 - ref_express
 - deploy.js
 - getElSalvadorNowSql
@@ -156,7 +156,7 @@
 - telegramVisionAndPdf.test.js
 - Pendientes_RRS_Davivienda_CDS_15510057147_0e79cf52.md
 - controlPagosCapturas.test.js
-- finanzasTorreBloque1.test.js
+- ref_node_path
 - fuelIntelligence.js
 - operationalIntelligenceV2.test.js
 - ExploradorWeb.jsx
@@ -171,6 +171,10 @@
 - telegramVoice.test.js
 - ticketDiagnostics.js
 - architectureAndContracts.test.js
+- parseAndMatchBankStatement
+- bancosAuditAndDaniaTickets.test.js
+- 001_catalogo_conceptos.js
+- detectGroupedMatches
 - App.jsx
 
 ## God Nodes (most connected - your core abstractions)
@@ -200,7 +204,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (162 total, 7 thin omitted)
+## Communities (166 total, 7 thin omitted)
 
 ### Community 0 - "telegramImprovementsAB.test.js"
 Cohesion: 0.09
@@ -341,9 +345,9 @@ Nodes (44): normalizeIncomingReceipts(), BANK_RECONCILIABLE_METHODS, buildLegacy
 Cohesion: 0.06
 Nodes (30): 1. Información General de Conexión, 2. Arquitectura Multi-Tenant (Regla Crítica), 3.1. `account_types` (Tipos de Cuenta - Global), 3.2. `entry_types` (Tipos de Partida Contable - Global), 3.3. `chart_of_accounts` (Catálogo de Cuentas Contables), 3.4. `accounting_entries` (Cabecera de Partidas Contables), 3.5. `accounting_entry_lines` (Líneas de Partida Contable), 3.6. `accounting_entry_correlativos` (Control de Correlativos) (+22 more)
 
-### Community 22 - "bankStatementParserService.js"
-Cohesion: 0.05
-Nodes (73): BASE_CONCEPTOS, buildSeedConceptos(), { CONCEPTOS_SUGERIDOS }, normalizeConceptDescription(), SEED_CONCEPTOS, buildBackupTableName(), buildDbConfigFromEnv(), buildRollbackSql() (+65 more)
+### Community 22 - "fix_inverted_legacy_movimientos.js"
+Cohesion: 0.12
+Nodes (24): buildBackupTableName(), buildDbConfigFromEnv(), buildRollbackSql(), buildSqlFilters(), classifyMovementForSignFix(), DEFAULT_INFLOW_CODES, DEFAULT_OUTFLOW_CODES, main() (+16 more)
 
 ### Community 23 - "bancos.js"
 Cohesion: 0.06
@@ -468,9 +472,9 @@ Nodes (29): { auditStationCloseoutsAndRemesas }, BANK_IN_APP_PERMS, BANK_SENTINE
 Cohesion: 0.05
 Nodes (68): toDisplayDate(), toDisplayDate(), { authenticateToken, requirePermission }, { authenticateToken, requirePermission }, dbModule, { ensureRecordatoriosPagosTables }, express, { getElSalvadorTodayYMD } (+60 more)
 
-### Community 40 - "ref_node_path"
-Cohesion: 0.09
-Nodes (20): assert, { describe, it }, path, { pathToFileURL }, assert, { describe, it }, fs, path (+12 more)
+### Community 40 - "useCachedApiAndLazyExport.test.js"
+Cohesion: 0.18
+Nodes (11): bumpKeyVersion(), detachSubscriberFromEntry(), inFlightRequests, isAbortError(), keyVersions, prepareForcedRefetch(), readCacheEntry(), resolveCacheKeyTransitionState() (+3 more)
 
 ### Community 41 - "conciliacionPeriodosRoutes.js"
 Cohesion: 0.09
@@ -774,8 +778,8 @@ Cohesion: 0.08
 Nodes (48): Regla obligatoria para NUEVAS pantallas (no opcional), Responsive / Mobile, CierreContableModal(), getCuentaId(), getDefaultMonthStart(), AssignMovementModal(), ReglasClasificacionModal(), Modal() (+40 more)
 
 ### Community 93 - "ref_node_assert"
-Cohesion: 0.05
-Nodes (28): assert, dbModule, { describe, it, before, after, beforeEach }, express, fs, http, jwt, { JWT_SECRET } (+20 more)
+Cohesion: 0.07
+Nodes (19): assert, { describe, it }, assert, { describe, it }, assert, { describe, it }, salesHourlyService, solarEnergyService (+11 more)
 
 ### Community 94 - "ConciliacionBancaria.jsx"
 Cohesion: 0.09
@@ -893,13 +897,9 @@ Nodes (6): assert, axios, consultasModule, dbModule, { describe, it, beforeEach,
 Cohesion: 0.17
 Nodes (18): checkPortalStatus(), cleanupStaleBrowserLocks(), { encryptConfigSecret, decryptConfigSecret }, fs, { getDb, withRetry }, getPortalCredentials(), isTransientPuppeteerError(), launchBrowser() (+10 more)
 
-### Community 113 - "rrsRemesasSync.test.js"
-Cohesion: 0.20
-Nodes (6): assert, { computeMovementFingerprint }, { describe, it }, fs, path, {
-    syncRrsRwqRemesas,
-    RWQ_SYNC_CRON,
-    RWQ_SYNC_TIMEZONE
-}
+### Community 113 - "bankStatementParserService.js"
+Cohesion: 0.17
+Nodes (20): ALLOWED_STATEMENT_MIMES, analyzeRegexAstForRedos(), applyClassificationRules(), BANK_PROFILES, createBadRequestError(), crypto, detectHeaderAndColumns(), getCharClassDomain() (+12 more)
 
 ### Community 114 - "ref_express"
 Cohesion: 0.03
@@ -1053,9 +1053,9 @@ Nodes (3): Sheet: Abonos 2025 (3), Sheet: Cheques 2024-2025 (37), Sheet: Resumen
 Cohesion: 0.12
 Nodes (13): assert, dbModule, { describe, it, before, after, beforeEach }, express, fs, { guardProtectedUploadsMiddleware }, http, jwt (+5 more)
 
-### Community 144 - "finanzasTorreBloque1.test.js"
-Cohesion: 0.15
-Nodes (8): calculatePMT(), assert, express, http, jwt, path, { pathToFileURL }, test
+### Community 144 - "ref_node_path"
+Cohesion: 0.06
+Nodes (23): calculatePMT(), assert, { describe, it }, path, { pathToFileURL }, assert, express, http (+15 more)
 
 ### Community 147 - "fuelIntelligence.js"
 Cohesion: 0.33
@@ -1141,6 +1141,22 @@ Nodes (5): initTicketDiagnosticsCollector(), pushBounded(), recordNetworkErrorFo
 Cohesion: 0.25
 Nodes (7): assert, BACKEND_ROOT, collectJsFiles(), { describe, it }, dfs(), fs, path
 
+### Community 161 - "parseAndMatchBankStatement"
+Cohesion: 0.24
+Nodes (14): detectDateOrderMDY(), extractBankStatementWithGemini(), formatYMDParts(), inferDirectionFromDescription(), isValidYMD(), looksLikeMoneyToken(), parseAndMatchBankStatement(), parseBankAmount() (+6 more)
+
+### Community 162 - "bancosAuditAndDaniaTickets.test.js"
+Cohesion: 0.17
+Nodes (9): assert, dbModule, { describe, it, before, after, beforeEach }, express, fs, http, jwt, { JWT_SECRET } (+1 more)
+
+### Community 163 - "001_catalogo_conceptos.js"
+Cohesion: 0.28
+Nodes (6): BASE_CONCEPTOS, buildSeedConceptos(), { CONCEPTOS_SUGERIDOS }, normalizeConceptDescription(), SEED_CONCEPTOS, CONCEPTOS_SUGERIDOS
+
+### Community 164 - "detectGroupedMatches"
+Cohesion: 0.33
+Nodes (9): detectGroupedMatches(), detectInternalTransferForStatementRow(), extractAccountDigits(), extractAccountMentionTokensLocal(), findBoundedSubsetSumCents(), getNormalizedPendingDateYMD(), getNormalizedPendingDir(), getYmdDaysDiff() (+1 more)
+
 ### Community 165 - "App.jsx"
 Cohesion: 0.10
 Nodes (35): Frontend Conventions, App(), DashboardLayout, Login, PermissionRoute(), ProtectedRoute(), ConfirmProvider(), formatTimeAgo() (+27 more)
@@ -1153,7 +1169,7 @@ Nodes (35): Frontend Conventions, App(), DashboardLayout, Login, PermissionRoute
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `react` connect `useToast` to `lazyPages.js`, `frontend/package.json`, `errorDiagnostics.js`, `FinanzasPrestamos.jsx`, `useConfirm`, `VentasEstaciones.jsx`, `ExploradorWeb.jsx`, `WorkspaceTabsBar.jsx`, `PlanificadorPipasPanel.jsx`, `ColorIcon.jsx`, `TicketContext.jsx`, `App.jsx`, `ref_node_path`, `DesignerView.jsx`, `ReporteChequesFecha.jsx`, `themeUtils.js`, `Modal`, `ConciliacionBancaria.jsx`, `ConsultaPedidos.jsx`, `pedidoPlannerUtils.js`, `DashboardLayout.jsx`, `WorkspaceTabViewport.jsx`?**
+- **Why does `react` connect `useToast` to `lazyPages.js`, `frontend/package.json`, `errorDiagnostics.js`, `FinanzasPrestamos.jsx`, `useConfirm`, `VentasEstaciones.jsx`, `ExploradorWeb.jsx`, `WorkspaceTabsBar.jsx`, `PlanificadorPipasPanel.jsx`, `ColorIcon.jsx`, `TicketContext.jsx`, `App.jsx`, `useCachedApiAndLazyExport.test.js`, `DesignerView.jsx`, `ReporteChequesFecha.jsx`, `themeUtils.js`, `Modal`, `ConciliacionBancaria.jsx`, `ConsultaPedidos.jsx`, `pedidoPlannerUtils.js`, `DashboardLayout.jsx`, `WorkspaceTabViewport.jsx`?**
   _High betweenness centrality (0.018) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `useToast()` (e.g. with `Frontend Conventions` and `Regla obligatoria para NUEVAS pantallas (no opcional)`) actually correct?**
   _`useToast()` has 3 INFERRED edges - model-reasoned connections that need verification._
@@ -1162,7 +1178,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `telegramImprovementsAB.test.js` be split into smaller, more focused modules?**
   _Cohesion score 0.08534850640113797 - nodes in this community are weakly interconnected._
 - **Why does `getDb()` connect `getDb` to `autoSyncScheduler.js`, `backend/server.js`, `operaciones.js`, `dgehmService.js`, `paymentNotifier.js`, `bancosIntegrityService.js`, `rhPlanillaService.js`, `bancos.js`, `businessGrowthAgyService.js`, `escapeHtml`, `telegramAuditorService.js`, `cheques.js`, `telegramSecurity.test.js`, `telegram.js`, `migrate-bancos.js`, `sync-dgehm-direct.js`, `cierreContable.js`, `db.js`, `consultaPedidos.js`, `config.js`, `cierreContableService.js`, `webExplorer.js`, `solarEnergyService.js`, `conceptos.js`, `energyLatamService.js`, `ref_express`, `securityAndFixesP0P1.test.js`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `handleSmartNaturalLanguageQuery()` (e.g. with `telegramBotService.js` and `noReplyKeyboardFn()`) actually correct?**
   _`handleSmartNaturalLanguageQuery()` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **Should `lazyPages.js` be split into smaller, more focused modules?**

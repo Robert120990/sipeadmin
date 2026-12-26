@@ -114,9 +114,9 @@
     "semantic_hash": ""
   },
   "backend/routes/conciliacion.js": {
-    "mtime": 1797894551.5672686,
-    "seen": 1797894750.396572,
-    "ast_hash": "c134edbeb685a98bdb4dca158cde4af3",
+    "mtime": 1798307756.3400388,
+    "seen": 1798307947.7906601,
+    "ast_hash": "8789c4410fe4f47394a2cd480e7b85f6",
     "semantic_hash": ""
   },
   "backend/routes/config.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1798221721.980578,
-    "seen": 1798221954.497067,
-    "ast_hash": "9fa1639bfc549b0921cbdfd9f8d0bc97",
+    "mtime": 1798221955.3002017,
+    "seen": 1798305839.6210918,
+    "ast_hash": "49611ec3b7c116494a341af5ee2fc782",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -678,9 +678,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConciliacionBancaria.jsx": {
-    "mtime": 1797894552.1523426,
-    "seen": 1797894750.396572,
-    "ast_hash": "bf118b8897ae8e95afb90e5c03828522",
+    "mtime": 1798307838.1360288,
+    "seen": 1798307947.7906601,
+    "ast_hash": "54a4caf372818b2558135503bc8521ca",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionContabilidad.jsx": {
@@ -942,9 +942,9 @@
     "semantic_hash": ""
   },
   "frontend/src/services/api.js": {
-    "mtime": 1795228755.281536,
-    "seen": 1795228834.9154415,
-    "ast_hash": "ce9f140cc1b610a9f884b5896d262788",
+    "mtime": 1798307838.026118,
+    "seen": 1798307947.7906601,
+    "ast_hash": "8c5aba669f19c719338106f349934365",
     "semantic_hash": ""
   },
   "frontend/src/services/socket.js": {
@@ -1410,9 +1410,9 @@
     "semantic_hash": ""
   },
   "frontend/src/utils/ticketDiagnostics.js": {
-    "mtime": 1792453338.7795992,
-    "seen": 1792453416.2329328,
-    "ast_hash": "c552205cc0482c456442c6fdc32fcfb8",
+    "mtime": 1798307808.3910472,
+    "seen": 1798307947.7906601,
+    "ast_hash": "9eb81804f49ccc3259e8aab39da01e60",
     "semantic_hash": ""
   },
   "frontend/src/utils/ticketImageCompressor.js": {
@@ -1860,9 +1860,9 @@
     "semantic_hash": ""
   },
   "backend/services/bankStatementParserService.js": {
-    "mtime": 1797893465.7498252,
-    "seen": 1797893610.248637,
-    "ast_hash": "875c31a66d9d5b274aeeee45173cd87d",
+    "mtime": 1798307906.9000711,
+    "seen": 1798307947.7906601,
+    "ast_hash": "beb51aaea5699969c26d6f5822fdab72",
     "semantic_hash": ""
   },
   "backend/test/admTicketsValidation.test.js": {
@@ -2238,9 +2238,9 @@
     "semantic_hash": ""
   },
   "backend/test/bancosAuditAndDaniaTickets.test.js": {
-    "mtime": 1796834404.6864803,
-    "seen": 1796834465.7492821,
-    "ast_hash": "0d31276973a8331ccac9b9d30b67968e",
+    "mtime": 1798307866.6852336,
+    "seen": 1798307947.7906601,
+    "ast_hash": "328cf2059b43a33a3b4e9fb63ea3ecfb",
     "semantic_hash": ""
   },
   "backend/test/systemHardeningAudit.test.js": {
@@ -2490,9 +2490,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/AssignMovementModal.jsx": {
-    "mtime": 1797894551.863497,
-    "seen": 1797894750.396572,
-    "ast_hash": "90472e0903d0a7aadaa32247d821804d",
+    "mtime": 1798305728.285604,
+    "seen": 1798305839.6210918,
+    "ast_hash": "b2253767ebfddfdef0e900edf553e179",
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/ConciliacionSecondaryTabs.jsx": {
