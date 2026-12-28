@@ -2829,8 +2829,50 @@ function runDeterministicMatchingAndEnrichment({
         autoConciliable: false,
         diferenciaMonto: 0,
         candidatosMatch: [],
-        candidatosTotal: 0
+        candidatosTotal: 0,
+        alertaConciliadoSimilar: null
     }));
+
+    const findSimilarConciliated = (st) => {
+        const candidates = conciliadosExistentes.filter((c) => {
+            const cKey = `${c.origen_tipo || 'MOV'}_${c.id}`;
+            if (usedConciliatedKeys.has(cKey)) return false;
+            if (getPendingDir(c) !== st.txDir) return false;
+            if (Math.abs(getPendingMonto(c) - st.txMonto) >= 0.01) return false;
+            const cDoc = normDoc(c.documento);
+            if (st.txDoc && cDoc && cDoc === st.txDoc) return false;
+            const cAplYmd = getDateFieldYMD(c.fecha_aplicado);
+            const cFechaYmd = getPendingDateYMD(c);
+            const diffApl = cAplYmd ? daysDiff(cAplYmd, st.tx.fecha_ymd) : 999;
+            const diffFecha = cFechaYmd ? daysDiff(cFechaYmd, st.tx.fecha_ymd) : 999;
+            return diffApl <= 1 || diffFecha <= 1;
+        });
+        if (candidates.length === 0) return null;
+        candidates.sort((a, b) => {
+            const aExactApl = getDateFieldYMD(a.fecha_aplicado) === st.tx.fecha_ymd ? 0 : 1;
+            const bExactApl = getDateFieldYMD(b.fecha_aplicado) === st.tx.fecha_ymd ? 0 : 1;
+            if (aExactApl !== bExactApl) return aExactApl - bExactApl;
+            const aDiff = Math.min(
+                daysDiff(getDateFieldYMD(a.fecha_aplicado), st.tx.fecha_ymd),
+                daysDiff(getPendingDateYMD(a), st.tx.fecha_ymd)
+            );
+            const bDiff = Math.min(
+                daysDiff(getDateFieldYMD(b.fecha_aplicado), st.tx.fecha_ymd),
+                daysDiff(getPendingDateYMD(b), st.tx.fecha_ymd)
+            );
+            return aDiff - bDiff || Number(b.id || 0) - Number(a.id || 0);
+        });
+        const best = candidates[0];
+        return {
+            id: best.id,
+            origen_tipo: best.origen_tipo,
+            documento: best.documento,
+            concepto: best.concepto,
+            monto: getPendingMonto(best),
+            fecha: parseBankDate(best.fecha)?.display || '',
+            fecha_aplicado: parseBankDate(best.fecha_aplicado)?.display || ''
+        };
+    };
 
     // Paso 0: Verificar si ya existe conciliado (anti-duplicado por re-importación con consumo 1:1)
     for (const st of matchStates) {
@@ -2894,11 +2936,13 @@ function runDeterministicMatchingAndEnrichment({
         }
     }
 
-    // Paso 2: Exacto por fecha cercana (±2 días) y monto único + misma dirección
+    // Paso 2: Exacto por fecha cercana (±2 días) y monto ÚNICO en todos los pendientes + misma dirección
     // Blindaje:
-    // - No auto-conciliar si existe otro pendiente del mismo monto dentro de la ventana bancaria de compensación (±7 días, ej. fines de semana/feriados)
-    // - No auto-conciliar un pendiente fechado DESPUÉS del extracto si existe otro pendiente más antiguo del mismo monto
-    // - Ordenar por mejor ajuste de fecha para que un extracto descendente no robe un pendiente a una fila con fecha más cercana
+    // - Si existen >= 2 pendientes con el mismo monto y dirección (sin importar distancia de días), NO elegir uno automáticamente:
+    //   dejar pasar al Paso 4 (COINCIDENCIAS_MULTIPLES) para selección y confirmación explícita del usuario.
+    // - Si ya existe otro registro conciliado del mismo monto en la misma fecha (±1d), degradar a SUGERIDO_MONTO_UNICO (auto_conciliable = false)
+    //   y adjuntar alerta_conciliado_similar para evitar conciliar la transacción equivocada.
+    // - Ordenar por mejor ajuste de fecha para que un extracto descendente no robe un pendiente a una fila con fecha más cercana.
     const step2Candidates = [];
     for (let sIdx = 0; sIdx < matchStates.length; sIdx++) {
         const st = matchStates[sIdx];
@@ -2908,21 +2952,18 @@ function runDeterministicMatchingAndEnrichment({
             getPendingDir(p) === st.txDir &&
             Math.abs(getPendingMonto(p) - st.txMonto) < 0.01
         );
-        const byDateAmt = availableSameAmt.filter(p => daysDiff(getPendingDateYMD(p), st.tx.fecha_ymd) <= 2);
-        const byTransitWindow = availableSameAmt.filter(p => daysDiff(getPendingDateYMD(p), st.tx.fecha_ymd) <= 7);
-        if (byDateAmt.length === 1 && byTransitWindow.length === 1) {
-            const cand = byDateAmt[0];
-            const candYmd = getPendingDateYMD(cand);
+        if (availableSameAmt.length !== 1) continue;
+        const cand = availableSameAmt[0];
+        const candYmd = getPendingDateYMD(cand);
+        const diff = daysDiff(candYmd, st.tx.fecha_ymd);
+        if (diff <= 2) {
             const isFuturePending = Boolean(st.tx.fecha_ymd && candYmd && candYmd > st.tx.fecha_ymd);
-            if (isFuturePending && availableSameAmt.length > 1) {
-                continue;
-            }
             step2Candidates.push({
                 sIdx,
                 st,
                 cand,
                 pKey: `${cand.origen_tipo}_${cand.id}`,
-                diff: daysDiff(candYmd, st.tx.fecha_ymd),
+                diff,
                 onOrBefore: isFuturePending ? 1 : 0
             });
         }
@@ -2937,9 +2978,14 @@ function runDeterministicMatchingAndEnrichment({
             other.diff === item.diff &&
             other.onOrBefore === item.onOrBefore
         );
+        const similarConc = findSimilarConciliated(item.st);
+        if (similarConc) {
+            item.st.alertaConciliadoSimilar = similarConc;
+        }
+        const downgradeToSuggested = tiedCompetitor || Boolean(similarConc);
         item.st.match = item.cand;
-        item.st.matchType = tiedCompetitor ? 'SUGERIDO_MONTO_UNICO' : 'EXACTO_FECHA_MONTO_UNICO';
-        item.st.autoConciliable = !tiedCompetitor;
+        item.st.matchType = downgradeToSuggested ? 'SUGERIDO_MONTO_UNICO' : 'EXACTO_FECHA_MONTO_UNICO';
+        item.st.autoConciliable = !downgradeToSuggested;
         usedPendingKeys.add(item.pKey);
     }
 
@@ -2969,6 +3015,10 @@ function runDeterministicMatchingAndEnrichment({
     step3Candidates.sort((a, b) => a.diff - b.diff || a.onOrBefore - b.onOrBefore || a.sIdx - b.sIdx);
     for (const item of step3Candidates) {
         if (item.st.matchType !== 'NINGUNO' || usedPendingKeys.has(item.pKey)) continue;
+        const similarConc = findSimilarConciliated(item.st);
+        if (similarConc) {
+            item.st.alertaConciliadoSimilar = similarConc;
+        }
         item.st.match = item.cand;
         item.st.matchType = 'SUGERIDO_MONTO_UNICO';
         item.st.autoConciliable = false;
@@ -2994,6 +3044,10 @@ function runDeterministicMatchingAndEnrichment({
                     en_ventana_fecha: diff <= 7
                 };
             });
+            const similarConc = findSimilarConciliated(st);
+            if (similarConc) {
+                st.alertaConciliadoSimilar = similarConc;
+            }
         }
     }
 
@@ -3010,8 +3064,17 @@ function runDeterministicMatchingAndEnrichment({
         }
     }
 
+    // Paso 5b: Para filas sin cruce (NINGUNO), alertar si ya existe otro movimiento conciliado similar en ±1d
+    for (const st of matchStates) {
+        if (st.matchType !== 'NINGUNO' || st.alertaConciliadoSimilar) continue;
+        const similarConc = findSimilarConciliated(st);
+        if (similarConc) {
+            st.alertaConciliadoSimilar = similarConc;
+        }
+    }
+
     const matchedList = matchStates.map((st) => {
-        const { tx, match, matchType, autoConciliable, diferenciaMonto, candidatosMatch, candidatosTotal } = st;
+        const { tx, match, matchType, autoConciliable, diferenciaMonto, candidatosMatch, candidatosTotal, alertaConciliadoSimilar } = st;
         const conceptoSugerido = CONCEPTOS_SUGERIDOS.find(cs =>
             tx.descripcion.includes(cs) ||
             (match && match.concepto && String(match.concepto).toUpperCase().includes(cs))
@@ -3028,7 +3091,8 @@ function runDeterministicMatchingAndEnrichment({
             es_duplicado_probable: matchType === 'YA_CONCILIADO',
             diferencia_monto: diferenciaMonto,
             candidatos_match: candidatosMatch,
-            candidatos_total: candidatosTotal
+            candidatos_total: candidatosTotal,
+            alerta_conciliado_similar: alertaConciliadoSimilar || null
         };
     });
 
@@ -3109,6 +3173,7 @@ function runDeterministicMatchingAndEnrichment({
             exactos_auto: enriched.filter(t => t.auto_conciliable).length,
             sugeridos_revision: enriched.filter(t => t.match && !t.auto_conciliable && !t.es_duplicado_probable && t.matchType !== 'ALERTA_DIFERENCIA_MONTO').length,
             coincidencias_multiples: enriched.filter(t => t.matchType === 'COINCIDENCIAS_MULTIPLES').length,
+            requieren_confirmacion: enriched.filter(t => !t.es_duplicado_probable && (t.matchType === 'COINCIDENCIAS_MULTIPLES' || (t.match && !t.auto_conciliable && t.matchType !== 'ALERTA_DIFERENCIA_MONTO') || (!t.match && Boolean(t.alerta_conciliado_similar)))).length,
             alertas_diferencia: enriched.filter(t => t.matchType === 'ALERTA_DIFERENCIA_MONTO').length,
             duplicados_probables: enriched.filter(t => t.es_duplicado_probable).length,
             nuevos_sin_cruce: enriched.filter(t => !t.match && t.matchType !== 'COINCIDENCIAS_MULTIPLES').length,

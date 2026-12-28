@@ -1131,7 +1131,7 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
         assert.equal(resWeekend.transacciones[0].match, null);
         assert.deepEqual(resWeekend.transacciones[0].candidatos_match.map(c => c.id), [802, 801]);
 
-        // 1b) Un pendiente viejo de hace 3 meses no bloquea el match exacto de uno reciente único en ventana ±7d
+        // 1b) Con >= 2 pendientes del mismo monto (aunque uno sea antiguo), NO auto-elige ninguno: exige selección manual
         const resOldVsFresh = parseAndMatchBankStatement({
             rawData: '24/12/2026\t55002\tREMESA SERSAPROSA\t600.00',
             bancoFormato: 'AUTO',
@@ -1141,8 +1141,27 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
             ],
             conciliadosExistentes: []
         });
-        assert.equal(resOldVsFresh.transacciones[0].matchType, 'EXACTO_FECHA_MONTO_UNICO');
-        assert.equal(resOldVsFresh.transacciones[0].match?.id, 804);
+        assert.equal(resOldVsFresh.transacciones[0].matchType, 'COINCIDENCIAS_MULTIPLES');
+        assert.equal(resOldVsFresh.transacciones[0].match, null);
+        assert.equal(resOldVsFresh.transacciones[0].auto_conciliable, false);
+        assert.deepEqual(resOldVsFresh.transacciones[0].candidatos_match.map(c => c.id), [804, 803]);
+
+        // 1d) Escenario real cuenta 529 (captura 28/12): #0231979020 ($60) ya conciliado el 24/12 + #0231966361 ($60) aún pendiente -> alerta y bloquea auto-conciliación
+        const resSimilarConc = parseAndMatchBankStatement({
+            rawData: '24/12/2026\t43332799\tREMESA CUENTA CORRIENTE SERSAPROSA\t60.00',
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 1725707, origen_tipo: 'MOV', documento: '0231966361', concepto: 'OTRAS REMESAS', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-24' }
+            ],
+            conciliadosExistentes: [
+                { id: 1725649, origen_tipo: 'MOV', documento: '0231979020', concepto: 'CARROS A ESCALA', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-23', fecha_aplicado: '2026-12-24' }
+            ]
+        });
+        assert.equal(resSimilarConc.transacciones[0].matchType, 'SUGERIDO_MONTO_UNICO');
+        assert.equal(resSimilarConc.transacciones[0].auto_conciliable, false);
+        assert.equal(resSimilarConc.transacciones[0].match?.id, 1725707);
+        assert.equal(resSimilarConc.transacciones[0].alerta_conciliado_similar?.id, 1725649);
+        assert.equal(resSimilarConc.resumen_extracto.requieren_confirmacion, 1);
 
         // 1c) Pendiente fechado DESPUÉS del banco no se auto-concilia si existe uno más antiguo del mismo monto
         const resFutureGuard = parseAndMatchBankStatement({
@@ -1281,12 +1300,67 @@ describe('Auditoría Exhaustiva Bancos y Tickets de Dania (ADM-0026 / ADM-0027 /
         assert.equal(dupMasivo.status, 400);
         assert.ok(Array.isArray(dupMasivo.body.errors) && dupMasivo.body.errors.some(e => /repetido|1-a-1/i.test(e)));
 
-        // 6) Contratos frontend: linkablePendientes excluye post-corte y api/ticketDiagnostics ignoran ERR_CANCELED sin falsear 500
+        // 5b) NINGUNO con conciliado similar (0 pendientes $60, #0231979020 ya conciliado el 24/12) -> alerta posible duplicado y cuentan en requieren_confirmacion
+        const resNoneWithSimilar = parseAndMatchBankStatement({
+            rawData: '24/12/2026\t43332799\tREMESA CUENTA CORRIENTE SERSAPROSA\t60.00',
+            bancoFormato: 'AUTO',
+            pendientes: [],
+            conciliadosExistentes: [
+                { id: 1725649, origen_tipo: 'MOV', documento: '0231979020', concepto: 'CARROS A ESCALA', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-23', fecha_aplicado: '2026-12-24' }
+            ]
+        });
+        assert.equal(resNoneWithSimilar.transacciones[0].matchType, 'NINGUNO');
+        assert.equal(resNoneWithSimilar.transacciones[0].alerta_conciliado_similar?.id, 1725649);
+        assert.equal(resNoneWithSimilar.resumen_extracto.requieren_confirmacion, 1);
+
+        // 5c) COINCIDENCIAS_MULTIPLES + conciliado similar en misma fecha
+        const resMultiWithSimilar = parseAndMatchBankStatement({
+            rawData: '24/12/2026\t43332799\tREMESA CUENTA CORRIENTE SERSAPROSA\t60.00',
+            bancoFormato: 'AUTO',
+            pendientes: [
+                { id: 1725707, origen_tipo: 'MOV', documento: '0231966361', concepto: 'OTRAS REMESAS', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-24' },
+                { id: 1725800, origen_tipo: 'MOV', documento: '0231966362', concepto: 'OTRAS REMESAS 2', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-23' }
+            ],
+            conciliadosExistentes: [
+                { id: 1725649, origen_tipo: 'MOV', documento: '0231979020', concepto: 'CARROS A ESCALA', monto: 60, cargo: 0, abono: 60, fecha: '2026-12-23', fecha_aplicado: '2026-12-24' }
+            ]
+        });
+        assert.equal(resMultiWithSimilar.transacciones[0].matchType, 'COINCIDENCIAS_MULTIPLES');
+        assert.equal(resMultiWithSimilar.transacciones[0].alerta_conciliado_similar?.id, 1725649);
+        assert.equal(resMultiWithSimilar.resumen_extracto.requieren_confirmacion, 1);
+
+        // 5d) Consumo 1:1 en usedConciliatedKeys: conciliado consumido por fila YA_CONCILIADO NO dispara alerta falsa en 2da fila sin doc
+        const resOneToOneConsumed = parseAndMatchBankStatement({
+            rawData: [
+                '20/11/2026\t\tCOMISION SIN DOC 1\t-10.00',
+                '20/11/2026\t\tCOMISION SIN DOC 2\t-10.00'
+            ].join('\n'),
+            bancoFormato: 'AUTO',
+            pendientes: [],
+            conciliadosExistentes: [
+                { id: 601, origen_tipo: 'MOV', documento: '', concepto: 'COMISION YA CONCILIADA', monto: 10, cargo: 10, abono: 0, fecha: '2026-11-18', fecha_aplicado: '2026-11-20' }
+            ]
+        });
+        assert.equal(resOneToOneConsumed.transacciones[0].matchType, 'YA_CONCILIADO');
+        assert.equal(resOneToOneConsumed.transacciones[1].matchType, 'NINGUNO');
+        assert.equal(resOneToOneConsumed.transacciones[1].alerta_conciliado_similar, null);
+
+        // 6) Contratos frontend: linkablePendientes excluye post-corte/conciliados, helper unificado y confirmaciones
         const concilCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/pages/ConciliacionBancaria.jsx'), 'utf8');
+        const assignModalCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/components/conciliacion/AssignMovementModal.jsx'), 'utf8');
         const apiCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/services/api.js'), 'utf8');
         const diagCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/utils/ticketDiagnostics.js'), 'utf8');
         assert.ok(concilCode.includes('linkablePendientes'), 'Debe unificar pendientes vinculables excluyendo post-corte');
-        assert.ok(concilCode.includes('Sugerido (verificar fecha)'), 'Debe distinguir visualmente SUGERIDO_MONTO_UNICO');
+        assert.ok(concilCode.includes('blockedKeys'), 'linkablePendientes debe excluir candidatos ya conciliados en sesión o en libros');
+        assert.ok(concilCode.includes('isRowPendingConfirmation'), 'Debe unificar conteo y renderizado de filas pendientes de confirmar');
+        assert.ok(concilCode.includes('PENDIENTE DE CONFIRMAR (Posible duplicado)'), 'Debe alertar filas NINGUNO con posible duplicado conciliado');
+        assert.ok(concilCode.includes('PENDIENTE DE CONFIRMAR'), 'Debe mostrar badge inequívoco PENDIENTE DE CONFIRMAR');
+        assert.ok(concilCode.includes('pendiente(s) de confirmar'), 'Debe mostrar banner superior de acción requerida');
+        assert.ok(concilCode.includes('alerta_conciliado_similar'), 'Debe mostrar alerta cuando ya existe otro conciliado similar');
+        assert.ok(concilCode.includes('Confirmas que la transacción correcta a conciliar'), 'handleConciliarSingleMatch debe pedir confirmación para sugerencias o alertas');
+        assert.ok(concilCode.includes('remainingPending'), 'Debe mantener el modal abierto cuando quedan filas pendientes de confirmar');
+        assert.ok(assignModalCode.includes('alerta_conciliado_similar'), 'AssignMovementModal debe mostrar alerta de conciliado similar');
+        assert.doesNotMatch(concilCode, /gridTemplateColumns/, 'ConciliacionBancaria no debe usar gridTemplateColumns inline');
         assert.ok(apiCode.includes('ERR_CANCELED') && apiCode.includes('axios.isCancel'), 'api.js debe ignorar cancelaciones de AbortController');
         assert.ok(diagCode.includes('ERR_CANCELED') && !diagCode.includes('l.status || 500'), 'ticketDiagnostics.js no debe convertir status 0/cancelado en HTTP 500');
     });

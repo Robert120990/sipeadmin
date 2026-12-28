@@ -141,6 +141,19 @@ export default function AssignMovementModal({
                         <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
                             Descripción Extracto: <span style={{ color: 'var(--text)', fontWeight: '500' }}>{assignTargetRow.descripcion}</span>
                         </div>
+                        {assignTargetRow.alerta_conciliado_similar && (
+                            <div style={{
+                                fontSize: '0.74rem',
+                                color: '#fca5a5',
+                                background: 'rgba(239, 68, 68, 0.12)',
+                                border: '1px solid rgba(239, 68, 68, 0.38)',
+                                borderRadius: '4px',
+                                padding: '0.35rem 0.55rem',
+                                lineHeight: 1.35
+                            }}>
+                                ⚠ Ya existe otro {assignTargetRow.tipo} de ${formatMoney(assignTargetRow.alerta_conciliado_similar.monto)} conciliado el {assignTargetRow.alerta_conciliado_similar.fecha_aplicado || assignTargetRow.alerta_conciliado_similar.fecha} (#{assignTargetRow.alerta_conciliado_similar.documento || assignTargetRow.alerta_conciliado_similar.id} · {String(assignTargetRow.alerta_conciliado_similar.concepto || '').slice(0, 42)}). Verifique antes de crear o conciliar.
+                            </div>
+                        )}
                     </div>
                 )}
 
