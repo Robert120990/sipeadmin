@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1798221955.3002017,
-    "seen": 1798305839.6210918,
-    "ast_hash": "49611ec3b7c116494a341af5ee2fc782",
+    "mtime": 1798308008.2984967,
+    "seen": 1798469714.5454636,
+    "ast_hash": "93e6786a5f36382a6335dbd430c3da9a",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -678,9 +678,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConciliacionBancaria.jsx": {
-    "mtime": 1798307838.1360288,
-    "seen": 1798307947.7906601,
-    "ast_hash": "54a4caf372818b2558135503bc8521ca",
+    "mtime": 1798469897.1475656,
+    "seen": 1798469993.6616442,
+    "ast_hash": "30e3adb143f1c3b1771aac5604322190",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionContabilidad.jsx": {
@@ -1860,9 +1860,9 @@
     "semantic_hash": ""
   },
   "backend/services/bankStatementParserService.js": {
-    "mtime": 1798307906.9000711,
-    "seen": 1798307947.7906601,
-    "ast_hash": "beb51aaea5699969c26d6f5822fdab72",
+    "mtime": 1798469896.4943998,
+    "seen": 1798469993.6603148,
+    "ast_hash": "de2e49daff55aa3895298f6f3b9d6f63",
     "semantic_hash": ""
   },
   "backend/test/admTicketsValidation.test.js": {
@@ -2238,9 +2238,9 @@
     "semantic_hash": ""
   },
   "backend/test/bancosAuditAndDaniaTickets.test.js": {
-    "mtime": 1798307866.6852336,
-    "seen": 1798307947.7906601,
-    "ast_hash": "328cf2059b43a33a3b4e9fb63ea3ecfb",
+    "mtime": 1798469915.324704,
+    "seen": 1798469993.6603148,
+    "ast_hash": "df4813229fa9935cefe86376c5a1d0cb",
     "semantic_hash": ""
   },
   "backend/test/systemHardeningAudit.test.js": {
@@ -2490,9 +2490,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/AssignMovementModal.jsx": {
-    "mtime": 1798305728.285604,
-    "seen": 1798305839.6210918,
-    "ast_hash": "b2253767ebfddfdef0e900edf553e179",
+    "mtime": 1798469897.8294005,
+    "seen": 1798469993.6616442,
+    "ast_hash": "acb7947011980778bfe6fbfdf51814f2",
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/ConciliacionSecondaryTabs.jsx": {
