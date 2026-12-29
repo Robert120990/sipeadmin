@@ -6,7 +6,7 @@ import {
     AlertCircle, ArrowRightLeft, Sparkles, Filter, X, ShieldAlert,
     Calendar, Building2, Landmark, Check, Clock, Plus, Link2, Printer,
     Lock, Unlock, History, AlertTriangle, ShieldCheck,
-    Paperclip, Sliders, Trash2, FileText, Layers, Unlink, Undo2, BookOpen, BookCheck
+    Paperclip, Sliders, Trash2, FileText, Layers, Unlink, Undo2, BookOpen, BookCheck, Database
 } from 'lucide-react';
 import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
@@ -25,6 +25,7 @@ import AssignMovementModal from '../components/conciliacion/AssignMovementModal'
 import PeriodosAuditoriaModal from '../components/conciliacion/PeriodosAuditoriaModal';
 import ReglasClasificacionModal from '../components/conciliacion/ReglasClasificacionModal';
 import CruceAgrupadoModal from '../components/conciliacion/CruceAgrupadoModal';
+import SyncRrsMovementsModal from '../components/conciliacion/SyncRrsMovementsModal';
 import ConciliacionSecondaryTabs from '../components/conciliacion/ConciliacionSecondaryTabs';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
 import {
@@ -383,6 +384,7 @@ export default function ConciliacionBancaria() {
     const [showReglasModal, setShowReglasModal] = useState(false);
     const [showCatalogoConceptos, setShowCatalogoConceptos] = useState(false);
     const [showCierreContable, setShowCierreContable] = useState(false);
+    const [showSyncRrsModal, setShowSyncRrsModal] = useState(false);
     const [quickTransferModal, setQuickTransferModal] = useState(null);
 
     // R4.2: Reglas de Autoclasificación
@@ -3621,6 +3623,17 @@ export default function ConciliacionBancaria() {
                     >
                         <ArrowRightLeft size={15} /> Transferencia Interna
                     </button>
+                    {permFlags.can_manage_conciliacion && (
+                        <button
+                            type="button"
+                            onClick={() => setShowSyncRrsModal(true)}
+                            className="btn-secondary"
+                            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', height: '36px', fontSize: '0.825rem' }}
+                            title="Buscar e importar movimientos bancarios faltantes desde la base de datos RRS"
+                        >
+                            <Database size={15} /> Sincronizar RRS
+                        </button>
+                    )}
                     <button
                         onClick={() => setShowImportModal(true)}
                         className="btn-primary"
@@ -6510,6 +6523,15 @@ export default function ConciliacionBancaria() {
                 initialFechaDesde={desde}
                 initialFechaHasta={hasta}
                 onContabilizado={() => fetchData({ preserveSelection: true })}
+            />
+
+            <SyncRrsMovementsModal
+                open={showSyncRrsModal}
+                onClose={() => setShowSyncRrsModal(false)}
+                currentCuenta={currentCuenta}
+                defaultDesde={desde}
+                defaultHasta={hasta}
+                onSynced={() => fetchData({ preserveSelection: true })}
             />
         </div>
     );

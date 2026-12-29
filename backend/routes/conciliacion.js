@@ -55,6 +55,7 @@ const reglasRoutes = require('./conciliacion/conciliacionReglasRoutes');
 const crucesRoutes = require('./conciliacion/conciliacionCrucesRoutes');
 const transferenciasRoutes = require('./conciliacion/conciliacionTransferenciasRoutes');
 const controlPagosRoutes = require('./conciliacion/conciliacionControlPagosRoutes');
+const rrsSyncRoutes = require('./conciliacion/conciliacionRrsSyncRoutes');
 
 // ── 1. Catálogos para la pantalla ─────────────────────────────────────────────
 router.get('/catalogos', authenticateToken, requirePermission(conciliacionViewPerms), async (req, res) => {
@@ -2368,5 +2369,6 @@ router.use(periodosRoutes);
 router.use(reglasRoutes);
 router.use(crucesRoutes);
 router.use(transferenciasRoutes);
+router.use(rrsSyncRoutes);
 
 module.exports = router;
