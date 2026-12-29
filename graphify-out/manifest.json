@@ -414,15 +414,15 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1798578406.1002712,
-    "seen": 1798578443.2200017,
-    "ast_hash": "018cb55fb645c8bd1f2ae03e3438f59f",
+    "mtime": 1798578832.438502,
+    "seen": 1798580345.5013149,
+    "ast_hash": "3a68fee7ecd0b3e258de819d968e541f",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
-    "mtime": 1796944907.135715,
-    "seen": 1796944973.3557527,
-    "ast_hash": "b878c004079a5e28accc1fd5cb898fd0",
+    "mtime": 1798580271.9769728,
+    "seen": 1798580345.5013149,
+    "ast_hash": "fd0398ea8fe847d77bf2ac6ae4a3e0e8",
     "semantic_hash": ""
   },
   "frontend/scripts/generate-icons.cjs": {
@@ -474,9 +474,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/NotificationBell.jsx": {
-    "mtime": 1795666857.4212844,
-    "seen": 1795698614.210545,
-    "ast_hash": "98c62683e33089f9d416b9294c5aac99",
+    "mtime": 1798580291.581002,
+    "seen": 1798580345.5013149,
+    "ast_hash": "ef85a0cdd2a4a53de1b82c320f5ffc31",
     "semantic_hash": ""
   },
   "frontend/src/components/ReportPreviewModal.jsx": {
@@ -540,9 +540,9 @@
     "semantic_hash": ""
   },
   "frontend/src/context/NotificationContext.jsx": {
-    "mtime": 1796789559.6803055,
-    "seen": 1796789782.1875355,
-    "ast_hash": "721469a7384f23da53d7a3d213b71806",
+    "mtime": 1798580291.4484327,
+    "seen": 1798580345.5013149,
+    "ast_hash": "c5a81bcee3d8488bd7ee4f93d83e9d39",
     "semantic_hash": ""
   },
   "frontend/src/data/dgehm_estaciones.json": {
@@ -2856,9 +2856,9 @@
     "semantic_hash": ""
   },
   "backend/test/emailModule.test.js": {
-    "mtime": 1798578694.3580182,
-    "seen": 1798578746.1513155,
-    "ast_hash": "b1680c2ad0c7193e521b9d1d6b5db2b4",
+    "mtime": 1798580297.647002,
+    "seen": 1798580345.500317,
+    "ast_hash": "e51fbe9c63b57a35de28aa0cbe993587",
     "semantic_hash": ""
   },
   "backend/test/rrsMovementsSync.test.js": {
@@ -2898,9 +2898,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailPushWatcher.jsx": {
-    "mtime": 1798578400.1014454,
-    "seen": 1798578443.2200017,
-    "ast_hash": "4da865446c693db36102eef9500918cb",
+    "mtime": 1798580272.1075606,
+    "seen": 1798580345.5013149,
+    "ast_hash": "7bedf42d5a33ec4d24177127d8970853",
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailRecipientsInput.jsx": {
@@ -2910,9 +2910,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailSettingsPanel.jsx": {
-    "mtime": 1798578694.2213588,
-    "seen": 1798578746.1513155,
-    "ast_hash": "fba6a401f614f11267f9b9436b3b2e6e",
+    "mtime": 1798580290.884924,
+    "seen": 1798580345.5013149,
+    "ast_hash": "0556c547243a7383fd421a2f79a0face",
     "semantic_hash": ""
   },
   "frontend/src/components/email/RichEmailEditor.jsx": {
@@ -2922,9 +2922,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/CorreoCorporativo.jsx": {
-    "mtime": 1798578400.1075974,
-    "seen": 1798578443.2214177,
-    "ast_hash": "afa55d503220e464c298ee112e14574c",
+    "mtime": 1798580290.3150773,
+    "seen": 1798580345.5013149,
+    "ast_hash": "1dcf4bc5ad950b289ed4f27735ea95fa",
     "semantic_hash": ""
   },
   "frontend/src/utils/emailAttachmentPreviewUtils.js": {
@@ -2940,9 +2940,9 @@
     "semantic_hash": ""
   },
   "frontend/src/utils/emailPushNotifications.js": {
-    "mtime": 1798578400.112238,
-    "seen": 1798578443.2214177,
-    "ast_hash": "ce54d0af6d388b69638a7acc78f30753",
+    "mtime": 1798580271.8500752,
+    "seen": 1798580345.5013149,
+    "ast_hash": "e1665c89349d6d6ef9a29907376bcbbd",
     "semantic_hash": ""
   },
   "frontend/src/utils/emailSettingsUtils.js": {
