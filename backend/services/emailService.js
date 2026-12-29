@@ -59,10 +59,10 @@ const ALLOWED_PUSH_INTERVALS = new Set([0, 0.5, 1, 2, 5, 10]);
 const PRIORITY_CONTACT_DOMAINS = ['sipesv.com', 'andelsa.com.sv', 'somoscmi.com'];
 
 const DEFAULT_EMAIL_GLOBAL_SETTINGS = {
-    defaultImapHost: 'mail.sipesv.com',
+    defaultImapHost: 'box5644.bluehost.com',
     defaultImapPort: 993,
     defaultImapSecure: true,
-    defaultSmtpHost: 'mail.sipesv.com',
+    defaultSmtpHost: 'box5644.bluehost.com',
     defaultSmtpPort: 465,
     defaultSmtpSecure: true,
     maxAttachmentMb: 10,

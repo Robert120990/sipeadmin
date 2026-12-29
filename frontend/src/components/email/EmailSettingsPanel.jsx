@@ -39,18 +39,18 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
     const [syncingContacts, setSyncingContacts] = useState(false);
     const [testResult, setTestResult] = useState(null);
 
-    const [preset, setPreset] = useState('sipe');
+    const [preset, setPreset] = useState('cpanel');
     const [form, setForm] = useState({
         email: '',
         display_name: '',
         auth_username: '',
         reply_to: '',
         password: '',
-        imap_host: 'mail.sipesv.com',
+        imap_host: 'box5644.bluehost.com',
         imap_port: 993,
         imap_secure: true,
         imap_tls_reject_unauthorized: true,
-        smtp_host: 'mail.sipesv.com',
+        smtp_host: 'box5644.bluehost.com',
         smtp_port: 465,
         smtp_secure: true,
         smtp_tls_reject_unauthorized: true,
@@ -74,10 +74,10 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
     const [contacts, setContacts] = useState([]);
     const [newContact, setNewContact] = useState({ name: '', email: '', category: 'SIPE', notes: '' });
     const [globalForm, setGlobalForm] = useState({
-        defaultImapHost: 'mail.sipesv.com',
+        defaultImapHost: 'box5644.bluehost.com',
         defaultImapPort: 993,
         defaultImapSecure: true,
-        defaultSmtpHost: 'mail.sipesv.com',
+        defaultSmtpHost: 'box5644.bluehost.com',
         defaultSmtpPort: 465,
         defaultSmtpSecure: true,
         maxAttachmentMb: 10,
@@ -97,11 +97,11 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
             auth_username: config.auth_username || '',
             reply_to: config.reply_to || '',
             password: '',
-            imap_host: config.imap_host || 'mail.sipesv.com',
+            imap_host: config.imap_host || 'box5644.bluehost.com',
             imap_port: Number(config.imap_port || 993),
             imap_secure: config.imap_secure !== false,
             imap_tls_reject_unauthorized: config.imap_tls_reject_unauthorized !== false,
-            smtp_host: config.smtp_host || 'mail.sipesv.com',
+            smtp_host: config.smtp_host || 'box5644.bluehost.com',
             smtp_port: Number(config.smtp_port || 465),
             smtp_secure: config.smtp_secure !== false,
             smtp_tls_reject_unauthorized: config.smtp_tls_reject_unauthorized !== false,
@@ -127,10 +127,10 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
         setContacts(Array.isArray(config.contacts) ? config.contacts : []);
         if (config.globalSettings) {
             setGlobalForm({
-                defaultImapHost: config.globalSettings.defaultImapHost || 'mail.sipesv.com',
+                defaultImapHost: config.globalSettings.defaultImapHost || 'box5644.bluehost.com',
                 defaultImapPort: Number(config.globalSettings.defaultImapPort || 993),
                 defaultImapSecure: config.globalSettings.defaultImapSecure !== false,
-                defaultSmtpHost: config.globalSettings.defaultSmtpHost || 'mail.sipesv.com',
+                defaultSmtpHost: config.globalSettings.defaultSmtpHost || 'box5644.bluehost.com',
                 defaultSmtpPort: Number(config.globalSettings.defaultSmtpPort || 465),
                 defaultSmtpSecure: config.globalSettings.defaultSmtpSecure !== false,
                 maxAttachmentMb: Number(config.globalSettings.maxAttachmentMb || 10),
@@ -363,8 +363,8 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                             <input type="number" value={form.imap_port} onChange={(e) => setForm({ ...form, imap_port: Number(e.target.value) })} style={{ ...inputStyle, maxWidth: '130px' }} />
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', justifyContent: 'center' }}>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={form.imap_secure} onChange={(e) => setForm({ ...form, imap_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL/TLS IMAP</label>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={form.imap_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, imap_tls_reject_unauthorized: e.target.checked })} style={{ width: '16px', height: '16px' }} /> Validar cert. TLS</label>
+                            <label style={checkLabelStyle}><input type="checkbox" checked={form.imap_secure} onChange={(e) => setForm({ ...form, imap_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL / TLS</label>
+                            <label style={checkLabelStyle}><input type="checkbox" checked={!form.imap_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, imap_tls_reject_unauthorized: !e.target.checked })} style={{ width: '16px', height: '16px' }} /> Permitir certificado TLS autofirmado</label>
                         </div>
 
                         <div>
@@ -376,8 +376,8 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                             <input type="number" value={form.smtp_port} onChange={(e) => setForm({ ...form, smtp_port: Number(e.target.value) })} style={{ ...inputStyle, maxWidth: '130px' }} />
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', justifyContent: 'center' }}>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={form.smtp_secure} onChange={(e) => setForm({ ...form, smtp_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL/TLS SMTP</label>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={form.smtp_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, smtp_tls_reject_unauthorized: e.target.checked })} style={{ width: '16px', height: '16px' }} /> Validar cert. TLS</label>
+                            <label style={checkLabelStyle}><input type="checkbox" checked={form.smtp_secure} onChange={(e) => setForm({ ...form, smtp_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL / TLS</label>
+                            <label style={checkLabelStyle}><input type="checkbox" checked={!form.smtp_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, smtp_tls_reject_unauthorized: !e.target.checked })} style={{ width: '16px', height: '16px' }} /> Permitir certificado TLS autofirmado</label>
                         </div>
                     </div>
 

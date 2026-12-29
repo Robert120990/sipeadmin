@@ -53,6 +53,15 @@ const requestJson = (url, options = {}) => new Promise((resolve, reject) => {
     req.end();
 });
 
+test('emailService: valores predefinidos usan box5644.bluehost.com con IMAP 993 y SMTP 465 SSL/TLS', () => {
+    assert.equal(emailService.DEFAULT_EMAIL_GLOBAL_SETTINGS.defaultImapHost, 'box5644.bluehost.com');
+    assert.equal(emailService.DEFAULT_EMAIL_GLOBAL_SETTINGS.defaultImapPort, 993);
+    assert.equal(emailService.DEFAULT_EMAIL_GLOBAL_SETTINGS.defaultImapSecure, true);
+    assert.equal(emailService.DEFAULT_EMAIL_GLOBAL_SETTINGS.defaultSmtpHost, 'box5644.bluehost.com');
+    assert.equal(emailService.DEFAULT_EMAIL_GLOBAL_SETTINGS.defaultSmtpPort, 465);
+    assert.equal(emailService.DEFAULT_EMAIL_GLOBAL_SETTINGS.defaultSmtpSecure, true);
+});
+
 test('emailService: cifrado AES-256-GCM con secretCrypto es reversible e idempotente', () => {
     const plain = 'ClaveSmtpSuperSegura#2026!';
     const enc = emailService.encryptPassword(plain);

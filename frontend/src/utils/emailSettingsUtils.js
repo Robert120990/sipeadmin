@@ -1,17 +1,7 @@
 export const MAIL_PRESETS = [
     {
-        id: 'sipe',
-        label: 'SIPE / cPanel',
-        imap_host: 'mail.sipesv.com',
-        imap_port: 993,
-        imap_secure: true,
-        smtp_host: 'mail.sipesv.com',
-        smtp_port: 465,
-        smtp_secure: true
-    },
-    {
         id: 'cpanel',
-        label: 'Bluehost / cPanel',
+        label: 'SIPE / Bluehost (cPanel)',
         imap_host: 'box5644.bluehost.com',
         imap_port: 993,
         imap_secure: true,
