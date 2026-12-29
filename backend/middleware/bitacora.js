@@ -18,7 +18,8 @@ function logAction(db, req, accion, entidad, entidadId, detalles) {
     });
 }
 
-const SENSITIVE_KEY_REGEX = /(pass(word)?|token|secret|api[_-]?key|private[_-]?key|auth(orization)?|credential|pin|cvv)/i;
+const SENSITIVE_KEY_REGEX = /(pass(word)?|token|secret|api[_-]?key|private[_-]?key|auth(orization)?|credential|pin|cvv|contentbase64)/i;
+const TRUNCATED_LARGE_KEY_REGEX = /^(signature_html|bodyhtml|html|text|body|prompt)$/i;
 
 function sanitizeData(data, depth = 0) {
     if (!data || depth > 5) return data;
@@ -32,6 +33,8 @@ function sanitizeData(data, depth = 0) {
     for (const [k, v] of Object.entries(data)) {
         if (SENSITIVE_KEY_REGEX.test(k)) {
             sanitized[k] = '***';
+        } else if (TRUNCATED_LARGE_KEY_REGEX.test(k) && typeof v === 'string' && v.length > 300) {
+            sanitized[k] = `[contenido omitido por privacidad/tamaño · ${v.length} caracteres]`;
         } else if (typeof v === 'string' && v.startsWith('data:') && v.length > 500) {
             sanitized[k] = `[archivo adjunto omitido · ${Math.round(v.length / 1024)} KB]`;
         } else if (v && typeof v === 'object') {

@@ -1,0 +1,916 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    Mail, MailOpen, Send, Inbox, Star, Trash2, RefreshCw, Paperclip, Settings,
+    Sparkles, Search, Reply, ReplyAll, Forward, Plus, Loader2, Download, Eye,
+    Folder, History, CheckCircle2, AlertCircle, X
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import api from '../services/api';
+import { useToast } from '../components/Toast';
+import { useConfirm } from '../components/ConfirmDialog';
+import { getStoredUser } from '../utils/auth';
+import ComposeEmailModal from '../components/email/ComposeEmailModal';
+import EmailSettingsPanel from '../components/email/EmailSettingsPanel';
+import EmailAttachmentPreviewModal from '../components/email/EmailAttachmentPreviewModal';
+import {
+    escapeHtml,
+    MAX_EMAIL_ATTACHMENTS,
+    MAX_EMAIL_TOTAL_BYTES,
+    plainTextToHtml,
+    sanitizeEmailHtmlWithDomPurify
+} from '../utils/emailHtmlUtils';
+import {
+    formatBytes,
+    formatMessageListSummary,
+    isOutgoingMailbox,
+    resolveInlineCidImages,
+    resolveReplyRecipients
+} from '../utils/emailSettingsUtils';
+import {
+    fetchEmailAttachmentBytes,
+    triggerBrowserDownload,
+    uint8ArrayToBase64
+} from '../utils/emailAttachmentPreviewUtils';
+
+const formatShortDate = (iso) => {
+    if (!iso) return '';
+    try {
+        const d = new Date(iso);
+        const now = new Date();
+        const sameDay = d.toDateString() === now.toDateString();
+        return sameDay
+            ? d.toLocaleTimeString('es-SV', { hour: '2-digit', minute: '2-digit' })
+            : d.toLocaleDateString('es-SV', { day: '2-digit', month: '2-digit', year: '2-digit' });
+    } catch { return ''; }
+};
+
+export default function CorreoCorporativo() {
+    const navigate = useNavigate();
+    const { addToast } = useToast();
+    const { confirm } = useConfirm();
+    const user = useMemo(() => getStoredUser(), []);
+    const isAdmin = Number(user?.role_id) === 1 || /^(admin|administrator|administrador|super\s*admin)/i.test(String(user?.role || user?.role_name || ''));
+    const userPerms = useMemo(() => (Array.isArray(user?.permissions) ? user.permissions : []), [user]);
+    const hasCorreoRoute = userPerms.includes('/dashboard/correo');
+    const canCreateEmail = isAdmin || hasCorreoRoute || userPerms.includes('create_email');
+    const canEditEmail = isAdmin || hasCorreoRoute || userPerms.includes('edit_email') || userPerms.includes('create_email');
+    const canDeleteEmail = isAdmin || hasCorreoRoute || userPerms.includes('delete_email') || userPerms.includes('edit_email');
+
+    const [viewMode, setViewMode] = useState('mailbox'); // mailbox | history | settings
+    const [config, setConfig] = useState(null);
+    const [loadingConfig, setLoadingConfig] = useState(true);
+
+    const [mailboxes, setMailboxes] = useState([]);
+    const [activeFolder, setActiveFolder] = useState('INBOX');
+    const [messages, setMessages] = useState([]);
+    const [totalMessages, setTotalMessages] = useState(0);
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingMessages, setLoadingMessages] = useState(false);
+
+    const [searchInput, setSearchInput] = useState('');
+    const [searchQuery, setSearchQuery] = useState('');
+    const [unreadOnly, setUnreadOnly] = useState(false);
+    const [flaggedOnly, setFlaggedOnly] = useState(false);
+
+    const [selectedUids, setSelectedUids] = useState([]);
+    const [activeUid, setActiveUid] = useState(null);
+    const [activeDetail, setActiveDetail] = useState(null);
+    const [loadingDetail, setLoadingDetail] = useState(false);
+    const [preparingForward, setPreparingForward] = useState(false);
+
+    const listReqSeqRef = useRef(0);
+    const detailReqSeqRef = useRef(0);
+
+    // Copiloto IA en lectura
+    const [aiSummary, setAiSummary] = useState(null);
+    const [aiReplies, setAiReplies] = useState(null);
+    const [aiReadingLoading, setAiReadingLoading] = useState(false);
+
+    // Historial
+    const [historyItems, setHistoryItems] = useState([]);
+    const [historyScope, setHistoryScope] = useState('mine');
+    const [loadingHistory, setLoadingHistory] = useState(false);
+
+    // Modales
+    const [composeOpen, setComposeOpen] = useState(false);
+    const [composeInitial, setComposeInitial] = useState(null);
+    const [previewAttachment, setPreviewAttachment] = useState(null);
+
+    const loadConfig = useCallback(async () => {
+        setLoadingConfig(true);
+        try {
+            const { data } = await api.get('/email/config');
+            setConfig(data);
+            if (!data?.configured) setViewMode(canEditEmail ? 'settings' : 'mailbox');
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'Error al cargar configuración de correo.', 'error');
+        } finally {
+            setLoadingConfig(false);
+        }
+    }, [addToast, canEditEmail]);
+
+    const loadMailboxes = useCallback(async () => {
+        try {
+            const { data } = await api.get('/email/mailboxes');
+            setMailboxes(Array.isArray(data?.mailboxes) ? data.mailboxes : []);
+        } catch {
+            // noop
+        }
+    }, []);
+
+    const adjustMailboxUnseen = useCallback((folderPath, delta) => {
+        if (!folderPath || !delta) return;
+        const targetLower = String(folderPath).toLowerCase();
+        setMailboxes((prev) => prev.map((mb) => (
+            String(mb?.path || '').toLowerCase() === targetLower
+                ? { ...mb, unseen: Math.max(0, Number(mb.unseen || 0) + delta) }
+                : mb
+        )));
+    }, []);
+
+    const loadMessages = useCallback(async ({ folder = activeFolder, offset = 0, append = false, search = searchQuery, unread = unreadOnly, flagged = flaggedOnly } = {}) => {
+        const reqId = ++listReqSeqRef.current;
+        setLoadingMessages(true);
+        try {
+            const limit = Number(config?.preferences?.inboxLimit || 30);
+            const { data } = await api.get('/email/messages', {
+                params: { folder, offset, limit, search: search || undefined, unreadOnly: unread ? 'true' : undefined, flaggedOnly: flagged ? 'true' : undefined }
+            });
+            if (reqId !== listReqSeqRef.current) return;
+            const list = Array.isArray(data?.messages) ? data.messages : [];
+            setMessages((prev) => {
+                if (!append) return list;
+                const seen = new Set(prev.map((m) => m.uid));
+                return [...prev, ...list.filter((m) => !seen.has(m.uid))];
+            });
+            setTotalMessages(Number(data?.total || 0));
+            setHasMore(Boolean(data?.hasMore));
+            if (!append) setSelectedUids([]);
+        } catch (err) {
+            if (reqId === listReqSeqRef.current) {
+                addToast(err?.response?.data?.message || 'Error al consultar bandeja.', 'error');
+            }
+        } finally {
+            if (reqId === listReqSeqRef.current) {
+                setLoadingMessages(false);
+            }
+        }
+    }, [activeFolder, searchQuery, unreadOnly, flaggedOnly, config?.preferences?.inboxLimit, addToast]);
+
+    const loadHistory = useCallback(async (scopeOverride) => {
+        const scope = scopeOverride || historyScope;
+        setLoadingHistory(true);
+        try {
+            const { data } = await api.get('/email/history', {
+                params: { limit: 80, ...(isAdmin ? { scope } : {}) }
+            });
+            setHistoryItems(Array.isArray(data?.history) ? data.history : []);
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'Error al consultar historial.', 'error');
+        } finally {
+            setLoadingHistory(false);
+        }
+    }, [addToast, historyScope, isAdmin]);
+
+    useEffect(() => {
+        loadConfig();
+    }, [loadConfig]);
+
+    useEffect(() => {
+        if (config?.configured) loadMailboxes();
+    }, [config?.configured, loadMailboxes]);
+
+    useEffect(() => {
+        if (config?.configured) {
+            loadMessages({ folder: activeFolder, offset: 0, append: false });
+        }
+    }, [config?.configured, activeFolder, searchQuery, unreadOnly, flaggedOnly, loadMessages]);
+
+    useEffect(() => {
+        if (viewMode === 'history' && config?.configured) loadHistory(historyScope);
+    }, [viewMode, config?.configured, historyScope, loadHistory]);
+
+    useEffect(() => {
+        const mins = Number(config?.preferences?.autoRefreshMinutes || 0);
+        if (viewMode !== 'mailbox' || !config?.configured || mins <= 0) return undefined;
+        const timer = setInterval(() => {
+            loadMailboxes();
+            loadMessages({ folder: activeFolder, offset: 0, append: false });
+        }, mins * 60 * 1000);
+        return () => clearInterval(timer);
+    }, [viewMode, config?.configured, config?.preferences?.autoRefreshMinutes, activeFolder, loadMailboxes, loadMessages]);
+
+    useEffect(() => {
+        const onNewMessages = () => {
+            if (config?.configured) {
+                loadMailboxes();
+                if (viewMode === 'mailbox' && !searchQuery) {
+                    loadMessages({ folder: activeFolder, offset: 0, append: false });
+                }
+            }
+        };
+        window.addEventListener('sipe-email-new-messages', onNewMessages);
+        return () => window.removeEventListener('sipe-email-new-messages', onNewMessages);
+    }, [config?.configured, viewMode, activeFolder, searchQuery, loadMailboxes, loadMessages]);
+
+    const handleOpenMessage = async (msg) => {
+        const reqId = ++detailReqSeqRef.current;
+        const folderAtClick = activeFolder;
+        setActiveUid(msg.uid);
+        setActiveDetail(null);
+        setAiSummary(null);
+        setAiReplies(null);
+        setLoadingDetail(true);
+        try {
+            const { data } = await api.get(`/email/messages/${encodeURIComponent(msg.uid)}`, {
+                params: { folder: folderAtClick }
+            });
+            if (reqId !== detailReqSeqRef.current) return;
+            setActiveDetail(data);
+            const wasUnread = !msg.isSeen;
+            setMessages((prev) => prev.map((m) => (m.uid === msg.uid ? { ...m, isSeen: true } : m)));
+            if (wasUnread) adjustMailboxUnseen(folderAtClick, -1);
+        } catch (err) {
+            if (reqId === detailReqSeqRef.current) {
+                addToast(err?.response?.data?.message || 'No se pudo abrir el correo.', 'error');
+            }
+        } finally {
+            if (reqId === detailReqSeqRef.current) {
+                setLoadingDetail(false);
+            }
+        }
+    };
+
+    const handleToggleFlag = async (msg, flag, nextAdd) => {
+        if (!canEditEmail) return;
+        try {
+            await api.put(`/email/messages/${encodeURIComponent(msg.uid)}/flags`, {
+                folder: activeFolder,
+                flag,
+                add: nextAdd
+            });
+            const prevSeen = Boolean(msg.isSeen);
+            setMessages((prev) => prev.map((m) => {
+                if (m.uid !== msg.uid) return m;
+                return flag === '\\Seen' ? { ...m, isSeen: nextAdd } : { ...m, isFlagged: nextAdd };
+            }));
+            if (flag === '\\Seen' && prevSeen !== nextAdd) {
+                adjustMailboxUnseen(activeFolder, nextAdd ? -1 : 1);
+            }
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudo actualizar el estado.', 'error');
+        }
+    };
+
+    const handleDeleteMessage = async (uid) => {
+        if (!canDeleteEmail) return;
+        if (!await confirm('¿Mover este correo a la papelera?', { variant: 'danger' })) return;
+        const target = messages.find((m) => m.uid === uid);
+        try {
+            await api.delete(`/email/messages/${encodeURIComponent(uid)}`, { params: { folder: activeFolder } });
+            setMessages((prev) => prev.filter((m) => m.uid !== uid));
+            setSelectedUids((prev) => prev.filter((id) => id !== uid));
+            if (target && !target.isSeen) adjustMailboxUnseen(activeFolder, -1);
+            if (activeUid === uid) {
+                detailReqSeqRef.current += 1;
+                setActiveUid(null);
+                setActiveDetail(null);
+            }
+            addToast('Correo eliminado.', 'success');
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'Error al eliminar correo.', 'error');
+        }
+    };
+
+    const handleBulk = async (action) => {
+        if (selectedUids.length === 0) return;
+        if (action === 'delete' && !canDeleteEmail) return;
+        if (action !== 'delete' && !canEditEmail) return;
+        if (action === 'delete' && !await confirm(`¿Eliminar los ${selectedUids.length} correos seleccionados?`, { variant: 'danger' })) return;
+        try {
+            await api.post('/email/messages/bulk', { folder: activeFolder, uids: selectedUids, action });
+            addToast('Acción masiva aplicada.', 'success');
+            loadMailboxes();
+            loadMessages({ folder: activeFolder, offset: 0, append: false });
+            if (action === 'delete' && selectedUids.includes(activeUid)) {
+                detailReqSeqRef.current += 1;
+                setActiveUid(null);
+                setActiveDetail(null);
+            }
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'Error en acción masiva.', 'error');
+        }
+    };
+
+    const buildSafeQuotedHtml = (detail) => {
+        const raw = detail?.html || plainTextToHtml(detail?.text || '');
+        const withCid = resolveInlineCidImages(raw, detail?.attachments || []);
+        return sanitizeEmailHtmlWithDomPurify(withCid);
+    };
+
+    const handleReply = (replyAll = false, prefillText = '') => {
+        if (!activeDetail || !canCreateEmail) return;
+        const recipients = resolveReplyRecipients(activeDetail, { ownEmail: config?.email, replyAll });
+        const subj = activeDetail.subject || '';
+        const reSubj = /^re:\s*/i.test(subj) ? subj : `Re: ${subj}`;
+        const origHtml = buildSafeQuotedHtml(activeDetail);
+        const sigHtml = config?.signature_html || (config?.signature ? plainTextToHtml(`--\n${config.signature}`) : '');
+        const prefillHtml = prefillText ? plainTextToHtml(prefillText) : '<p><br></p>';
+        const quoted = `<br><blockquote style="border-left:2px solid #94a3b8;padding-left:10px;margin:10px 0;color:#64748b;">${origHtml}</blockquote>`;
+        setComposeInitial({
+            modalTitle: replyAll ? 'Responder a todos' : 'Responder correo',
+            to: recipients.to,
+            cc: recipients.cc,
+            subject: reSubj,
+            bodyHtml: `${prefillHtml}${sigHtml ? `<div>${sigHtml}</div>` : ''}${quoted}`
+        });
+        setComposeOpen(true);
+    };
+
+    const handleForward = async () => {
+        if (!activeDetail || !canCreateEmail) return;
+        const detail = activeDetail;
+        const subj = detail.subject || '';
+        const fwdSubj = /^fwd?:\s*/i.test(subj) ? subj : `Fwd: ${subj}`;
+        const origHtml = buildSafeQuotedHtml(detail);
+        const sigHtml = config?.signature_html || (config?.signature ? plainTextToHtml(`--\n${config.signature}`) : '');
+        const header = `<p style="color:#64748b;font-size:12px;">---------- Mensaje reenviado ----------<br>Asunto: ${escapeHtml(subj)}</p>`;
+
+        const maxFiles = Math.min(Number(config?.globalSettings?.maxAttachmentsCount || MAX_EMAIL_ATTACHMENTS), MAX_EMAIL_ATTACHMENTS);
+        const maxTotalBytes = Math.min(Number(config?.globalSettings?.maxAttachmentMb || 10) * 1024 * 1024, MAX_EMAIL_TOTAL_BYTES);
+        const sourceAtts = (Array.isArray(detail.attachments) ? detail.attachments : []).filter((att) => !att.contentId);
+        const forwardedAttachments = [];
+        let skippedCount = 0;
+
+        if (sourceAtts.length > 0) {
+            setPreparingForward(true);
+            try {
+                let totalBytes = 0;
+                for (let i = 0; i < sourceAtts.length; i += 1) {
+                    const att = sourceAtts[i];
+                    if (forwardedAttachments.length >= maxFiles) {
+                        skippedCount += 1;
+                        continue;
+                    }
+                    try {
+                        const fetched = await fetchEmailAttachmentBytes({
+                            folder: activeFolder,
+                            uid: detail.uid,
+                            attachment: att,
+                            attachmentIndex: Number.isInteger(Number(att.index)) ? Number(att.index) : i
+                        });
+                        if (totalBytes + fetched.bytes.byteLength > maxTotalBytes) {
+                            skippedCount += 1;
+                            continue;
+                        }
+                        totalBytes += fetched.bytes.byteLength;
+                        forwardedAttachments.push({
+                            filename: fetched.filename || att.filename,
+                            contentType: fetched.contentType || att.contentType || 'application/octet-stream',
+                            size: fetched.bytes.byteLength,
+                            contentBase64: uint8ArrayToBase64(fetched.bytes)
+                        });
+                    } catch {
+                        skippedCount += 1;
+                    }
+                }
+                if (skippedCount > 0) {
+                    addToast(`Se omitieron ${skippedCount} adjunto(s) por límite de tamaño o cantidad al reenviar.`, 'warning');
+                }
+            } finally {
+                setPreparingForward(false);
+            }
+        }
+
+        setComposeInitial({
+            modalTitle: 'Reenviar correo',
+            to: '',
+            cc: '',
+            subject: fwdSubj,
+            bodyHtml: `<p><br></p>${sigHtml ? `<div>${sigHtml}</div>` : ''}${header}${origHtml}`,
+            attachments: forwardedAttachments
+        });
+        setComposeOpen(true);
+    };
+
+    const handleAiRead = async (mode) => {
+        if (!activeDetail) return;
+        setAiReadingLoading(true);
+        try {
+            const { data } = await api.post('/email/ai/assist', {
+                mode,
+                subject: activeDetail.subject,
+                from: activeDetail.from?.[0]?.address || '',
+                to: (activeDetail.to || []).map((t) => t.address).join(', '),
+                body: activeDetail.html || activeDetail.text || ''
+            });
+            if (mode === 'summarize') setAiSummary(data);
+            else setAiReplies(data?.suggestions || []);
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'Error al consultar Copiloto IA.', 'error');
+        } finally {
+            setAiReadingLoading(false);
+        }
+    };
+
+    const handleDownloadAttachment = async (att, idx) => {
+        try {
+            const data = await fetchEmailAttachmentBytes({
+                folder: activeFolder,
+                uid: activeDetail.uid,
+                attachment: att,
+                attachmentIndex: idx
+            });
+            triggerBrowserDownload(data.bytes, data.filename, data.contentType);
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudo descargar el adjunto.', 'error');
+        }
+    };
+
+    const isOutgoing = isOutgoingMailbox(activeFolder, mailboxes, config?.preferences?.sentFolder);
+    const renderedDetailHtml = useMemo(() => {
+        if (!activeDetail) return '';
+        const raw = activeDetail.html || plainTextToHtml(activeDetail.text || '');
+        const withCid = resolveInlineCidImages(raw, activeDetail.attachments || []);
+        return sanitizeEmailHtmlWithDomPurify(withCid);
+    }, [activeDetail]);
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div className="page-header" style={{ marginBottom: '0.25rem' }}>
+                <div>
+                    <h1 style={{ fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+                        <Mail size={22} /> Mi Correo Corporativo
+                    </h1>
+                    <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.8rem', opacity: 0.75 }}>
+                        {config?.configured
+                            ? `Conectado como ${config.email} · IMAP/SMTP personal con Copiloto IA`
+                            : 'Configura tu buzón personal IMAP/SMTP (independiente del SMTP global de alertas)'}
+                    </p>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+                    {config?.configured && (
+                        <>
+                            {canCreateEmail && (
+                                <button
+                                    type="button"
+                                    className="btn-primary"
+                                    onClick={() => { setComposeInitial(null); setComposeOpen(true); }}
+                                    style={{ height: '36px', padding: '0 1rem', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                                >
+                                    <Plus size={15} /> Redactar
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className={viewMode === 'mailbox' ? 'btn-primary' : 'btn-secondary'}
+                                onClick={() => setViewMode('mailbox')}
+                                style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                            >
+                                <Inbox size={14} /> Bandeja
+                            </button>
+                            <button
+                                type="button"
+                                className={viewMode === 'history' ? 'btn-primary' : 'btn-secondary'}
+                                onClick={() => setViewMode('history')}
+                                style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                            >
+                                <History size={14} /> Enviados
+                            </button>
+                        </>
+                    )}
+                    {canEditEmail && (
+                        <button
+                            type="button"
+                            className={viewMode === 'settings' ? 'btn-primary' : 'btn-secondary'}
+                            onClick={() => setViewMode('settings')}
+                            style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                        >
+                            <Settings size={14} /> Configuración
+                        </button>
+                    )}
+                    {isAdmin && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => navigate('/dashboard/settings/email')}
+                            style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.78rem' }}
+                            title="Ir al SMTP global usado para alertas automáticas"
+                        >
+                            SMTP Alertas
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {loadingConfig && (
+                <div className="card glass" style={{ padding: '2rem', textAlign: 'center' }}>
+                    <Loader2 size={20} className="spin" /> Cargando módulo de correo...
+                </div>
+            )}
+
+            {!loadingConfig && viewMode === 'settings' && canEditEmail && (
+                <div className="card glass" style={{ padding: '1rem 1.25rem' }}>
+                    <EmailSettingsPanel
+                        config={config}
+                        user={user}
+                        onSaved={(savedCfg) => {
+                            setConfig(savedCfg);
+                            if (savedCfg?.configured) setViewMode('mailbox');
+                        }}
+                        onDeleted={() => {
+                            loadConfig();
+                        }}
+                    />
+                </div>
+            )}
+
+            {!loadingConfig && viewMode === 'history' && config?.configured && (
+                <div className="card glass table-responsive" style={{ padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    {isAdmin && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                            <button
+                                type="button"
+                                className={historyScope === 'mine' ? 'btn-primary' : 'btn-secondary'}
+                                onClick={() => setHistoryScope('mine')}
+                                style={{ height: '32px', fontSize: '0.78rem', padding: '0 0.75rem' }}
+                            >
+                                Mis envíos
+                            </button>
+                            <button
+                                type="button"
+                                className={historyScope === 'all' ? 'btn-primary' : 'btn-secondary'}
+                                onClick={() => setHistoryScope('all')}
+                                style={{ height: '32px', fontSize: '0.78rem', padding: '0 0.75rem' }}
+                            >
+                                Todos los usuarios
+                            </button>
+                        </div>
+                    )}
+                    <table style={{ width: '100%', minWidth: '820px', borderCollapse: 'collapse' }}>
+                        <thead>
+                            <tr>
+                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Fecha</th>
+                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Estado</th>
+                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Para</th>
+                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Asunto</th>
+                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Adjuntos</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {loadingHistory && (
+                                <tr><td colSpan={5} style={{ padding: '1.5rem', textAlign: 'center' }}><Loader2 size={16} className="spin" /> Cargando historial...</td></tr>
+                            )}
+                            {!loadingHistory && historyItems.length === 0 && (
+                                <tr><td colSpan={5} style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.82rem', opacity: 0.7 }}>Aún no has enviado correos desde SIPE Admin.</td></tr>
+                            )}
+                            {!loadingHistory && historyItems.map((h) => (
+                                <tr key={h.id} style={{ borderTop: '1px solid var(--border-color, rgba(255,255,255,0.08))' }}>
+                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>{formatShortDate(h.created_at)}</td>
+                                    <td style={{ padding: '0.45rem 0.5rem' }}>
+                                        <span className={`badge ${h.status === 'SENT' ? 'badge-active' : 'badge-inactive'}`} style={{ fontSize: '0.72rem', padding: '0.15rem 0.45rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                                            {h.status === 'SENT' ? <CheckCircle2 size={11} /> : <AlertCircle size={11} />}
+                                            {h.status === 'SENT' ? 'Enviado' : 'Fallido'}
+                                        </span>
+                                    </td>
+                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem' }}>{h.to_emails}</td>
+                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem' }}>
+                                        {h.subject}
+                                        {h.error_message && <div style={{ fontSize: '0.72rem', color: '#f87171' }}>{h.error_message}</div>}
+                                    </td>
+                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.76rem' }}>{Array.isArray(h.attachments_meta) ? h.attachments_meta.length : 0}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+
+            {!loadingConfig && viewMode === 'mailbox' && config?.configured && (
+                <>
+                    <div className="card glass" style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                        <select
+                            value={activeFolder}
+                            onChange={(e) => { setActiveFolder(e.target.value); setActiveUid(null); setActiveDetail(null); }}
+                            style={{ width: 'auto', height: '36px', fontSize: '0.82rem', minWidth: '175px', padding: '0 2.1rem 0 0.55rem', backgroundSize: '1.15rem', backgroundPosition: 'right 0.5rem center' }}
+                            aria-label="Carpeta IMAP"
+                        >
+                            {mailboxes.length === 0 && <option value="INBOX">INBOX</option>}
+                            {mailboxes.map((mb) => (
+                                <option key={mb.path} value={mb.path}>
+                                    {mb.name} {mb.unseen > 0 ? `(${mb.unseen})` : ''}
+                                </option>
+                            ))}
+                        </select>
+
+                        <form
+                            onSubmit={(e) => { e.preventDefault(); setSearchQuery(searchInput.trim()); }}
+                            style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', flex: '1 1 240px', alignItems: 'center' }}
+                        >
+                            <div style={{ position: 'relative', flex: '1 1 180px' }}>
+                                <Search size={14} style={{ position: 'absolute', left: '0.6rem', top: '50%', transform: 'translateY(-50%)', opacity: 0.55 }} />
+                                <input
+                                    type="text"
+                                    value={searchInput}
+                                    onChange={(e) => setSearchInput(e.target.value)}
+                                    placeholder="Buscar por asunto, remitente o contenido..."
+                                    style={{ width: '100%', height: '36px', fontSize: '0.82rem', padding: '0 0.6rem 0 2rem' }}
+                                />
+                            </div>
+                            <button type="submit" className="btn-primary" style={{ height: '36px', padding: '0 1rem', fontSize: '0.8rem' }}>Buscar</button>
+                            {searchQuery && (
+                                <button type="button" className="btn-secondary" onClick={() => { setSearchInput(''); setSearchQuery(''); }} style={{ height: '36px', padding: '0 0.6rem' }} aria-label="Limpiar búsqueda">
+                                    <X size={14} />
+                                </button>
+                            )}
+                        </form>
+
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', cursor: 'pointer', userSelect: 'none' }}>
+                            <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} style={{ width: '16px', height: '16px' }} /> No leídos
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', cursor: 'pointer', userSelect: 'none' }}>
+                            <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} style={{ width: '16px', height: '16px' }} /> Destacados
+                        </label>
+
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => { loadMailboxes(); loadMessages({ folder: activeFolder, offset: 0, append: false }); }}
+                            disabled={loadingMessages}
+                            style={{ height: '36px', padding: '0 0.75rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                        >
+                            <RefreshCw size={14} className={loadingMessages ? 'spin' : ''} /> Actualizar
+                        </button>
+                    </div>
+
+                    {selectedUids.length > 0 && (canEditEmail || canDeleteEmail) && (
+                        <div className="card glass" style={{ padding: '0.5rem 0.85rem', display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+                            <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{selectedUids.length} seleccionado(s):</span>
+                            {canEditEmail && (
+                                <>
+                                    <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_read')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar leído</button>
+                                    <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_unread')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar no leído</button>
+                                    <button type="button" className="btn-secondary" onClick={() => handleBulk('flag')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Destacar</button>
+                                </>
+                            )}
+                            {canDeleteEmail && (
+                                <button type="button" className="btn-danger" onClick={() => handleBulk('delete')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Eliminar</button>
+                            )}
+                        </div>
+                    )}
+
+                    <div className="form-grid form-grid-2" style={{ alignItems: 'start' }}>
+                        <div className="card glass table-responsive" style={{ maxHeight: '68vh', overflowY: 'auto' }}>
+                            <table style={{ width: '100%', minWidth: '420px', borderCollapse: 'collapse' }}>
+                                <thead>
+                                    <tr>
+                                        <th style={{ padding: '0.45rem 0.5rem', width: '32px' }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={messages.length > 0 && selectedUids.length === messages.length}
+                                                onChange={(e) => setSelectedUids(e.target.checked ? messages.map((m) => m.uid) : [])}
+                                                style={{ width: '16px', height: '16px' }}
+                                                aria-label="Seleccionar todos"
+                                            />
+                                        </th>
+                                        <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>
+                                            <Folder size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                                            {activeFolder} ({totalMessages})
+                                        </th>
+                                        <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'right', textTransform: 'uppercase' }}>Fecha</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {loadingMessages && messages.length === 0 && (
+                                        <tr><td colSpan={3} style={{ padding: '2rem', textAlign: 'center' }}><Loader2 size={18} className="spin" /> Cargando correos...</td></tr>
+                                    )}
+                                    {!loadingMessages && messages.length === 0 && (
+                                        <tr><td colSpan={3} style={{ padding: '2rem', textAlign: 'center', fontSize: '0.82rem', opacity: 0.7 }}>No hay correos en esta carpeta con los filtros actuales.</td></tr>
+                                    )}
+                                    {messages.map((msg) => {
+                                        const summary = formatMessageListSummary(msg, { isOutgoing, ownEmail: config?.email });
+                                        const isActive = activeUid === msg.uid;
+                                        return (
+                                            <tr
+                                                key={msg.uid}
+                                                onClick={() => handleOpenMessage(msg)}
+                                                style={{
+                                                    borderTop: '1px solid var(--border-color, rgba(255,255,255,0.08))',
+                                                    cursor: 'pointer',
+                                                    background: isActive ? 'rgba(99, 102, 241, 0.16)' : (!msg.isSeen ? 'rgba(56, 189, 248, 0.06)' : 'transparent'),
+                                                    fontWeight: msg.isSeen ? 400 : 600
+                                                }}
+                                            >
+                                                <td style={{ padding: '0.45rem 0.5rem' }} onClick={(e) => e.stopPropagation()}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selectedUids.includes(msg.uid)}
+                                                        onChange={(e) => setSelectedUids((prev) => (e.target.checked ? [...prev, msg.uid] : prev.filter((id) => id !== msg.uid)))}
+                                                        style={{ width: '16px', height: '16px' }}
+                                                    />
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => { e.stopPropagation(); handleToggleFlag(msg, '\\Flagged', !msg.isFlagged); }}
+                                                            style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: msg.isFlagged ? '#facc15' : 'inherit', opacity: msg.isFlagged ? 1 : 0.35 }}
+                                                            aria-label="Destacar correo"
+                                                        >
+                                                            <Star size={14} fill={msg.isFlagged ? '#facc15' : 'none'} />
+                                                        </button>
+                                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '280px' }}>{summary.primaryLabel}</span>
+                                                        {msg.hasAttachments && <Paperclip size={12} style={{ opacity: 0.7 }} />}
+                                                    </div>
+                                                    <div style={{ fontSize: '0.78rem', opacity: msg.isSeen ? 0.8 : 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '320px' }}>
+                                                        {msg.subject}
+                                                    </div>
+                                                </td>
+                                                <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'right', whiteSpace: 'nowrap', opacity: 0.8 }}>
+                                                    {formatShortDate(msg.date)}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                            {hasMore && (
+                                <div style={{ padding: '0.6rem', textAlign: 'center' }}>
+                                    <button type="button" className="btn-secondary" disabled={loadingMessages} onClick={() => loadMessages({ folder: activeFolder, offset: messages.length, append: true })} style={{ height: '32px', fontSize: '0.78rem', padding: '0 1rem' }}>
+                                        Cargar más correos
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="card glass" style={{ padding: '0.9rem 1rem', minHeight: '360px', maxHeight: '68vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                            {!activeUid && (
+                                <div style={{ margin: 'auto', textAlign: 'center', opacity: 0.6, padding: '2rem' }}>
+                                    <MailOpen size={36} style={{ marginBottom: '0.5rem' }} />
+                                    <p style={{ margin: 0, fontSize: '0.85rem' }}>Selecciona un correo para leerlo o resumirlo con IA.</p>
+                                </div>
+                            )}
+                            {activeUid && loadingDetail && (
+                                <div style={{ margin: 'auto', padding: '2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <Loader2 size={18} className="spin" /> Cargando mensaje...
+                                </div>
+                            )}
+                            {activeUid && !loadingDetail && activeDetail && (
+                                <>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center', borderBottom: '1px solid var(--border-color, rgba(255,255,255,0.1))', paddingBottom: '0.55rem' }}>
+                                        {canCreateEmail && (
+                                            <>
+                                                <button type="button" className="btn-secondary" onClick={() => handleReply(false)} style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}><Reply size={13} /> Responder</button>
+                                                <button type="button" className="btn-secondary" onClick={() => handleReply(true)} style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}><ReplyAll size={13} /> Todos</button>
+                                                <button type="button" className="btn-secondary" onClick={handleForward} disabled={preparingForward} style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                                                    {preparingForward ? <Loader2 size={13} className="spin" /> : <Forward size={13} />} Reenviar
+                                                </button>
+                                            </>
+                                        )}
+                                        {canEditEmail && (() => {
+                                            const listMsg = messages.find((m) => m.uid === activeDetail.uid);
+                                            const currentlySeen = listMsg ? Boolean(listMsg.isSeen) : true;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    className="btn-secondary"
+                                                    onClick={() => handleToggleFlag(listMsg || { uid: activeDetail.uid, isSeen: currentlySeen }, '\\Seen', !currentlySeen)}
+                                                    style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                                >
+                                                    {currentlySeen ? <Mail size={13} /> : <MailOpen size={13} />}
+                                                    {currentlySeen ? 'Marcar no leído' : 'Marcar leído'}
+                                                </button>
+                                            );
+                                        })()}
+                                        <button type="button" className="btn-secondary" onClick={() => handleAiRead('summarize')} disabled={aiReadingLoading} style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}><Sparkles size={13} /> Resumir IA</button>
+                                        {canCreateEmail && (
+                                            <button type="button" className="btn-secondary" onClick={() => handleAiRead('reply_suggestions')} disabled={aiReadingLoading} style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}><Send size={13} /> Sugerir respuestas</button>
+                                        )}
+                                        {canDeleteEmail && (
+                                            <button type="button" className="btn-danger" onClick={() => handleDeleteMessage(activeDetail.uid)} style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', marginLeft: 'auto' }}><Trash2 size={13} /></button>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <h2 style={{ margin: '0 0 0.3rem 0', fontSize: '1.05rem' }}>{activeDetail.subject}</h2>
+                                        <div style={{ fontSize: '0.78rem', opacity: 0.85 }}>
+                                            <div><strong>De:</strong> {(activeDetail.from || []).map((f) => `${f.name || ''} <${f.address}>`).join(', ')}</div>
+                                            <div><strong>Para:</strong> {(activeDetail.to || []).map((t) => t.address).join(', ')}</div>
+                                            {(activeDetail.cc || []).length > 0 && <div><strong>CC:</strong> {activeDetail.cc.map((c) => c.address).join(', ')}</div>}
+                                            <div><strong>Fecha:</strong> {new Date(activeDetail.date).toLocaleString('es-SV')}</div>
+                                        </div>
+                                    </div>
+
+                                    {aiReadingLoading && (
+                                        <div className="card glass" style={{ padding: '0.6rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                            <Loader2 size={14} className="spin" /> Analizando correo con IA...
+                                        </div>
+                                    )}
+
+                                    {aiSummary && (
+                                        <div className="card glass" style={{ padding: '0.7rem 0.85rem', border: '1px solid rgba(99,102,241,0.35)', fontSize: '0.8rem' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                                                <strong><Sparkles size={13} style={{ verticalAlign: 'middle' }} /> Resumen Ejecutivo IA</strong>
+                                                <span className="badge" style={{ fontSize: '0.68rem', textTransform: 'uppercase' }}>Urgencia: {aiSummary.urgency}</span>
+                                            </div>
+                                            <p style={{ margin: '0 0 0.35rem 0' }}>{aiSummary.summary}</p>
+                                            {aiSummary.keyPoints?.length > 0 && (
+                                                <ul style={{ margin: '0.25rem 0', paddingLeft: '1.2rem' }}>
+                                                    {aiSummary.keyPoints.map((pt, i) => <li key={i}>{pt}</li>)}
+                                                </ul>
+                                            )}
+                                            {aiSummary.actionItems?.length > 0 && (
+                                                <div style={{ marginTop: '0.3rem' }}>
+                                                    <strong>Acciones sugeridas:</strong> {aiSummary.actionItems.join(' · ')}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {aiReplies && aiReplies.length > 0 && (
+                                        <div className="card glass" style={{ padding: '0.65rem 0.8rem', border: '1px solid rgba(34,197,94,0.3)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                            <strong style={{ fontSize: '0.78rem' }}>Respuestas sugeridas por IA (clic para redactar):</strong>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                                {aiReplies.map((s, idx) => (
+                                                    <button
+                                                        key={idx}
+                                                        type="button"
+                                                        className="btn-secondary"
+                                                        onClick={() => handleReply(false, s.bodyText)}
+                                                        style={{ fontSize: '0.76rem', padding: '0.35rem 0.65rem', textAlign: 'left' }}
+                                                    >
+                                                        {s.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {Array.isArray(activeDetail.attachments) && activeDetail.attachments.length > 0 && (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                                            {activeDetail.attachments.map((att, idx) => (
+                                                <div
+                                                    key={`${att.filename}-${idx}`}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '0.35rem',
+                                                        padding: '0.25rem 0.5rem',
+                                                        borderRadius: '6px',
+                                                        fontSize: '0.75rem',
+                                                        border: '1px solid var(--border-color, rgba(255,255,255,0.14))'
+                                                    }}
+                                                >
+                                                    <Paperclip size={12} />
+                                                    <span>{att.filename} ({formatBytes(att.size)})</span>
+                                                    <button type="button" onClick={() => setPreviewAttachment({ att, idx })} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }} title="Vista previa"><Eye size={13} /></button>
+                                                    <button type="button" onClick={() => handleDownloadAttachment(att, idx)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }} title="Descargar"><Download size={13} /></button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <div
+                                        className="email-reading-body"
+                                        style={{
+                                            background: '#ffffff',
+                                            color: '#1e293b',
+                                            padding: '0.85rem',
+                                            borderRadius: '8px',
+                                            overflowX: 'auto',
+                                            fontSize: '0.85rem',
+                                            lineHeight: 1.5
+                                        }}
+                                        dangerouslySetInnerHTML={{ __html: renderedDetailHtml }}
+                                    />
+                                </>
+                            )}
+                        </div>
+                    </div>
+                </>
+            )}
+
+            <ComposeEmailModal
+                open={composeOpen}
+                onClose={() => setComposeOpen(false)}
+                config={config}
+                user={user}
+                initialData={composeInitial}
+                onSent={() => {
+                    if (viewMode === 'history') loadHistory();
+                    else if (isOutgoing) loadMessages({ folder: activeFolder, offset: 0, append: false });
+                }}
+            />
+
+            <EmailAttachmentPreviewModal
+                open={Boolean(previewAttachment)}
+                onClose={() => setPreviewAttachment(null)}
+                folder={activeFolder}
+                uid={activeDetail?.uid}
+                attachment={previewAttachment?.att}
+                attachmentIndex={previewAttachment?.idx || 0}
+            />
+        </div>
+    );
+}

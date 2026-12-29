@@ -59,7 +59,8 @@ import {
     ConfiguracionAgentesIA,
     ControlNAS,
     CentroTutoriales,
-    ExploradorWeb
+    ExploradorWeb,
+    CorreoCorporativo
 } from '../pages/lazyPages';
 
 const ADMIN_ROLE_NAMES = new Set([
@@ -99,6 +100,14 @@ export function hasRoutePermission(user, path) {
         return true;
     }
     if (path === '/dashboard/configuracion/agentes-ia' && (perms.includes('manage_telegram') || perms.includes('view_direccion_estrategica'))) {
+        return true;
+    }
+    if (path === '/dashboard/correo' && (
+        perms.includes('view_email') ||
+        perms.includes('create_email') ||
+        perms.includes('edit_email') ||
+        perms.includes('delete_email')
+    )) {
         return true;
     }
     if (path === '/dashboard/users' && perms.includes('manage_users')) {
@@ -197,6 +206,7 @@ export const DASHBOARD_ROUTES = [
     defineRoute('', () => <Dashboard />, { requiresPermission: false }),
     defineRoute('tutoriales', () => <CentroTutoriales />, { requiresPermission: false }),
     defineRoute('explorador-web', () => <ExploradorWeb />, { requiresPermission: false }),
+    defineRoute('correo', () => <CorreoCorporativo />),
     defineRoute('users', () => <Users />),
     defineRoute('carriers', () => <Carriers />),
     defineRoute('tankers', () => <Tankers />),

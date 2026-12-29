@@ -586,6 +586,12 @@ const initDB = async () => {
                 ['view_direccion_estrategica', 'Acceso transversal a Dirección Estratégica'],
                 ['view_rrhh_planillas', 'Consultar y exportar planillas de RRHH'],
                 ['pay_rrhh_planillas', 'Autorizar y registrar pagos de planillas de RRHH'],
+                ['/dashboard/correo', 'Acceso a Mi Correo Corporativo (IMAP/SMTP)'],
+                ['view_email', 'Consultar bandeja y correos propios'],
+                ['create_email', 'Redactar y enviar correos propios'],
+                ['edit_email', 'Configurar cuenta propia y actualizar banderas de correo'],
+                ['delete_email', 'Eliminar correos propios'],
+                ['manage_email_global', 'Administrar políticas globales de correo corporativo'],
                 ['view_github_changes', 'Ver cambios y commits de GitHub']
             ];
 
@@ -1938,6 +1944,12 @@ const initDB = async () => {
                 ['view_bancos', 'Consultar bancos y movimientos bancarios'],
                 ['view_conciliacion_bancaria', 'Consultar conciliaciones bancarias'],
                 ['view_dashboard', 'Consultar panel principal operativo'],
+                ['/dashboard/correo', 'Acceso a Mi Correo Corporativo (IMAP/SMTP)'],
+                ['view_email', 'Consultar bandeja y correos propios'],
+                ['create_email', 'Redactar y enviar correos propios'],
+                ['edit_email', 'Configurar cuenta propia y actualizar banderas de correo'],
+                ['delete_email', 'Eliminar correos propios'],
+                ['manage_email_global', 'Administrar políticas globales de correo corporativo'],
                 ['view_github_changes', 'Ver cambios y commits de GitHub']
             ];
             for (const [pName, pDesc] of canonicalPermissions) {
@@ -2448,6 +2460,98 @@ const initDB = async () => {
             }
         } catch (bancosMigErr) {
             console.error('Migration bancos integrity schema:', bancosMigErr.message);
+        }
+
+        // Migración idempotente: Correo Corporativo por usuario (IMAP/SMTP) y políticas globales
+        // NOTA: Mantiene email_configs (SMTP global de alertas) 100% intacto.
+        try {
+            await pool.query(`
+                CREATE TABLE IF NOT EXISTS user_email_accounts (
+                    id VARCHAR(36) PRIMARY KEY,
+                    userId INT NOT NULL UNIQUE,
+                    email VARCHAR(150) NOT NULL UNIQUE,
+                    display_name VARCHAR(150) NULL,
+                    auth_username VARCHAR(150) NULL,
+                    reply_to VARCHAR(150) NULL,
+                    password TEXT NOT NULL,
+                    imap_host VARCHAR(150) NOT NULL,
+                    imap_port INT NOT NULL DEFAULT 993,
+                    imap_secure TINYINT(1) NOT NULL DEFAULT 1,
+                    imap_tls_reject_unauthorized TINYINT(1) NOT NULL DEFAULT 1,
+                    smtp_host VARCHAR(150) NOT NULL,
+                    smtp_port INT NOT NULL DEFAULT 465,
+                    smtp_secure TINYINT(1) NOT NULL DEFAULT 1,
+                    smtp_tls_reject_unauthorized TINYINT(1) NOT NULL DEFAULT 1,
+                    default_to VARCHAR(500) NULL,
+                    default_cc VARCHAR(500) NULL,
+                    default_bcc VARCHAR(500) NULL,
+                    signature TEXT NULL,
+                    signature_html LONGTEXT NULL,
+                    preferences_json LONGTEXT NULL,
+                    templates_json LONGTEXT NULL,
+                    contacts_json LONGTEXT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    CONSTRAINT fk_user_email_accounts_user FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
+                    INDEX idx_uea_email (email)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            `);
+
+            await pool.query(`
+                CREATE TABLE IF NOT EXISTS email_send_history (
+                    id VARCHAR(36) PRIMARY KEY,
+                    userId INT NULL,
+                    username VARCHAR(120) NULL,
+                    from_email VARCHAR(150) NULL,
+                    to_emails TEXT NULL,
+                    cc_emails TEXT NULL,
+                    subject VARCHAR(255) NULL,
+                    entity_type VARCHAR(60) NULL,
+                    entity_id VARCHAR(100) NULL,
+                    attachments_meta LONGTEXT NULL,
+                    message_id VARCHAR(255) NULL,
+                    status ENUM('SENT','FAILED') NOT NULL DEFAULT 'SENT',
+                    error_message TEXT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_esh_user_created (userId, created_at),
+                    INDEX idx_esh_status_created (status, created_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            `);
+
+            await pool.query(`
+                CREATE TABLE IF NOT EXISTS system_config (
+                    config_key VARCHAR(100) PRIMARY KEY,
+                    config_value LONGTEXT NULL,
+                    updated_by VARCHAR(100) NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            `);
+
+            const emailPerms = [
+                ['/dashboard/correo', 'Acceso a Mi Correo Corporativo (IMAP/SMTP)'],
+                ['view_email', 'Consultar bandeja y correos propios'],
+                ['create_email', 'Redactar y enviar correos propios'],
+                ['edit_email', 'Configurar cuenta propia y actualizar banderas de correo'],
+                ['delete_email', 'Eliminar correos propios'],
+                ['manage_email_global', 'Administrar políticas globales de correo corporativo']
+            ];
+            for (const [ePermName, ePermDesc] of emailPerms) {
+                await pool.query('INSERT IGNORE INTO permissions (name, description) VALUES (?, ?)', [ePermName, ePermDesc]);
+            }
+            const [adminRolesEmail] = await pool.query(
+                "SELECT id FROM roles WHERE LOWER(name) IN ('admin', 'administrator', 'administrador', 'super admin', 'superadmin', 'super administrador') OR id = 1"
+            );
+            const [emailPermRows] = await pool.query(
+                'SELECT id FROM permissions WHERE name IN (?)',
+                [emailPerms.map(p => p[0])]
+            );
+            for (const r of adminRolesEmail) {
+                for (const ep of emailPermRows) {
+                    await pool.query('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [r.id, ep.id]);
+                }
+            }
+        } catch (emailMigErr) {
+            console.error('Migration user_email_accounts / email_send_history / system_config:', emailMigErr.message);
         }
 
         const migResult = await runMigrations(pool);

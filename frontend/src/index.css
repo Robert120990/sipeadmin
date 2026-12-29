@@ -2896,4 +2896,26 @@ td {
   }
 }
 
+/* Correo Corporativo */
+.email-editor-surface:empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted, #94a3b8);
+  pointer-events: none;
+}
+
+.email-reading-body img {
+  max-width: 100%;
+  height: auto;
+}
+
+.email-reading-body table {
+  max-width: 100%;
+  border-collapse: collapse;
+}
+
+.email-reading-body a {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
 

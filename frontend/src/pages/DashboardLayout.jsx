@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, ChevronDown, ChevronRight, ChevronLeft, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen, PanelLeftOpen, Globe } from 'lucide-react';
+import { LogOut, ChevronDown, ChevronRight, ChevronLeft, FileText, UserCircle, LayoutDashboard, X, Sun, Moon, Menu as MenuIcon, Home, MoreHorizontal, Palette, GitCommit, Search, Ticket, BookOpen, PanelLeftOpen, Globe, Mail } from 'lucide-react';
 import { useTheme } from '../components/ThemeProvider';
 import { useViewport } from '../hooks/useViewport';
 import NotificationBell from '../components/NotificationBell';
@@ -13,8 +13,9 @@ import ColorIcon from '../components/ColorIcon';
 import WorkspaceTabsBar from '../components/workspace/WorkspaceTabsBar';
 import WorkspaceTabViewport from '../components/workspace/WorkspaceTabViewport';
 import SidebarCollapsedFlyout from '../components/workspace/SidebarCollapsedFlyout';
+import EmailPushWatcher from '../components/email/EmailPushWatcher';
 import { useWorkspaceTabShortcuts } from '../hooks/useWorkspaceTabShortcuts';
-import { tutorialesNavItem, exploradorWebNavItem, catalogItems, bancosMenu, bancosReportes, finanzasMenu, rrhhMenu, operacionesMenu, consultasItemsRoot, consultasEstaciones, consultasOtras, securityItems, configuracionMenu, estrategiaMenu } from '../config/navigation';
+import { miCorreoNavItem, tutorialesNavItem, exploradorWebNavItem, catalogItems, bancosMenu, bancosReportes, finanzasMenu, rrhhMenu, operacionesMenu, consultasItemsRoot, consultasEstaciones, consultasOtras, securityItems, configuracionMenu, estrategiaMenu } from '../config/navigation';
 
 import {
     LEGACY_ROUTE_REDIRECTS,
@@ -123,6 +124,7 @@ export default function DashboardLayout() {
 
     const allNavItems = useMemo(() => ([
         { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+        miCorreoNavItem,
         tutorialesNavItem,
         exploradorWebNavItem,
         ...estrategiaMenu,
@@ -824,7 +826,7 @@ export default function DashboardLayout() {
 
     const commandPaletteItems = useMemo(() => {
         const groups = [
-            { category: 'General', items: [{ name: 'Dashboard Principal', path: '/dashboard', icon: LayoutDashboard }, tutorialesNavItem, exploradorWebNavItem] },
+            { category: 'General', items: [{ name: 'Dashboard Principal', path: '/dashboard', icon: LayoutDashboard }, ...(hasPermission(miCorreoNavItem.path) ? [miCorreoNavItem] : []), tutorialesNavItem, exploradorWebNavItem] },
             { category: 'Dirección Estratégica', items: filteredEstrategia },
             { category: 'Catálogos', items: filteredCatalogs },
             { category: 'Operaciones', items: filteredOperaciones },
@@ -1066,7 +1068,9 @@ export default function DashboardLayout() {
             };
             const TutorialesIcon = tutorialesNavItem.icon || BookOpen;
             const ExploradorIcon = exploradorWebNavItem.icon || Globe;
+            const CorreoIcon = miCorreoNavItem.icon || Mail;
             const isDashboardActive = activeTabPath === '/dashboard';
+            const isCorreoActive = activeTabPath === miCorreoNavItem.path;
             const isTutorialesActive = activeTabPath === tutorialesNavItem.path;
             const isExploradorActive = activeTabPath === exploradorWebNavItem.path;
 
@@ -1085,6 +1089,17 @@ export default function DashboardLayout() {
                         <ColorIcon icon="fluent-color:home-24" size={20} />
                         <span className="sidebar-rail-label">Inicio</span>
                     </button>
+                    {hasPermission(miCorreoNavItem.path) && (
+                        <button
+                            type="button"
+                            onClick={() => { closeFlyoutNow(); openTab(miCorreoNavItem); }}
+                            className={`sidebar-rail-item ${isCorreoActive ? 'active' : ''}`}
+                            title={miCorreoNavItem.name}
+                        >
+                            <CorreoIcon size={20} />
+                            <span className="sidebar-rail-label">Correo</span>
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={() => { closeFlyoutNow(); openTab(tutorialesNavItem); }}
@@ -1139,6 +1154,7 @@ export default function DashboardLayout() {
         return (
             <nav className={navClassName} style={variant === 'drawer' ? undefined : { flex: 1, overflowY: 'auto' }}>
                 {renderNavItem({ name: 'Dashboard', path: '/dashboard', icon: (p) => <ColorIcon icon="fluent-color:home-24" size={p.size || 20} /> })}
+                {hasPermission(miCorreoNavItem.path) && renderNavItem(miCorreoNavItem)}
                 {renderNavItem(tutorialesNavItem)}
                 {renderNavItem(exploradorWebNavItem)}
 
@@ -1715,6 +1731,12 @@ export default function DashboardLayout() {
                                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{user.role_id === 1 ? 'Administrador' : 'Usuario'}</div>
                             </div>
                         </div>
+                        {hasPermission(miCorreoNavItem.path) && (
+                            <button className="sheet-item" onClick={() => { closeMore(); openTab(miCorreoNavItem); }}>
+                                <Mail size={18} />
+                                Mi Correo Corporativo
+                            </button>
+                        )}
                         <button className="sheet-item" onClick={() => { closeMore(); openTab(tutorialesNavItem); }}>
                             <BookOpen size={18} />
                             Centro de Tutoriales
@@ -1776,6 +1798,11 @@ export default function DashboardLayout() {
     return (
         <>
             {isMobile ? mobileShell : desktopShell}
+            <EmailPushWatcher
+                user={user}
+                enabled={hasPermission('/dashboard/correo')}
+                onOpenEmail={() => openTab(miCorreoNavItem)}
+            />
             <CommandPalette
                 isOpen={isCommandPaletteOpen}
                 onClose={() => setIsCommandPaletteOpen(false)}

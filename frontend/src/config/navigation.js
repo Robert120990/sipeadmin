@@ -14,8 +14,16 @@ export const exploradorWebNavItem = {
     keywords: ['web', 'explorador', 'navegador', 'browser', 'pagina', 'paginas', 'externa', 'externas', 'url', 'portal', 'bancos', 'internet', 'sitio', 'chrome', 'iframe']
 };
 
+export const miCorreoNavItem = {
+    name: 'Mi Correo',
+    path: '/dashboard/correo',
+    icon: createColorIcon('flat-color-icons:feedback'),
+    keywords: ['correo', 'email', 'mail', 'bandeja', 'inbox', 'imap', 'smtp', 'mensajes', 'redactar', 'firma', 'contactos']
+};
+
 export const mainNavItems = [
     { name: 'Dashboard', path: '/dashboard', icon: createColorIcon('fluent-color:home-24') },
+    miCorreoNavItem,
     tutorialesNavItem,
     exploradorWebNavItem,
 ];
@@ -192,6 +200,11 @@ export const specialActionPermissions = [
     { name: 'Gestionar Consultas en Asesor Financiero IA', path: 'manage_finanzas_asesor', icon: createColorIcon('flat-color-icons:idea') },
     { name: 'Consultar Todos los Tickets de Soporte', path: 'view_support_tickets', icon: createColorIcon('flat-color-icons:online-support') },
     { name: 'Consultar Historial de Cambios GitHub', path: 'view_github_changes', icon: createColorIcon('flat-color-icons:workflow') },
+    { name: 'Consultar Mi Correo Corporativo (IMAP/SMTP)', path: 'view_email', icon: createColorIcon('flat-color-icons:feedback') },
+    { name: 'Redactar y Enviar Correos Propios', path: 'create_email', icon: createColorIcon('flat-color-icons:feedback') },
+    { name: 'Configurar Cuenta Propia de Correo', path: 'edit_email', icon: createColorIcon('flat-color-icons:feedback') },
+    { name: 'Eliminar Correos Propios', path: 'delete_email', icon: createColorIcon('flat-color-icons:feedback') },
+    { name: 'Administrar Políticas Globales de Correo', path: 'manage_email_global', icon: createColorIcon('flat-color-icons:privacy') },
 ];
 
 export const allNavCategories = [

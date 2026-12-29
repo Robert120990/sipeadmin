@@ -60,3 +60,4 @@ export const ConfiguracionAgentesIA = lazy(() => import('./ConfiguracionAgentesI
 export const ControlNAS = lazy(() => import('./ControlNAS'));
 export const CentroTutoriales = lazy(() => import('./CentroTutoriales'));
 export const ExploradorWeb = lazy(() => import('./ExploradorWeb'));
+export const CorreoCorporativo = lazy(() => import('./CorreoCorporativo'));
