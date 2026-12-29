@@ -16,7 +16,8 @@ import {
 import {
     getNotificationPermission,
     notifyEmailConfigUpdated,
-    requestPushNotificationPermission
+    requestPushNotificationPermission,
+    showSystemPushNotification
 } from '../../utils/emailPushNotifications';
 
 const isAdminOrGlobal = (user) => {
@@ -88,6 +89,16 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
         defaultSignatureHtml: ''
     });
     const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
+
+    useEffect(() => {
+        const syncPerm = () => setNotifPerm(getNotificationPermission());
+        window.addEventListener('sipe:push-permission-changed', syncPerm);
+        window.addEventListener('focus', syncPerm);
+        return () => {
+            window.removeEventListener('sipe:push-permission-changed', syncPerm);
+            window.removeEventListener('focus', syncPerm);
+        };
+    }, []);
 
     useEffect(() => {
         if (!config) return;
@@ -273,10 +284,45 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
     };
 
     const handleRequestNotif = async () => {
+        const current = getNotificationPermission();
+        if (current === 'denied') {
+            addToast('Las notificaciones están bloqueadas en el navegador. Habilítalas desde el candado de la barra de direcciones.', 'warning');
+            return;
+        }
         const res = await requestPushNotificationPermission();
         setNotifPerm(res.permission);
-        addToast(res.permission === 'granted' ? 'Notificaciones de escritorio habilitadas.' : `Estado del permiso: ${res.permission}`, res.permission === 'granted' ? 'success' : 'warning');
+        if (res.permission === 'granted') {
+            addToast('Notificaciones de escritorio habilitadas.', 'success');
+            await showSystemPushNotification({
+                title: 'Notificaciones de escritorio activas',
+                body: 'Recibirás avisos de correos nuevos y alertas en tu escritorio.',
+                tag: `sipe-email-settings-test-${Date.now()}`,
+                playSound: preferences.pushSoundEnabled,
+                soundKind: 'incoming'
+            });
+        } else {
+            addToast(`Estado del permiso: ${res.permission}`, 'warning');
+        }
     };
+
+    const handleTestDesktopNotif = async () => {
+        const res = await showSystemPushNotification({
+            title: 'Prueba de notificación - SIPE Admin',
+            body: 'Las notificaciones en escritorio están funcionando correctamente.',
+            tag: `sipe-email-settings-test-${Date.now()}`,
+            playSound: preferences.pushSoundEnabled,
+            soundKind: 'incoming'
+        });
+        addToast(res?.shown ? 'Aviso de prueba enviado al escritorio.' : 'No se pudo mostrar la notificación.', res?.shown ? 'success' : 'warning');
+    };
+
+    const notifPermLabel = notifPerm === 'granted'
+        ? 'Permitidas'
+        : notifPerm === 'denied'
+            ? 'Bloqueadas en navegador'
+            : notifPerm === 'unsupported'
+                ? 'No soportado'
+                : 'Pendiente (activar)';
 
     const inputStyle = { height: '36px', fontSize: '0.825rem', padding: '0 0.65rem', width: '100%' };
     const selectStyle = { height: '36px', fontSize: '0.825rem', padding: '0 2.1rem 0 0.55rem', backgroundSize: '1.15rem', backgroundPosition: 'right 0.5rem center', width: '100%' };
@@ -454,9 +500,16 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                             <input type="checkbox" checked={preferences.pushSoundEnabled} onChange={(e) => setPreferences({ ...preferences, pushSoundEnabled: e.target.checked })} style={{ width: '16px', height: '16px' }} />
                             Reproducir sonido discreto en avisos
                         </label>
-                        <button type="button" className="btn-secondary" onClick={handleRequestNotif} style={{ height: '34px', fontSize: '0.78rem', alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                            <Bell size={14} /> Permiso navegador: {notifPerm}
-                        </button>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                            <button type="button" className="btn-secondary" onClick={handleRequestNotif} style={{ height: '34px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                <Bell size={14} /> Escritorio: {notifPermLabel}
+                            </button>
+                            {notifPerm === 'granted' && (
+                                <button type="button" className="btn-secondary" onClick={handleTestDesktopNotif} style={{ height: '34px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                    Probar aviso escritorio
+                                </button>
+                            )}
+                        </div>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
                         <div>

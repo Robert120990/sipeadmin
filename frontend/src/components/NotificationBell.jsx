@@ -2,9 +2,18 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useNotifications } from '../context/NotificationContext';
 import { useConfirm } from './ConfirmDialog';
+import { useToast } from './Toast';
+import {
+    getDesktopNotificationsEnabled,
+    getNotificationPermission,
+    requestPushNotificationPermission,
+    setDesktopNotificationsEnabled,
+    showSystemPushNotification
+} from '../utils/emailPushNotifications';
 import api from '../services/api';
 import {
     Bell,
+    BellOff,
     CheckCheck,
     Check,
     Trash2,
@@ -114,9 +123,60 @@ export default function NotificationBell({ isMobile = false }) {
         clearAll
     } = useNotifications();
     const { confirm } = useConfirm();
+    const { addToast } = useToast();
 
     const [isOpen, setIsOpen] = useState(false);
     const [filter, setFilter] = useState('all'); // 'all' | 'unread'
+    const [desktopPerm, setDesktopPerm] = useState(() => getNotificationPermission());
+    const [desktopEnabled, setDesktopEnabled] = useState(() => getDesktopNotificationsEnabled());
+
+    useEffect(() => {
+        const syncDesktop = () => {
+            setDesktopPerm(getNotificationPermission());
+            setDesktopEnabled(getDesktopNotificationsEnabled());
+        };
+        window.addEventListener('sipe:push-permission-changed', syncDesktop);
+        window.addEventListener('focus', syncDesktop);
+        return () => {
+            window.removeEventListener('sipe:push-permission-changed', syncDesktop);
+            window.removeEventListener('focus', syncDesktop);
+        };
+    }, []);
+
+    const handleEnableDesktop = async () => {
+        const res = await requestPushNotificationPermission();
+        setDesktopPerm(res.permission);
+        if (res.permission === 'granted') {
+            setDesktopEnabled(true);
+            addToast('Notificaciones en escritorio activadas.', 'success');
+            await showSystemPushNotification({
+                title: 'Notificaciones activadas en SIPE Admin',
+                body: 'Recibirás alertas de tareas, pagos y correos en tu escritorio.',
+                tag: `sipe-bell-enabled-${Date.now()}`,
+                playSound: false,
+                data: { url: '/dashboard' }
+            });
+        } else if (res.permission === 'denied') {
+            addToast('Permiso bloqueado. Habilítalo desde el candado de la barra de direcciones.', 'warning');
+        }
+    };
+
+    const handleToggleDesktopEnabled = () => {
+        const next = setDesktopNotificationsEnabled(!desktopEnabled);
+        setDesktopEnabled(next);
+        addToast(next ? 'Alertas de escritorio reanudadas.' : 'Alertas de escritorio pausadas.', 'success');
+    };
+
+    const handleTestDesktop = async () => {
+        const res = await showSystemPushNotification({
+            title: 'Prueba de notificación - SIPE Admin',
+            body: 'Las alertas de escritorio están activas.',
+            tag: `sipe-bell-test-${Date.now()}`,
+            playSound: false,
+            data: { url: '/dashboard' }
+        });
+        addToast(res?.shown ? 'Aviso de prueba enviado al escritorio.' : 'No se pudo mostrar la notificación.', res?.shown ? 'success' : 'warning');
+    };
     const popoverRef = useRef(null);
     const buttonRef = useRef(null);
     const navigate = useNavigate();
@@ -322,6 +382,93 @@ export default function NotificationBell({ isMobile = false }) {
                                 </button>
                             </div>
                         </div>
+
+                        {/* Desktop Notifications Bar */}
+                        {desktopPerm !== 'unsupported' && (
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '0.45rem',
+                                    padding: '0.45rem 0.85rem',
+                                    borderBottom: '1px solid var(--border)',
+                                    fontSize: '0.75rem',
+                                    flexWrap: 'wrap'
+                                }}
+                            >
+                                {desktopPerm === 'default' && (
+                                    <button
+                                        type="button"
+                                        onClick={handleEnableDesktop}
+                                        style={{
+                                            width: '100%',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            gap: '0.4rem',
+                                            padding: '0.35rem 0.65rem',
+                                            borderRadius: '6px',
+                                            border: '1px solid rgba(59, 130, 246, 0.35)',
+                                            background: 'rgba(59, 130, 246, 0.14)',
+                                            color: '#60a5fa',
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                            fontSize: '0.75rem'
+                                        }}
+                                    >
+                                        <Bell size={13} />
+                                        Permitir notificaciones en escritorio
+                                    </button>
+                                )}
+                                {desktopPerm === 'granted' && (
+                                    <>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: desktopEnabled ? '#4ade80' : 'var(--text-muted)', fontWeight: 600 }}>
+                                            {desktopEnabled ? <Bell size={13} /> : <BellOff size={13} />}
+                                            Escritorio: {desktopEnabled ? 'Activo' : 'Pausado'}
+                                        </span>
+                                        <div style={{ display: 'flex', gap: '0.35rem' }}>
+                                            <button
+                                                type="button"
+                                                onClick={handleTestDesktop}
+                                                style={{
+                                                    padding: '0.2rem 0.5rem',
+                                                    borderRadius: '5px',
+                                                    border: '1px solid var(--border)',
+                                                    background: 'transparent',
+                                                    color: 'var(--text)',
+                                                    fontSize: '0.72rem',
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                Probar
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleToggleDesktopEnabled}
+                                                style={{
+                                                    padding: '0.2rem 0.5rem',
+                                                    borderRadius: '5px',
+                                                    border: '1px solid var(--border)',
+                                                    background: 'transparent',
+                                                    color: 'var(--text-muted)',
+                                                    fontSize: '0.72rem',
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                {desktopEnabled ? 'Pausar' : 'Activar'}
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+                                {desktopPerm === 'denied' && (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: '#f87171' }}>
+                                        <BellOff size={13} />
+                                        Escritorio bloqueado — habilítalo en el candado del navegador.
+                                    </span>
+                                )}
+                            </div>
+                        )}
 
                         {/* Filter Tabs */}
                         <div className="notif-tabs-bar">

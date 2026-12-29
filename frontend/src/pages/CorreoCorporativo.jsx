@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     Mail, MailOpen, Send, Inbox, Star, Trash2, RefreshCw, Paperclip, Settings,
     Sparkles, Search, Reply, ReplyAll, Forward, Plus, Loader2, Download, Eye,
-    Folder, History, CheckCircle2, AlertCircle, X
+    Folder, History, CheckCircle2, AlertCircle, X, Bell, BellOff
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -31,6 +31,13 @@ import {
     triggerBrowserDownload,
     uint8ArrayToBase64
 } from '../utils/emailAttachmentPreviewUtils';
+import {
+    getNotificationPermission,
+    requestPushNotificationPermission,
+    showSystemPushNotification,
+    triggerManualEmailPushCheck,
+    updateUnreadDesktopBadge
+} from '../utils/emailPushNotifications';
 
 const formatShortDate = (iso) => {
     if (!iso) return '';
@@ -59,6 +66,8 @@ export default function CorreoCorporativo() {
     const [viewMode, setViewMode] = useState('mailbox'); // mailbox | history | settings
     const [config, setConfig] = useState(null);
     const [loadingConfig, setLoadingConfig] = useState(true);
+    const [pushPerm, setPushPerm] = useState(() => getNotificationPermission());
+    const [hidePushBanner, setHidePushBanner] = useState(false);
 
     const [mailboxes, setMailboxes] = useState([]);
     const [activeFolder, setActiveFolder] = useState('INBOX');
@@ -109,24 +118,37 @@ export default function CorreoCorporativo() {
         }
     }, [addToast, canEditEmail]);
 
+    const syncBadgeFromMailboxes = useCallback((list = []) => {
+        const inboxBox = list.find((mb) => mb?.specialUse === '\\Inbox' || /^inbox$/i.test(String(mb?.path || '')));
+        if (inboxBox && typeof inboxBox.unseen === 'number') {
+            updateUnreadDesktopBadge(inboxBox.unseen);
+        }
+    }, []);
+
     const loadMailboxes = useCallback(async () => {
         try {
             const { data } = await api.get('/email/mailboxes');
-            setMailboxes(Array.isArray(data?.mailboxes) ? data.mailboxes : []);
+            const list = Array.isArray(data?.mailboxes) ? data.mailboxes : [];
+            setMailboxes(list);
+            syncBadgeFromMailboxes(list);
         } catch {
             // noop
         }
-    }, []);
+    }, [syncBadgeFromMailboxes]);
 
     const adjustMailboxUnseen = useCallback((folderPath, delta) => {
         if (!folderPath || !delta) return;
         const targetLower = String(folderPath).toLowerCase();
-        setMailboxes((prev) => prev.map((mb) => (
-            String(mb?.path || '').toLowerCase() === targetLower
-                ? { ...mb, unseen: Math.max(0, Number(mb.unseen || 0) + delta) }
-                : mb
-        )));
-    }, []);
+        setMailboxes((prev) => {
+            const next = prev.map((mb) => (
+                String(mb?.path || '').toLowerCase() === targetLower
+                    ? { ...mb, unseen: Math.max(0, Number(mb.unseen || 0) + delta) }
+                    : mb
+            ));
+            syncBadgeFromMailboxes(next);
+            return next;
+        });
+    }, [syncBadgeFromMailboxes]);
 
     const loadMessages = useCallback(async ({ folder = activeFolder, offset = 0, append = false, search = searchQuery, unread = unreadOnly, flagged = flaggedOnly } = {}) => {
         const reqId = ++listReqSeqRef.current;
@@ -212,6 +234,63 @@ export default function CorreoCorporativo() {
         window.addEventListener('sipe-email-new-messages', onNewMessages);
         return () => window.removeEventListener('sipe-email-new-messages', onNewMessages);
     }, [config?.configured, viewMode, activeFolder, searchQuery, loadMailboxes, loadMessages]);
+
+    useEffect(() => {
+        const syncPerm = () => setPushPerm(getNotificationPermission());
+        window.addEventListener('sipe:push-permission-changed', syncPerm);
+        window.addEventListener('focus', syncPerm);
+        return () => {
+            window.removeEventListener('sipe:push-permission-changed', syncPerm);
+            window.removeEventListener('focus', syncPerm);
+        };
+    }, []);
+
+    const handleDesktopNotificationsButton = async () => {
+        const current = getNotificationPermission();
+        setPushPerm(current);
+        if (current === 'unsupported') {
+            addToast('Este navegador no soporta notificaciones de escritorio.', 'warning');
+            return;
+        }
+        if (current === 'denied') {
+            addToast('Las notificaciones están bloqueadas en el navegador. Haz clic en el icono de candado/permisos en la barra de direcciones y habilita "Notificaciones".', 'warning');
+            return;
+        }
+        if (current === 'granted') {
+            const res = await showSystemPushNotification({
+                title: 'Notificaciones de escritorio activas',
+                body: 'Recibirás avisos cuando lleguen nuevos correos o falle un envío SMTP.',
+                tag: `sipe-email-test-${Date.now()}`,
+                playSound: config?.preferences?.pushSoundEnabled !== false,
+                soundKind: 'incoming',
+                data: { view: 'email', tab: 'inbox', url: '/dashboard/correo' }
+            });
+            triggerManualEmailPushCheck();
+            if (res?.shown) {
+                addToast('Aviso de prueba enviado al escritorio. Si no aparece, revisa "No molestar" en Windows.', 'success');
+            } else {
+                addToast('No se pudo mostrar la notificación de escritorio en este navegador.', 'warning');
+            }
+            return;
+        }
+        const res = await requestPushNotificationPermission();
+        setPushPerm(res.permission);
+        if (res.permission === 'granted') {
+            setHidePushBanner(true);
+            addToast('Notificaciones de escritorio activadas.', 'success');
+            await showSystemPushNotification({
+                title: 'Notificaciones activadas en SIPE Admin',
+                body: 'Te avisaremos en tu escritorio cuando lleguen nuevos correos o alertas del sistema.',
+                tag: 'sipe-email-enabled',
+                playSound: true,
+                soundKind: 'incoming',
+                data: { view: 'email', tab: 'inbox', url: '/dashboard/correo' }
+            });
+            triggerManualEmailPushCheck();
+        } else if (res.permission === 'denied') {
+            addToast('Permiso denegado. Puedes activarlo desde el candado de la barra de direcciones.', 'warning');
+        }
+    };
 
     const handleOpenMessage = async (msg) => {
         const reqId = ++detailReqSeqRef.current;
@@ -480,6 +559,26 @@ export default function CorreoCorporativo() {
                             </button>
                         </>
                     )}
+                    {config?.configured && pushPerm !== 'unsupported' && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={handleDesktopNotificationsButton}
+                            style={{
+                                height: '36px',
+                                padding: '0 0.75rem',
+                                fontSize: '0.78rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                ...(pushPerm === 'granted' ? { color: '#4ade80' } : pushPerm === 'denied' ? { color: '#f87171' } : {})
+                            }}
+                            title={pushPerm === 'granted' ? 'Notificaciones de escritorio activas (clic para probar)' : 'Permitir notificaciones en escritorio'}
+                        >
+                            {pushPerm === 'denied' ? <BellOff size={14} /> : <Bell size={14} />}
+                            {pushPerm === 'granted' ? 'Escritorio ON' : pushPerm === 'denied' ? 'Escritorio bloqueado' : 'Activar escritorio'}
+                        </button>
+                    )}
                     {canEditEmail && (
                         <button
                             type="button"
@@ -503,6 +602,46 @@ export default function CorreoCorporativo() {
                     )}
                 </div>
             </div>
+
+            {!loadingConfig && config?.configured && pushPerm === 'default' && !hidePushBanner && (
+                <div
+                    className="card glass"
+                    style={{
+                        padding: '0.6rem 0.9rem',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.6rem',
+                        border: '1px solid rgba(59, 130, 246, 0.35)',
+                        fontSize: '0.8rem'
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <Bell size={16} color="#60a5fa" />
+                        <span>Activa las notificaciones de escritorio para enterarte al instante de correos nuevos y alertas aunque estés en otra pestaña.</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={handleDesktopNotificationsButton}
+                            style={{ height: '32px', padding: '0 0.85rem', fontSize: '0.78rem' }}
+                        >
+                            Permitir notificaciones en escritorio
+                        </button>
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => setHidePushBanner(true)}
+                            style={{ height: '32px', width: '32px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                            aria-label="Ocultar aviso"
+                        >
+                            <X size={14} />
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {loadingConfig && (
                 <div className="card glass" style={{ padding: '2rem', textAlign: 'center' }}>
@@ -647,7 +786,27 @@ export default function CorreoCorporativo() {
                     {selectedUids.length > 0 && (canEditEmail || canDeleteEmail) && (
                         <div className="card glass" style={{ padding: '0.5rem 0.85rem', display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
                             <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{selectedUids.length} seleccionado(s):</span>
-                            {canEditEmail && (
+                            {config?.configured && pushPerm !== 'unsupported' && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={handleDesktopNotificationsButton}
+                            style={{
+                                height: '36px',
+                                padding: '0 0.75rem',
+                                fontSize: '0.78rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                ...(pushPerm === 'granted' ? { color: '#4ade80' } : pushPerm === 'denied' ? { color: '#f87171' } : {})
+                            }}
+                            title={pushPerm === 'granted' ? 'Notificaciones de escritorio activas (clic para probar)' : 'Permitir notificaciones en escritorio'}
+                        >
+                            {pushPerm === 'denied' ? <BellOff size={14} /> : <Bell size={14} />}
+                            {pushPerm === 'granted' ? 'Escritorio ON' : pushPerm === 'denied' ? 'Escritorio bloqueado' : 'Activar escritorio'}
+                        </button>
+                    )}
+                    {canEditEmail && (
                                 <>
                                     <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_read')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar leído</button>
                                     <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_unread')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar no leído</button>
@@ -768,7 +927,27 @@ export default function CorreoCorporativo() {
                                                 </button>
                                             </>
                                         )}
-                                        {canEditEmail && (() => {
+                                        {config?.configured && pushPerm !== 'unsupported' && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={handleDesktopNotificationsButton}
+                            style={{
+                                height: '36px',
+                                padding: '0 0.75rem',
+                                fontSize: '0.78rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.35rem',
+                                ...(pushPerm === 'granted' ? { color: '#4ade80' } : pushPerm === 'denied' ? { color: '#f87171' } : {})
+                            }}
+                            title={pushPerm === 'granted' ? 'Notificaciones de escritorio activas (clic para probar)' : 'Permitir notificaciones en escritorio'}
+                        >
+                            {pushPerm === 'denied' ? <BellOff size={14} /> : <Bell size={14} />}
+                            {pushPerm === 'granted' ? 'Escritorio ON' : pushPerm === 'denied' ? 'Escritorio bloqueado' : 'Activar escritorio'}
+                        </button>
+                    )}
+                    {canEditEmail && (() => {
                                             const listMsg = messages.find((m) => m.uid === activeDetail.uid);
                                             const currentlySeen = listMsg ? Boolean(listMsg.isSeen) : true;
                                             return (

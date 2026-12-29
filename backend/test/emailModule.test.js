@@ -333,6 +333,28 @@ test('no-regresión: ConfiguracionEmail.jsx intacto y frontend nuevo cumple regl
 
     const previewSrc = fs.readFileSync(path.join(root, 'frontend/src/components/email/EmailAttachmentPreviewModal.jsx'), 'utf8');
     assert.ok(previewSrc.includes("'spreadsheet'"), 'EmailAttachmentPreviewModal debe soportar vista previa spreadsheet');
+
+    // Contratos de notificaciones nativas en escritorio
+    const watcherSrc = fs.readFileSync(path.join(root, 'frontend/src/components/email/EmailPushWatcher.jsx'), 'utf8');
+    assert.ok(!watcherSrc.includes('document.hidden'), 'EmailPushWatcher no debe bloquear notificaciones cuando la pestaña está en segundo plano');
+    assert.ok(watcherSrc.includes('updateUnreadDesktopBadge'), 'EmailPushWatcher debe actualizar badge de escritorio');
+    assert.ok(watcherSrc.includes('pushSoundEnabled'), 'EmailPushWatcher debe respetar pushSoundEnabled');
+    assert.ok(watcherSrc.includes('sipe-email-force-check'), 'EmailPushWatcher debe escuchar verificación manual');
+
+    const pushUtilsSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/emailPushNotifications.js'), 'utf8');
+    assert.ok(pushUtilsSrc.includes('showNotification'), 'emailPushNotifications debe soportar respaldo Service Worker showNotification');
+    assert.ok(pushUtilsSrc.includes('updateUnreadDesktopBadge'), 'emailPushNotifications debe exportar updateUnreadDesktopBadge');
+    assert.ok(pushUtilsSrc.includes('getDesktopNotificationsEnabled'), 'emailPushNotifications debe exportar getDesktopNotificationsEnabled');
+    assert.ok(pushUtilsSrc.includes('setDesktopNotificationsEnabled'), 'emailPushNotifications debe exportar setDesktopNotificationsEnabled');
+
+    const swSrc = fs.readFileSync(path.join(root, 'frontend/public/sw.js'), 'utf8');
+    assert.ok(swSrc.includes("addEventListener('notificationclick'"), 'sw.js debe manejar notificationclick');
+
+    const bellSrc = fs.readFileSync(path.join(root, 'frontend/src/components/NotificationBell.jsx'), 'utf8');
+    assert.ok(bellSrc.includes('requestPushNotificationPermission'), 'NotificationBell debe permitir activar notificaciones de escritorio');
+
+    const notifCtxSrc = fs.readFileSync(path.join(root, 'frontend/src/context/NotificationContext.jsx'), 'utf8');
+    assert.ok(notifCtxSrc.includes('showSystemPushNotification'), 'NotificationContext debe emitir notificaciones de escritorio en tiempo real');
 });
 
 test('routes/email: POST /config rechaza 409 si el correo coincide con username de otro usuario', async () => {

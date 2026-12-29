@@ -199,3 +199,30 @@ self.addEventListener('message', (event) => {
         self.skipWaiting();
     }
 });
+
+// Clic en notificaciones nativas / PWA emitidas vía Service Worker
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const payload = event.notification?.data || {};
+    const targetUrl = payload.url || (payload.view === 'email' ? '/dashboard/correo' : '/dashboard');
+
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+            for (const client of clientList) {
+                try {
+                    const clientUrl = new URL(client.url);
+                    if (clientUrl.origin === self.location.origin && 'focus' in client) {
+                        client.postMessage({ type: 'SIPE_NOTIFICATION_CLICK', payload });
+                        return client.focus();
+                    }
+                } catch {
+                    // noop
+                }
+            }
+            if (self.clients.openWindow) {
+                return self.clients.openWindow(targetUrl);
+            }
+            return undefined;
+        })
+    );
+});

@@ -2,6 +2,11 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import api from '../services/api';
 import socket from '../services/socket';
 import { playNotificationSound } from '../utils/notificationSound';
+import {
+    getDesktopNotificationsEnabled,
+    getNotificationPermission,
+    showSystemPushNotification
+} from '../utils/emailPushNotifications';
 
 const NotificationContext = createContext(null);
 
@@ -102,6 +107,17 @@ export function NotificationProvider({ children }) {
 
             // 4. Show real-time floating visual toast / informative card
             setActiveToast(notification);
+
+            // 5. Native desktop notification when user granted permission (no duplicate sound)
+            if (getNotificationPermission() === 'granted' && getDesktopNotificationsEnabled()) {
+                showSystemPushNotification({
+                    title: notification.title || 'SIPE Admin',
+                    body: notification.message || '',
+                    tag: `sipe-notif-${notification.id}`,
+                    playSound: false,
+                    data: { url: '/dashboard', notificationId: notification.id }
+                });
+            }
         };
 
         const handleTaskAssignedCard = (payload) => {
