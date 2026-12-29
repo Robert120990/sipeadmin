@@ -7,6 +7,7 @@ const {
     parseRrsDate,
     parseRrsAppliedDate,
     normalizeRrsVoucherFlags,
+    resolveSignSafeRemesaCode,
     migrateBanks
 } = require('../migrate-bancos');
 
@@ -457,5 +458,18 @@ describe('migrateBanks', () => {
 
         assert.deepEqual(mock.state.movimientos_bancarios, [['original-mov']]);
         assert.deepEqual(mock.state.cheques, [['original-chq']]);
+    });
+
+    it('remaps sign-conflicting legacy movement codes to stay compatible with sign-guard triggers', () => {
+        for (const code of ['01', 'RM', '03', 'NA']) {
+            assert.deepEqual(resolveSignSafeRemesaCode(code, 1992.64, 0), { code: 'NC', remapped: true });
+        }
+        for (const code of ['02', 'NC', 'CH']) {
+            assert.deepEqual(resolveSignSafeRemesaCode(code, 0, 250.5), { code: 'NA', remapped: true });
+        }
+        assert.deepEqual(resolveSignSafeRemesaCode('01', 0, 500), { code: '01', remapped: false });
+        assert.deepEqual(resolveSignSafeRemesaCode('NC', 500, 0), { code: 'NC', remapped: false });
+        assert.deepEqual(resolveSignSafeRemesaCode('TR', 100, 0), { code: 'TR', remapped: false });
+        assert.deepEqual(resolveSignSafeRemesaCode('TR', 0, 100), { code: 'TR', remapped: false });
     });
 });

@@ -147,6 +147,23 @@ function normalizeRrsVoucherFlags(v) {
     };
 }
 
+/**
+ * Ensures the remesa/movement type code complies with trg_mov_bancarios_sign_guard_ins.
+ * Remaps rare legacy RRS reversal rows (e.g. duplicate remesa stored in RRS abono -> SIPE cargo)
+ * to the sign-consistent standard code ('NC' or 'NA') so balances match RRS 1:1 with the trigger active.
+ */
+function resolveSignSafeRemesaCode(rawCode, sipeCargo, sipeAbono) {
+    const code = trimOrEmpty(rawCode);
+    const upper = code.toUpperCase();
+    if (['01', 'RM', '03', 'NA'].includes(upper) && Number(sipeCargo) > 0) {
+        return { code: 'NC', remapped: true };
+    }
+    if (['02', 'NC', 'CH'].includes(upper) && Number(sipeAbono) > 0) {
+        return { code: 'NA', remapped: true };
+    }
+    return { code, remapped: false };
+}
+
 async function ensureMainSchema(db, logger) {
     const alterStatements = [
         ['ALTER TABLE movimientos_bancarios ADD COLUMN num_partida VARCHAR(50) AFTER tipo_remesa_id', 'ER_DUP_FIELDNAME', 'num_partida'],
@@ -481,6 +498,13 @@ async function migrateBanks(options = {}) {
             }
         }
 
+        const [refreshedRemesas] = await db.query(
+            'SELECT r.id, TRIM(e.codigo) AS emp_codigo, TRIM(r.codigo) AS codigo FROM tipos_remesas r JOIN empresas e ON r.empresa_id = e.id'
+        );
+        for (const rr of refreshedRemesas) {
+            remesaMap.set(`${rr.emp_codigo}:${rr.codigo}`, rr.id);
+        }
+
         for (const c of extCuentas) {
             const empCode = trimOrEmpty(c.id_empresa);
             const numero = trimOrEmpty(c.numero);
@@ -566,6 +590,7 @@ async function migrateBanks(options = {}) {
     let movSkippedInvalidDate = 0;
     let movRescuedByAccount = 0;
     let movNormalizedAppliedDates = 0;
+    let movRemappedSignType = 0;
 
     for (const m of extMovimientos) {
         const resolved = resolveAccount(m.id_empresa, m.numero_cuenta);
@@ -588,8 +613,6 @@ async function migrateBanks(options = {}) {
             movNormalizedAppliedDates++;
         }
         const dbFechaAplicado = appliedRes.value;
-        const remesaCode = trimOrEmpty(m.cod_remesa);
-        const remesaId = remesaCode ? (remesaMap.get(`${resolved.empCode}:${remesaCode}`) ?? null) : null;
         const documento = trimOrEmpty(m.documento);
         const concepto = trimOrEmpty(m.concepto);
 
@@ -597,6 +620,12 @@ async function migrateBanks(options = {}) {
         // to SIPE Admin bank-statement convention (+abono / -cargo)
         const sipeAbono = round2(m.cargo || 0);
         const sipeCargo = round2(m.abono || 0);
+        const safeType = resolveSignSafeRemesaCode(m.cod_remesa, sipeCargo, sipeAbono);
+        if (safeType.remapped) {
+            movRemappedSignType++;
+        }
+        const remesaCode = safeType.code;
+        const remesaId = remesaCode ? (remesaMap.get(`${resolved.empCode}:${remesaCode}`) ?? null) : null;
         const rawMonto = round2(m.monto || 0);
         const sipeMonto = rawMonto > 0 ? rawMonto : round2(Math.max(sipeCargo, sipeAbono));
         const fingerprint = computeMovementFingerprint({
@@ -679,6 +708,7 @@ async function migrateBanks(options = {}) {
     logger.log(
         `  Movimientos preparados: ${movRows.length} (rescatados por # cuenta: ${movRescuedByAccount}, ` +
         `fechas aplicadas normalizadas: ${movNormalizedAppliedDates}, ` +
+        `remapeados por signo: ${movRemappedSignType}, ` +
         `omitidos huérfanos: ${movSkippedOrphan}, fecha inválida: ${movSkippedInvalidDate}).`
     );
     logger.log(
@@ -854,6 +884,7 @@ async function migrateBanks(options = {}) {
             prepared: movRows.length,
             rescuedByAccount: movRescuedByAccount,
             normalizedAppliedDates: movNormalizedAppliedDates,
+            remappedSignType: movRemappedSignType,
             skippedOrphan: movSkippedOrphan,
             skippedInvalidDate: movSkippedInvalidDate
         },
@@ -900,5 +931,6 @@ module.exports = {
     parseRrsDate,
     parseRrsAppliedDate,
     normalizeRrsVoucherFlags,
+    resolveSignSafeRemesaCode,
     migrateBanks
 };
