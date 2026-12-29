@@ -2844,9 +2844,9 @@
     "semantic_hash": ""
   },
   "backend/services/emailService.js": {
-    "mtime": 1798578400.0904858,
-    "seen": 1798578443.2200017,
-    "ast_hash": "af0398e191e07374efea0e990dc7611f",
+    "mtime": 1798578693.9471495,
+    "seen": 1798578746.1513155,
+    "ast_hash": "a6fefeba71bfa3a919a163216f0f639c",
     "semantic_hash": ""
   },
   "backend/services/rrsMovementsSyncService.js": {
@@ -2856,9 +2856,9 @@
     "semantic_hash": ""
   },
   "backend/test/emailModule.test.js": {
-    "mtime": 1798578400.091522,
-    "seen": 1798578443.2200017,
-    "ast_hash": "3adf1a6753675a7e050c457b3c876515",
+    "mtime": 1798578694.3580182,
+    "seen": 1798578746.1513155,
+    "ast_hash": "b1680c2ad0c7193e521b9d1d6b5db2b4",
     "semantic_hash": ""
   },
   "backend/test/rrsMovementsSync.test.js": {
@@ -2910,9 +2910,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailSettingsPanel.jsx": {
-    "mtime": 1798578400.102467,
-    "seen": 1798578443.2200017,
-    "ast_hash": "a633a03f49b638da6d1fbd026876138d",
+    "mtime": 1798578694.2213588,
+    "seen": 1798578746.1513155,
+    "ast_hash": "fba6a401f614f11267f9b9436b3b2e6e",
     "semantic_hash": ""
   },
   "frontend/src/components/email/RichEmailEditor.jsx": {
@@ -2946,9 +2946,9 @@
     "semantic_hash": ""
   },
   "frontend/src/utils/emailSettingsUtils.js": {
-    "mtime": 1798578400.1127505,
-    "seen": 1798578443.2214177,
-    "ast_hash": "ff3879c691e53bc3800069ab9eed2729",
+    "mtime": 1798578694.0744457,
+    "seen": 1798578746.1513155,
+    "ast_hash": "45fc8bf2cf46cbd9710fc99200b3af24",
     "semantic_hash": ""
   }
 }
