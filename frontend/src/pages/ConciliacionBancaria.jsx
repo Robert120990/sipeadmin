@@ -3629,7 +3629,7 @@ export default function ConciliacionBancaria() {
                             onClick={() => setShowSyncRrsModal(true)}
                             className="btn-secondary"
                             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', height: '36px', fontSize: '0.825rem' }}
-                            title="Buscar e importar movimientos bancarios faltantes desde la base de datos RRS"
+                            title="Buscar e importar movimientos bancarios y cheques faltantes desde la base de datos RRS"
                         >
                             <Database size={15} /> Sincronizar RRS
                         </button>

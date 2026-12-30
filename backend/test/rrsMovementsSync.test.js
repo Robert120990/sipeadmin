@@ -2,14 +2,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
     buildCanonicalMovementKey,
+    buildCanonicalChequeKey,
     identifyMissingRrsMovements,
+    identifyMissingRrsCheques,
     syncMissingRrsMovements
 } = require('../services/rrsMovementsSyncService');
 const { computeMovementFingerprint } = require('../services/bancosIntegrityService');
 
-function createMockEnv({ accounts, remesas, rrsRows, localRows = [], closedCutoffs = {}, rwqLlaves = [] }) {
+function createMockEnv({
+    accounts,
+    remesas,
+    rrsRows = [],
+    vouchersRows = [],
+    localRows = [],
+    localCheques = [],
+    closedCutoffs = {},
+    rwqLlaves = []
+}) {
     let nextId = 1000;
     const insertedMovements = [];
+    const insertedCheques = [];
     const auditEntries = [];
     const rwqInserted = [];
     const emittedEvents = [];
@@ -25,6 +37,8 @@ function createMockEnv({ accounts, remesas, rrsRows, localRows = [], closedCutof
             concepto: r.concepto
         })
     }));
+
+    const dbCheques = localCheques.map((c) => ({ ...c }));
 
     const queryHandler = async (sql, params = []) => {
         const s = String(sql).replace(/\s+/g, ' ').trim();
@@ -56,6 +70,19 @@ function createMockEnv({ accounts, remesas, rrsRows, localRows = [], closedCutof
             const [accId, desde, hasta] = params;
             return [dbRows.filter((r) => Number(r.cuenta_bancaria_id) === Number(accId) && r.fecha >= desde && r.fecha <= hasta)];
         }
+        if (/FROM cheques WHERE cuenta_bancaria_id IN .* AND fecha BETWEEN/i.test(s)) {
+            const hasta = params[params.length - 1];
+            const desde = params[params.length - 2];
+            const ids = new Set(params.slice(0, params.length - 2).map(Number));
+            return [dbCheques.filter((c) => ids.has(Number(c.cuenta_bancaria_id)) && c.fecha >= desde && c.fecha <= hasta)];
+        }
+        if (/FROM cheques WHERE cuenta_bancaria_id IN .* AND llave IN/i.test(s)) {
+            const accMatch = s.match(/cuenta_bancaria_id IN \(([^)]+)\)/i);
+            const accCount = accMatch ? accMatch[1].split(',').length : 0;
+            const ids = new Set(params.slice(0, accCount).map(Number));
+            const llaves = new Set(params.slice(accCount).map((k) => String(k || '').trim()));
+            return [dbCheques.filter((c) => ids.has(Number(c.cuenta_bancaria_id)) && c.llave && llaves.has(String(c.llave).trim()))];
+        }
         if (/^INSERT INTO movimientos_bancarios/i.test(s)) {
             const [
                 empresa_id, cuenta_bancaria_id, fecha, fecha_aplicado, documento, concepto,
@@ -86,6 +113,37 @@ function createMockEnv({ accounts, remesas, rrsRows, localRows = [], closedCutof
             insertedMovements.push(row);
             return [{ insertId: id }];
         }
+        if (/^INSERT INTO cheques/i.test(s)) {
+            const [
+                empresa_id, cuenta_bancaria_id, llave, fecha, cheque_anulado, cheque,
+                valor, a_nombre, fecha_aplicado, concepto, es_reservado, es_contabilizado,
+                es_pago_contado, fue_noemitido, num_partida, created_by
+            ] = params;
+            const id = nextId++;
+            const row = {
+                id,
+                empresa_id,
+                cuenta_bancaria_id,
+                llave,
+                fecha,
+                cheque_anulado,
+                cheque,
+                valor,
+                a_nombre,
+                fecha_aplicado,
+                concepto,
+                es_reservado,
+                es_contabilizado,
+                es_pago_contado,
+                fue_noemitido,
+                num_partida,
+                created_by,
+                deleted_at: null
+            };
+            dbCheques.push(row);
+            insertedCheques.push(row);
+            return [{ insertId: id }];
+        }
         if (/^INSERT IGNORE INTO rrs_remesas_sync_log/i.test(s)) {
             rwqInserted.push({ rrs_id: params[0], rrs_llave: params[1], mov_id: params[2] });
             return [{ affectedRows: 1 }];
@@ -107,11 +165,13 @@ function createMockEnv({ accounts, remesas, rrsRows, localRows = [], closedCutof
     const externalDb = {
         query: async (sql, params = []) => {
             const s = String(sql).replace(/\s+/g, ' ').trim();
+            const isVoucher = /FROM vouchers/i.test(s);
+            const sourceRows = isVoucher ? vouchersRows : rrsRows;
             if (s.includes('WHERE TRIM(numero_cuenta) = ?')) {
                 const targetNum = String(params[0]).trim();
-                return [rrsRows.filter((r) => String(r.numero_cuenta).trim() === targetNum)];
+                return [sourceRows.filter((r) => String(r.numero_cuenta).trim() === targetNum)];
             }
-            return [rrsRows];
+            return [sourceRows];
         }
     };
     const withTransaction = async (fn) => fn(db);
@@ -119,7 +179,7 @@ function createMockEnv({ accounts, remesas, rrsRows, localRows = [], closedCutof
         emit: (event, payload) => emittedEvents.push({ event, payload })
     };
 
-    return { db, externalDb, withTransaction, io, insertedMovements, auditEntries, rwqInserted, emittedEvents };
+    return { db, externalDb, withTransaction, io, insertedMovements, insertedCheques, auditEntries, rwqInserted, emittedEvents };
 }
 
 test('identifyMissingRrsMovements handles multiplicity and prevents resurrecting soft-deleted rows', () => {
@@ -156,7 +216,6 @@ test('identifyMissingRrsMovements handles multiplicity and prevents resurrecting
         };
     };
 
-    // Case 1: 2 identical RRS fee rows, 1 existing local row -> 1 missing
     const res1 = identifyMissingRrsMovements(
         [mkCandidate(1), mkCandidate(2)],
         [{
@@ -174,7 +233,6 @@ test('identifyMissingRrsMovements handles multiplicity and prevents resurrecting
     assert.equal(res1.missing[0].rrs_id, 2);
     assert.equal(res1.existing.length, 1);
 
-    // Case 2: 2 identical RRS rows, 2 existing local rows -> 0 missing
     const res2 = identifyMissingRrsMovements(
         [mkCandidate(1), mkCandidate(2)],
         [
@@ -185,7 +243,6 @@ test('identifyMissingRrsMovements handles multiplicity and prevents resurrecting
     assert.equal(res2.missing.length, 0);
     assert.equal(res2.existing.length, 2);
 
-    // Case 3: soft-deleted local row prevents resurrection
     const res3 = identifyMissingRrsMovements(
         [mkCandidate(3, { documento: 'DEL-9', concepto: 'ELIMINADO MANUALMENTE' })],
         [{
@@ -201,6 +258,46 @@ test('identifyMissingRrsMovements handles multiplicity and prevents resurrecting
     );
     assert.equal(res3.missing.length, 0);
     assert.equal(res3.existing.length, 1);
+});
+
+test('identifyMissingRrsCheques matches by llave, canonical tuple, and respects soft-deleted cheques', () => {
+    const mkCheque = (overrides = {}) => {
+        const base = {
+            cuenta_bancaria_id: 20,
+            llave: 'CHQ00000000000301747',
+            fecha: '2026-12-31',
+            cheque: '3262381',
+            valor: 115,
+            ...overrides
+        };
+        return {
+            ...base,
+            match_key: buildCanonicalChequeKey({
+                cuentaBancariaId: base.cuenta_bancaria_id,
+                fecha: base.fecha,
+                cheque: base.cheque,
+                valor: base.valor
+            })
+        };
+    };
+
+    const res = identifyMissingRrsCheques(
+        [
+            mkCheque({ llave: 'CHQ-DATE-EDITED', cheque: '100', fecha: '2026-12-10', valor: 50 }),
+            mkCheque({ llave: 'CHQ-MANUAL', cheque: '101', fecha: '2026-12-15', valor: 75 }),
+            mkCheque({ llave: 'CHQ-DELETED', cheque: '102', fecha: '2026-12-18', valor: 80 }),
+            mkCheque({ llave: 'CHQ00000000000301747', cheque: '3262381', fecha: '2026-12-31', valor: 115 })
+        ],
+        [
+            { id: 1, cuenta_bancaria_id: 20, llave: 'CHQ-DATE-EDITED', fecha: '2026-12-12', cheque: '100', valor: 50, deleted_at: null },
+            { id: 2, cuenta_bancaria_id: 20, llave: null, fecha: '2026-12-15', cheque: '101', valor: 75, deleted_at: null },
+            { id: 3, cuenta_bancaria_id: 20, llave: 'CHQ-DELETED', fecha: '2026-12-18', cheque: '102', valor: 80, deleted_at: '2026-12-20 08:00:00' }
+        ]
+    );
+
+    assert.equal(res.existing.length, 3);
+    assert.equal(res.missing.length, 1);
+    assert.equal(res.missing[0].cheque, '3262381');
 });
 
 test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, and respects closed periods', async () => {
@@ -220,7 +317,6 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
         { id: 103, empresa_id: 1, codigo: 'NA' }
     ];
     const rrsRows = [
-        // Closed period row (should be skipped)
         {
             id: 1,
             llave: '',
@@ -235,7 +331,6 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
             abono: 0,
             cod_remesa: 'RM'
         },
-        // Open period deposit (RRS cargo -> SIPE abono)
         {
             id: 2,
             llave: 'RWQ9001',
@@ -250,7 +345,6 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
             abono: 0,
             cod_remesa: 'RM'
         },
-        // Open period legacy reversed sign (cod_remesa '01' with RRS abono 200 -> SIPE cargo 200, remapped to NC)
         {
             id: 3,
             llave: '',
@@ -274,7 +368,6 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
         closedCutoffs: { 10: '2026-03-31' }
     });
 
-    // Dry-run must NOT write anything
     const dryRes = await syncMissingRrsMovements({
         db: env.db,
         externalDb: env.externalDb,
@@ -298,7 +391,6 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
     assert.equal(env.insertedMovements.length, 0);
     assert.equal(env.emittedEvents.length, 0);
 
-    // Execute sync
     const runRes = await syncMissingRrsMovements({
         db: env.db,
         externalDb: env.externalDb,
@@ -324,7 +416,7 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
     const revRow = env.insertedMovements.find((r) => r.documento === 'REV-1');
     assert.equal(revRow.cargo, 200);
     assert.equal(revRow.abono, 0);
-    assert.equal(revRow.tipo_remesa_id, 102); // NC remapped
+    assert.equal(revRow.tipo_remesa_id, 102);
 
     assert.equal(env.rwqInserted.length, 1);
     assert.equal(env.rwqInserted[0].rrs_llave, 'RWQ9001');
@@ -334,7 +426,6 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
     assert.equal(env.emittedEvents[0].event, 'movimientos_updated');
     assert.equal(env.emittedEvents[1].event, 'conciliacion_updated');
 
-    // Second run must be idempotent (0 inserted)
     const secondRun = await syncMissingRrsMovements({
         db: env.db,
         externalDb: env.externalDb,
@@ -350,6 +441,173 @@ test('syncMissingRrsMovements converts signs, remaps legacy trigger conflicts, a
     assert.equal(secondRun.inserted, 0);
     assert.equal(secondRun.skipped_existing, 2);
     assert.equal(secondRun.skipped_closed_period, 1);
+});
+
+test('syncMissingRrsMovements detects and syncs missing cheques alongside movements', async () => {
+    const accounts = [{
+        id: 20,
+        empresa_id: 5,
+        empresa_codigo: 'E-5',
+        empresa_nombre: 'INVERSIONES LIL',
+        banco_nombre: 'PROMERICA',
+        numero: '10000046000204',
+        nombre: 'E-MARKET #0204 SAN MARTIN',
+        activa: 1
+    }];
+    const remesas = [{ id: 201, empresa_id: 5, codigo: 'RM' }];
+    const rrsRows = [
+        {
+            id: 10,
+            llave: '',
+            id_empresa: 'E-5',
+            numero_cuenta: '10000046000204',
+            fecha: '20/12/2026',
+            fecha_aplicado: '20/12/2026',
+            documento: 'REM-1',
+            concepto: 'REMESA TIENDA',
+            monto: 300,
+            cargo: 300,
+            abono: 0,
+            cod_remesa: 'RM'
+        }
+    ];
+    const vouchersRows = [
+        {
+            llave: 'CHQ-CLOSED',
+            id_empresa: 'E-5',
+            numero_cuenta: '10000046000204',
+            fecha: '25/11/2026',
+            fecha_aplicado: null,
+            cheque_anulado: 0,
+            cheque: '3262300',
+            valor: 45,
+            a_nombre: 'PROVEEDOR VIEJO',
+            concepto: 'PERIODO CERRADO',
+            es_reservado: 0,
+            es_contabilizado: 0,
+            es_pago_contado: 0,
+            fue_noemitido: 'N',
+            num_partida: null
+        },
+        {
+            llave: 'CHQ00000000000301747',
+            id_empresa: 'E-5',
+            numero_cuenta: '10000046000204',
+            fecha: '31/12/2026',
+            fecha_aplicado: null,
+            cheque_anulado: 0,
+            cheque: '3262381',
+            valor: 115,
+            a_nombre: 'ZULMA ABIGAIL CASTILLO RAMIREZ',
+            concepto: 'PAGO DE A PROVEEDOR (CONTADO)',
+            es_reservado: 0,
+            es_contabilizado: 0,
+            es_pago_contado: 1,
+            fue_noemitido: 'N',
+            num_partida: null
+        },
+        {
+            llave: 'CHQ-ANULADO',
+            id_empresa: 'E-5',
+            numero_cuenta: '10000046000204',
+            fecha: '29/12/2026',
+            fecha_aplicado: null,
+            cheque_anulado: 1,
+            cheque: '3262380',
+            valor: 0,
+            a_nombre: 'ANULADO',
+            concepto: 'CHEQUE ANULADO',
+            es_reservado: 0,
+            es_contabilizado: 0,
+            es_pago_contado: 0,
+            fue_noemitido: 'N',
+            num_partida: null
+        }
+    ];
+
+    const env = createMockEnv({
+        accounts,
+        remesas,
+        rrsRows,
+        vouchersRows,
+        closedCutoffs: { 20: '2026-11-30' }
+    });
+
+    const dryRes = await syncMissingRrsMovements({
+        db: env.db,
+        externalDb: env.externalDb,
+        withTransaction: env.withTransaction,
+        io: env.io,
+        user: { id: 9, username: 'tester' },
+        cuentaId: 20,
+        scope: 'account',
+        desde: '2026-11-01',
+        hasta: '2027-01-01',
+        dryRun: true
+    });
+
+    assert.equal(dryRes.ok, true);
+    assert.equal(dryRes.scanned, 4);
+    assert.equal(dryRes.missing_found, 3);
+    assert.equal(dryRes.skipped_closed_period, 1);
+    assert.equal(dryRes.movements.missing_found, 1);
+    assert.equal(dryRes.cheques.missing_found, 2);
+    assert.equal(dryRes.cheques.skipped_closed_period, 1);
+
+    const previewCheque = dryRes.items.find((i) => i.origen_tipo === 'CK' && i.documento === '3262381');
+    assert.ok(previewCheque);
+    assert.equal(previewCheque.beneficiario, 'ZULMA ABIGAIL CASTILLO RAMIREZ');
+    assert.equal(previewCheque.cargo, 115);
+
+    const previewVoided = dryRes.items.find((i) => i.origen_tipo === 'CK' && i.documento === '3262380');
+    assert.ok(previewVoided);
+    assert.equal(previewVoided.cheque_anulado, true);
+    assert.equal(previewVoided.cargo, 0);
+
+    assert.equal(env.insertedCheques.length, 0);
+    assert.equal(env.insertedMovements.length, 0);
+
+    const runRes = await syncMissingRrsMovements({
+        db: env.db,
+        externalDb: env.externalDb,
+        withTransaction: env.withTransaction,
+        io: env.io,
+        user: { id: 9, username: 'tester' },
+        cuentaId: 20,
+        scope: 'account',
+        desde: '2026-11-01',
+        hasta: '2027-01-01',
+        dryRun: false
+    });
+
+    assert.equal(runRes.inserted, 3);
+    assert.equal(runRes.movements.inserted, 1);
+    assert.equal(runRes.cheques.inserted, 2);
+    assert.equal(env.insertedMovements.length, 1);
+    assert.equal(env.insertedCheques.length, 2);
+    assert.ok(env.auditEntries.some((a) => a.entidad === 'movimientos_bancarios' && a.accion === 'SYNC_RRS_MISSING'));
+    assert.ok(env.auditEntries.some((a) => a.entidad === 'cheques' && a.accion === 'SYNC_RRS_MISSING'));
+    assert.ok(env.emittedEvents.some((e) => e.event === 'movimientos_updated'));
+    assert.ok(env.emittedEvents.some((e) => e.event === 'cheques_updated'));
+    assert.ok(env.emittedEvents.some((e) => e.event === 'conciliacion_updated'));
+
+    // Second run must be idempotent
+    const secondRun = await syncMissingRrsMovements({
+        db: env.db,
+        externalDb: env.externalDb,
+        withTransaction: env.withTransaction,
+        io: env.io,
+        user: { id: 9, username: 'tester' },
+        cuentaId: 20,
+        scope: 'account',
+        desde: '2026-11-01',
+        hasta: '2027-01-01',
+        dryRun: false
+    });
+    assert.equal(secondRun.inserted, 0);
+    assert.equal(secondRun.cheques.inserted, 0);
+    assert.equal(secondRun.cheques.skipped_existing, 2);
+    assert.equal(secondRun.cheques.skipped_closed_period, 1);
 });
 
 test('syncMissingRrsMovements validates date ranges and scope limits', async () => {

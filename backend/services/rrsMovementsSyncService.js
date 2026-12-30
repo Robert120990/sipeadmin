@@ -14,12 +14,14 @@ const {
     toBoolInt,
     parseRrsDate,
     parseRrsAppliedDate,
+    normalizeRrsVoucherFlags,
     resolveSignSafeRemesaCode
 } = require('../migrate-bancos');
 
 const MAX_DAYS_ALL_ACCOUNTS = 366;
 const MAX_DAYS_SINGLE_ACCOUNT = 730;
 const MAX_PREVIEW_ITEMS = 500;
+const LLAVE_QUERY_CHUNK_SIZE = 500;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function createHttpError(status, message) {
@@ -50,7 +52,7 @@ function formatAccountLabel(acc) {
 }
 
 /**
- * Builds a deterministic canonical match key aligned with computeMovementFingerprint.
+ * Builds a deterministic canonical match key for bank movements aligned with computeMovementFingerprint.
  */
 function buildCanonicalMovementKey({ cuentaBancariaId, fecha, documento, cargo, abono, concepto }) {
     const cta = String(Number(cuentaBancariaId) || 0);
@@ -60,6 +62,17 @@ function buildCanonicalMovementKey({ cuentaBancariaId, fecha, documento, cargo, 
     const a = round2(abono || 0).toFixed(2);
     const conc = normalizeUpperCollapsed(concepto, 140);
     return `${cta}|${f}|${doc}|${c}|${a}|${conc}`;
+}
+
+/**
+ * Builds a deterministic canonical match key for cheques.
+ */
+function buildCanonicalChequeKey({ cuentaBancariaId, fecha, cheque, valor }) {
+    const cta = String(Number(cuentaBancariaId) || 0);
+    const f = parseStrictDBDate(fecha) || String(fecha || '').trim().slice(0, 10);
+    const num = normalizeUpperCollapsed(cheque);
+    const val = round2(valor || 0).toFixed(2);
+    return `${cta}|${f}|${num}|${val}`;
 }
 
 /**
@@ -121,6 +134,62 @@ function identifyMissingRrsMovements(rrsCandidates = [], existingLocalRows = [],
         if (fpCount > 0) {
             existingFingerprints.set(cand.fingerprint, fpCount - 1);
             existing.push({ candidate: cand, reason: 'already_exists_fingerprint' });
+            continue;
+        }
+
+        missing.push(cand);
+    }
+
+    return { missing, existing };
+}
+
+/**
+ * Classifies prepared RRS voucher candidates against existing local cheques.
+ * Matches by exact (account, llave) first (even if date was modified locally) and
+ * falls back to multiplicity-aware canonical tuple matching (account, fecha, cheque, valor).
+ * Soft-deleted rows (deleted_at IS NOT NULL) are included so deleted cheques are never resurrected.
+ */
+function identifyMissingRrsCheques(rrsChequeCandidates = [], existingLocalCheques = []) {
+    const existingLlaves = new Set();
+    const existingKeyCounts = new Map();
+
+    for (const row of existingLocalCheques) {
+        const accId = Number(row.cuenta_bancaria_id) || 0;
+        const normLlave = normalizeUpperCollapsed(row.llave);
+        if (normLlave) {
+            existingLlaves.add(`${accId}|${normLlave}`);
+        }
+        const key = buildCanonicalChequeKey({
+            cuentaBancariaId: accId,
+            fecha: row.fecha,
+            cheque: row.cheque,
+            valor: row.valor
+        });
+        existingKeyCounts.set(key, (existingKeyCounts.get(key) || 0) + 1);
+    }
+
+    const sortedCandidates = rrsChequeCandidates.slice().sort((a, b) => {
+        const dateCmp = String(a.fecha || '').localeCompare(String(b.fecha || ''));
+        if (dateCmp !== 0) return dateCmp;
+        const llaveCmp = String(a.llave || '').localeCompare(String(b.llave || ''));
+        if (llaveCmp !== 0) return llaveCmp;
+        return String(a.cheque || '').localeCompare(String(b.cheque || ''));
+    });
+
+    const missing = [];
+    const existing = [];
+
+    for (const cand of sortedCandidates) {
+        const normLlave = normalizeUpperCollapsed(cand.llave);
+        if (normLlave && existingLlaves.has(`${cand.cuenta_bancaria_id}|${normLlave}`)) {
+            existing.push({ candidate: cand, reason: 'already_exists_llave' });
+            continue;
+        }
+
+        const keyCount = existingKeyCounts.get(cand.match_key) || 0;
+        if (keyCount > 0) {
+            existingKeyCounts.set(cand.match_key, keyCount - 1);
+            existing.push({ candidate: cand, reason: 'already_exists_tuple' });
             continue;
         }
 
@@ -211,8 +280,9 @@ function buildAccountLookups(accountRows = []) {
     };
 }
 
-function serializeItem(cand) {
+function serializeMovementItem(cand) {
     return {
+        origen_tipo: 'MOV',
         rrs_id: cand.rrs_id,
         llave: cand.llave || null,
         cuenta_bancaria_id: cand.cuenta_bancaria_id,
@@ -222,11 +292,37 @@ function serializeItem(cand) {
         fecha_aplicado: cand.fecha_aplicado,
         tipo_codigo: cand.tipo_codigo,
         documento: cand.documento,
+        beneficiario: '',
         concepto: cand.concepto,
         cargo: cand.cargo,
         abono: cand.abono,
         monto: cand.monto,
         remapped_sign: cand.remapped_sign
+    };
+}
+
+function serializeChequeItem(cand) {
+    const isNonAffecting = Boolean(cand.cheque_anulado || cand.fue_noemitido || cand.es_reservado);
+    return {
+        origen_tipo: 'CK',
+        rrs_id: null,
+        llave: cand.llave,
+        cuenta_bancaria_id: cand.cuenta_bancaria_id,
+        cuenta_label: cand.cuenta_label,
+        numero_cuenta: cand.numero_cuenta,
+        fecha: cand.fecha,
+        fecha_aplicado: cand.fecha_aplicado,
+        tipo_codigo: 'CK',
+        documento: cand.cheque,
+        beneficiario: cand.a_nombre,
+        concepto: cand.concepto,
+        cargo: isNonAffecting ? 0 : cand.valor,
+        abono: 0,
+        monto: cand.valor,
+        cheque_anulado: Boolean(cand.cheque_anulado),
+        fue_noemitido: Boolean(cand.fue_noemitido),
+        es_reservado: Boolean(cand.es_reservado),
+        remapped_sign: false
     };
 }
 
@@ -255,6 +351,44 @@ async function loadSyncedRwqLlaves(dbOrConn, desde, hasta) {
     return llaves;
 }
 
+async function loadExistingLocalCheques(dbOrConn, accountIds, desde, hasta, candidateLlaves = [], forUpdate = false) {
+    if (!accountIds || accountIds.length === 0) return [];
+    const uniqueLlaves = [...new Set(candidateLlaves.map((k) => trimOrNull(k)).filter(Boolean))];
+    const accPlaceholders = accountIds.map(() => '?').join(',');
+    const lockSql = forUpdate ? ' FOR UPDATE' : '';
+
+    // Always include soft-deleted rows (do NOT filter deleted_at IS NULL) to avoid resurrecting deleted cheques
+    const byId = new Map();
+    const [dateRows] = await dbOrConn.query(
+        `SELECT id, cuenta_bancaria_id, llave, fecha, cheque, valor, deleted_at
+         FROM cheques
+         WHERE cuenta_bancaria_id IN (${accPlaceholders})
+           AND fecha BETWEEN ? AND ?${lockSql}`,
+        [...accountIds, desde, hasta]
+    );
+    for (const r of (dateRows || [])) {
+        byId.set(Number(r.id), r);
+    }
+
+    // Also fetch matches by llave regardless of fecha in case a cheque date was edited in SIPE Admin
+    for (let i = 0; i < uniqueLlaves.length; i += LLAVE_QUERY_CHUNK_SIZE) {
+        const chunk = uniqueLlaves.slice(i, i + LLAVE_QUERY_CHUNK_SIZE);
+        const llavePlaceholders = chunk.map(() => '?').join(',');
+        const [llaveRows] = await dbOrConn.query(
+            `SELECT id, cuenta_bancaria_id, llave, fecha, cheque, valor, deleted_at
+             FROM cheques
+             WHERE cuenta_bancaria_id IN (${accPlaceholders})
+               AND llave IN (${llavePlaceholders})${lockSql}`,
+            [...accountIds, ...chunk]
+        );
+        for (const r of (llaveRows || [])) {
+            byId.set(Number(r.id), r);
+        }
+    }
+
+    return [...byId.values()];
+}
+
 async function getLockedDateForAccount(dbOrConn, accountId) {
     const check = await isDateInClosedPeriod(dbOrConn, accountId, []);
     return check && check.lockedDate ? check.lockedDate : null;
@@ -267,14 +401,25 @@ function isCandidateInClosedPeriod(cand, lockedDate) {
     return false;
 }
 
+function sortCombinedItems(items = []) {
+    return items.slice().sort((a, b) => {
+        const dateCmp = String(a.fecha || '').localeCompare(String(b.fecha || ''));
+        if (dateCmp !== 0) return dateCmp;
+        const typeCmp = String(a.origen_tipo || '').localeCompare(String(b.origen_tipo || ''));
+        if (typeCmp !== 0) return typeCmp;
+        return String(a.documento || '').localeCompare(String(b.documento || ''));
+    });
+}
+
 /**
- * Incrementally synchronizes missing bank movements from external RRS
- * (db_system_rrs.movimientos_bancarios) into SIPE Admin (db_sipe_admin.movimientos_bancarios).
+ * Incrementally synchronizes missing bank movements (movimientos_bancarios) and
+ * missing cheques (vouchers -> cheques) from external RRS into SIPE Admin.
  *
  * Guarantees:
  *  - Read-only SELECT queries against external RRS.
  *  - Never deletes, overwrites, or resurrects soft-deleted rows (deleted_at IS NOT NULL).
  *  - Multiplicity-aware deduplication prevents duplicating valid rows or skipping a second identical fee.
+ *  - Matches cheques by (account, llave) first and falls back to (account, fecha, cheque, valor).
  *  - Respects closed reconciliation periods and MySQL sign-guard triggers.
  *  - Re-validates inside a per-account transaction with FOR UPDATE locking to avoid concurrent double-inserts.
  */
@@ -363,6 +508,8 @@ async function syncMissingRrsMovements(options = {}) {
             skipped_unresolved: 0,
             skipped_invalid: 0,
             remapped_sign_type: 0,
+            movements: { scanned: 0, missing_found: 0, inserted: 0, skipped_existing: 0, skipped_closed_period: 0 },
+            cheques: { scanned: 0, missing_found: 0, inserted: 0, skipped_existing: 0, skipped_closed_period: 0 },
             affected_accounts: [],
             items: [],
             items_truncated: false,
@@ -376,40 +523,49 @@ async function syncMissingRrsMovements(options = {}) {
     const [remesaRows] = await db.query('SELECT id, empresa_id, TRIM(codigo) AS codigo FROM tipos_remesas');
     const resolveTipoRemesaId = buildRemesaResolver(remesaRows || []);
 
-    // 2. Read-only query from external RRS
-    const selectCols = `
+    // 2. Read-only queries from external RRS (movimientos_bancarios + vouchers)
+    const movSelectCols = `
         SELECT id, TRIM(llave) AS llave, TRIM(id_empresa) AS id_empresa, TRIM(numero_cuenta) AS numero_cuenta,
                fecha, fecha_aplicado, TRIM(documento) AS documento, TRIM(concepto) AS concepto,
                monto, cargo, abono, TRIM(cod_remesa) AS cod_remesa, TRIM(cod_cta) AS cod_cta,
                TRIM(es_contabilizado) AS es_contabilizado, TRIM(num_partida) AS num_partida
         FROM movimientos_bancarios`;
 
-    let rrsRows;
+    const voucherSelectCols = `
+        SELECT TRIM(llave) AS llave, TRIM(id_empresa) AS id_empresa, TRIM(numero_cuenta) AS numero_cuenta,
+               fecha, fecha_aplicado, cheque_anulado, TRIM(cheque) AS cheque, valor,
+               TRIM(a_nombre) AS a_nombre, TRIM(concepto) AS concepto, es_reservado,
+               TRIM(es_contabilizado) AS es_contabilizado, es_pago_contado, fue_noemitido,
+               TRIM(num_partida) AS num_partida
+        FROM vouchers`;
+
+    let rrsMovRows;
+    let rrsVoucherRows;
     if (scope === 'account') {
-        [rrsRows] = await externalDb.query(
-            `${selectCols} WHERE TRIM(numero_cuenta) = ?`,
-            [targetAccount.numero]
-        );
+        [[rrsMovRows], [rrsVoucherRows]] = await Promise.all([
+            externalDb.query(`${movSelectCols} WHERE TRIM(numero_cuenta) = ?`, [targetAccount.numero]),
+            externalDb.query(`${voucherSelectCols} WHERE TRIM(numero_cuenta) = ?`, [targetAccount.numero])
+        ]);
     } else {
-        [rrsRows] = await externalDb.query(
-            `${selectCols} WHERE STR_TO_DATE(fecha, '%d/%m/%Y') BETWEEN ? AND ?`,
-            [desde, hasta]
-        );
+        [[rrsMovRows], [rrsVoucherRows]] = await Promise.all([
+            externalDb.query(`${movSelectCols} WHERE STR_TO_DATE(fecha, '%d/%m/%Y') BETWEEN ? AND ?`, [desde, hasta]),
+            externalDb.query(`${voucherSelectCols} WHERE STR_TO_DATE(fecha, '%d/%m/%Y') BETWEEN ? AND ?`, [desde, hasta])
+        ]);
     }
 
-    // 3. Parse, validate, convert signs, and prepare RRS candidates
-    let scanned = 0;
+    // 3. Parse, validate, convert signs, and prepare RRS movement candidates
+    let movScanned = 0;
     let skippedUnresolved = 0;
     let skippedInvalid = 0;
     let remappedSignType = 0;
-    const preparedCandidates = [];
-    const targetAccountIdsSet = new Set();
+    const preparedMovCandidates = [];
+    const targetMovAccountIdsSet = new Set();
 
-    for (const m of (rrsRows || [])) {
+    for (const m of (rrsMovRows || [])) {
         const dbFecha = parseRrsDate(m.fecha);
         if (!dbFecha) {
             if (scope === 'all') {
-                scanned++;
+                movScanned++;
                 skippedInvalid++;
             }
             continue;
@@ -421,7 +577,7 @@ async function syncMissingRrsMovements(options = {}) {
         const resolvedAcc = accountLookups.resolve(m.id_empresa, m.numero_cuenta);
         if (!resolvedAcc) {
             if (scope === 'all') {
-                scanned++;
+                movScanned++;
                 skippedUnresolved++;
             }
             continue;
@@ -431,7 +587,7 @@ async function syncMissingRrsMovements(options = {}) {
             continue;
         }
 
-        scanned++;
+        movScanned++;
 
         // Official sign convention: RRS cargo (deposit) -> SIPE abono; RRS abono (withdrawal) -> SIPE cargo
         const sipeAbono = round2(m.cargo || 0);
@@ -468,8 +624,8 @@ async function syncMissingRrsMovements(options = {}) {
             concepto
         });
 
-        targetAccountIdsSet.add(resolvedAcc.id);
-        preparedCandidates.push({
+        targetMovAccountIdsSet.add(resolvedAcc.id);
+        preparedMovCandidates.push({
             rrs_id: Number(m.id || 0),
             llave: trimOrEmpty(m.llave),
             empresa_id: resolvedAcc.empresa_id,
@@ -494,14 +650,84 @@ async function syncMissingRrsMovements(options = {}) {
         });
     }
 
-    if (preparedCandidates.length === 0) {
+    // 4. Parse, validate, and prepare RRS voucher (cheque) candidates
+    let chequeScanned = 0;
+    const preparedChequeCandidates = [];
+    const targetChequeAccountIdsSet = new Set();
+
+    for (const v of (rrsVoucherRows || [])) {
+        const dbFecha = parseRrsDate(v.fecha);
+        if (!dbFecha) {
+            if (scope === 'all') {
+                chequeScanned++;
+                skippedInvalid++;
+            }
+            continue;
+        }
+        if (dbFecha < desde || dbFecha > hasta) {
+            continue;
+        }
+
+        const resolvedAcc = accountLookups.resolve(v.id_empresa, v.numero_cuenta);
+        if (!resolvedAcc) {
+            if (scope === 'all') {
+                chequeScanned++;
+                skippedUnresolved++;
+            }
+            continue;
+        }
+
+        if (scope === 'account' && resolvedAcc.id !== targetAccount.id) {
+            continue;
+        }
+
+        chequeScanned++;
+
+        const appliedRes = parseRrsAppliedDate(v.fecha_aplicado, dbFecha, referenceDate);
+        const flags = normalizeRrsVoucherFlags(v);
+        const chequeNum = trimOrEmpty(v.cheque);
+        const valor = round2(v.valor || 0);
+        const llave = trimOrNull(v.llave);
+        const aNombre = trimOrEmpty(v.a_nombre);
+        const concepto = trimOrEmpty(v.concepto);
+        const matchKey = buildCanonicalChequeKey({
+            cuentaBancariaId: resolvedAcc.id,
+            fecha: dbFecha,
+            cheque: chequeNum,
+            valor
+        });
+
+        targetChequeAccountIdsSet.add(resolvedAcc.id);
+        preparedChequeCandidates.push({
+            llave,
+            empresa_id: resolvedAcc.empresa_id,
+            cuenta_bancaria_id: resolvedAcc.id,
+            cuenta_label: resolvedAcc.label,
+            numero_cuenta: resolvedAcc.numero,
+            fecha: dbFecha,
+            fecha_aplicado: appliedRes.value,
+            cheque_anulado: flags.chequeAnulado,
+            cheque: chequeNum,
+            valor,
+            a_nombre: aNombre,
+            concepto,
+            es_reservado: flags.esReservado,
+            es_contabilizado: toBoolInt(v.es_contabilizado),
+            es_pago_contado: toBoolInt(v.es_pago_contado),
+            fue_noemitido: flags.fueNoEmitido,
+            num_partida: trimOrNull(v.num_partida),
+            match_key: matchKey
+        });
+    }
+
+    if (preparedMovCandidates.length === 0 && preparedChequeCandidates.length === 0) {
         return {
             ok: true,
             dry_run: dryRun,
             scope,
             desde,
             hasta,
-            scanned,
+            scanned: movScanned + chequeScanned,
             missing_found: 0,
             inserted: 0,
             skipped_existing: 0,
@@ -509,6 +735,8 @@ async function syncMissingRrsMovements(options = {}) {
             skipped_unresolved: skippedUnresolved,
             skipped_invalid: skippedInvalid,
             remapped_sign_type: remappedSignType,
+            movements: { scanned: movScanned, missing_found: 0, inserted: 0, skipped_existing: 0, skipped_closed_period: 0 },
+            cheques: { scanned: chequeScanned, missing_found: 0, inserted: 0, skipped_existing: 0, skipped_closed_period: 0 },
             affected_accounts: [],
             items: [],
             items_truncated: false,
@@ -516,34 +744,58 @@ async function syncMissingRrsMovements(options = {}) {
         };
     }
 
-    // 4. Load existing local rows (including soft-deleted rows!) and synced RWQ keys
-    const targetAccountIds = [...targetAccountIdsSet];
-    const placeholders = targetAccountIds.map(() => '?').join(',');
-    const [existingLocalRows] = await db.query(
-        `SELECT id, cuenta_bancaria_id, fecha, documento, cargo, abono, concepto, fingerprint, deleted_at
-         FROM movimientos_bancarios
-         WHERE cuenta_bancaria_id IN (${placeholders})
-           AND fecha BETWEEN ? AND ?`,
-        [...targetAccountIds, desde, hasta]
-    );
-    const syncedRwqLlaves = await loadSyncedRwqLlaves(db, desde, hasta);
-
-    const initialDiff = identifyMissingRrsMovements(
-        preparedCandidates,
-        existingLocalRows || [],
-        syncedRwqLlaves
-    );
-
-    let skippedExisting = initialDiff.existing.length;
-    let skippedClosedPeriod = 0;
-
-    const candidatesByAccount = new Map();
-    for (const cand of initialDiff.missing) {
-        if (!candidatesByAccount.has(cand.cuenta_bancaria_id)) {
-            candidatesByAccount.set(cand.cuenta_bancaria_id, []);
-        }
-        candidatesByAccount.get(cand.cuenta_bancaria_id).push(cand);
+    // 5. Load existing local movements & cheques (INCLUDING soft-deleted rows!)
+    let movExistingCount = 0;
+    let movMissingCandidates = [];
+    if (preparedMovCandidates.length > 0) {
+        const movAccIds = [...targetMovAccountIdsSet];
+        const movPlaceholders = movAccIds.map(() => '?').join(',');
+        const [existingLocalMovRows] = await db.query(
+            `SELECT id, cuenta_bancaria_id, fecha, documento, cargo, abono, concepto, fingerprint, deleted_at
+             FROM movimientos_bancarios
+             WHERE cuenta_bancaria_id IN (${movPlaceholders})
+               AND fecha BETWEEN ? AND ?`,
+            [...movAccIds, desde, hasta]
+        );
+        const syncedRwqLlaves = await loadSyncedRwqLlaves(db, desde, hasta);
+        const movDiff = identifyMissingRrsMovements(
+            preparedMovCandidates,
+            existingLocalMovRows || [],
+            syncedRwqLlaves
+        );
+        movExistingCount = movDiff.existing.length;
+        movMissingCandidates = movDiff.missing;
     }
+
+    let chequeExistingCount = 0;
+    let chequeMissingCandidates = [];
+    if (preparedChequeCandidates.length > 0) {
+        const chequeAccIds = [...targetChequeAccountIdsSet];
+        const chequeLlaves = preparedChequeCandidates.map((c) => c.llave).filter(Boolean);
+        const existingLocalCheques = await loadExistingLocalCheques(db, chequeAccIds, desde, hasta, chequeLlaves, false);
+        const chequeDiff = identifyMissingRrsCheques(preparedChequeCandidates, existingLocalCheques);
+        chequeExistingCount = chequeDiff.existing.length;
+        chequeMissingCandidates = chequeDiff.missing;
+    }
+
+    // Group missing candidates by account
+    const movByAccount = new Map();
+    for (const cand of movMissingCandidates) {
+        if (!movByAccount.has(cand.cuenta_bancaria_id)) {
+            movByAccount.set(cand.cuenta_bancaria_id, []);
+        }
+        movByAccount.get(cand.cuenta_bancaria_id).push(cand);
+    }
+
+    const chequeByAccount = new Map();
+    for (const cand of chequeMissingCandidates) {
+        if (!chequeByAccount.has(cand.cuenta_bancaria_id)) {
+            chequeByAccount.set(cand.cuenta_bancaria_id, []);
+        }
+        chequeByAccount.get(cand.cuenta_bancaria_id).push(cand);
+    }
+
+    const affectedAccountIds = [...new Set([...movByAccount.keys(), ...chequeByAccount.keys()])];
 
     const accountSummaries = new Map();
     const getOrCreateAccountSummary = (accId) => {
@@ -554,34 +806,57 @@ async function syncMissingRrsMovements(options = {}) {
                 numero_cuenta: acc ? acc.numero : '',
                 cuenta_label: acc ? acc.label : '',
                 missing: 0,
+                missing_movements: 0,
+                missing_cheques: 0,
                 inserted: 0,
+                inserted_movements: 0,
+                inserted_cheques: 0,
                 closed_period: 0
             });
         }
         return accountSummaries.get(accId);
     };
 
-    const resultItems = [];
-    let totalMissingEligible = 0;
-    let totalInserted = 0;
+    let movSkippedClosed = 0;
+    let chequeSkippedClosed = 0;
+    let movMissingEligible = 0;
+    let chequeMissingEligible = 0;
+    let movInsertedTotal = 0;
+    let chequeInsertedTotal = 0;
+    const allResultItems = [];
 
     if (dryRun) {
-        for (const [accId, accCandidates] of candidatesByAccount.entries()) {
+        for (const accId of affectedAccountIds) {
             const lockedDate = await getLockedDateForAccount(db, accId);
             const accSummary = getOrCreateAccountSummary(accId);
-            for (const cand of accCandidates) {
+
+            for (const cand of (movByAccount.get(accId) || [])) {
                 if (isCandidateInClosedPeriod(cand, lockedDate)) {
-                    skippedClosedPeriod++;
+                    movSkippedClosed++;
                     accSummary.closed_period++;
                 } else {
-                    totalMissingEligible++;
+                    movMissingEligible++;
                     accSummary.missing++;
-                    if (resultItems.length < MAX_PREVIEW_ITEMS) {
-                        resultItems.push(serializeItem(cand));
-                    }
+                    accSummary.missing_movements++;
+                    allResultItems.push(serializeMovementItem(cand));
+                }
+            }
+
+            for (const cand of (chequeByAccount.get(accId) || [])) {
+                if (isCandidateInClosedPeriod(cand, lockedDate)) {
+                    chequeSkippedClosed++;
+                    accSummary.closed_period++;
+                } else {
+                    chequeMissingEligible++;
+                    accSummary.missing++;
+                    accSummary.missing_cheques++;
+                    allResultItems.push(serializeChequeItem(cand));
                 }
             }
         }
+
+        const sortedItems = sortCombinedItems(allResultItems);
+        const totalMissing = movMissingEligible + chequeMissingEligible;
 
         return {
             ok: true,
@@ -589,162 +864,284 @@ async function syncMissingRrsMovements(options = {}) {
             scope,
             desde,
             hasta,
-            scanned,
-            missing_found: totalMissingEligible,
+            scanned: movScanned + chequeScanned,
+            missing_found: totalMissing,
             inserted: 0,
-            skipped_existing: skippedExisting,
-            skipped_closed_period: skippedClosedPeriod,
+            skipped_existing: movExistingCount + chequeExistingCount,
+            skipped_closed_period: movSkippedClosed + chequeSkippedClosed,
             skipped_unresolved: skippedUnresolved,
             skipped_invalid: skippedInvalid,
             remapped_sign_type: remappedSignType,
+            movements: {
+                scanned: movScanned,
+                missing_found: movMissingEligible,
+                inserted: 0,
+                skipped_existing: movExistingCount,
+                skipped_closed_period: movSkippedClosed
+            },
+            cheques: {
+                scanned: chequeScanned,
+                missing_found: chequeMissingEligible,
+                inserted: 0,
+                skipped_existing: chequeExistingCount,
+                skipped_closed_period: chequeSkippedClosed
+            },
             affected_accounts: [...accountSummaries.values()].sort((a, b) => a.cuenta_label.localeCompare(b.cuenta_label)),
-            items: resultItems,
-            items_truncated: totalMissingEligible > MAX_PREVIEW_ITEMS,
+            items: sortedItems.slice(0, MAX_PREVIEW_ITEMS),
+            items_truncated: totalMissing > MAX_PREVIEW_ITEMS,
             duration_ms: Date.now() - startedAt
         };
     }
 
-    // 5. Execution mode: lock and re-verify per account inside a transaction
-    for (const [accId, accCandidates] of candidatesByAccount.entries()) {
-        const txResult = await runInTransaction(async (conn) => {
-            const [lockedRows] = await conn.query(
-                `SELECT id, cuenta_bancaria_id, fecha, documento, cargo, abono, concepto, fingerprint, deleted_at
-                 FROM movimientos_bancarios
-                 WHERE cuenta_bancaria_id = ?
-                   AND fecha BETWEEN ? AND ?
-                 FOR UPDATE`,
-                [accId, desde, hasta]
-            );
-            const lockedRwqLlaves = await loadSyncedRwqLlaves(conn, desde, hasta);
-            const lockedDiff = identifyMissingRrsMovements(
-                accCandidates,
-                lockedRows || [],
-                lockedRwqLlaves
-            );
+    // 6. Execution mode: lock and re-verify per account inside a transaction
+    for (const accId of affectedAccountIds) {
+        const accMovCandidates = movByAccount.get(accId) || [];
+        const accChequeCandidates = chequeByAccount.get(accId) || [];
 
+        const txResult = await runInTransaction(async (conn) => {
             const lockedDate = await getLockedDateForAccount(conn, accId);
-            const insertedRows = [];
-            const insertedIds = [];
-            let closedCount = 0;
+
+            // 6a. Movements
+            const insertedMovRows = [];
+            const insertedMovIds = [];
+            let movClosedCount = 0;
+            let movExtraExisting = 0;
             let totalAbonos = 0;
             let totalCargos = 0;
 
-            for (const cand of lockedDiff.missing) {
-                if (isCandidateInClosedPeriod(cand, lockedDate)) {
-                    closedCount++;
-                    continue;
-                }
-
-                const [insRes] = await conn.query(
-                    `INSERT INTO movimientos_bancarios
-                        (empresa_id, cuenta_bancaria_id, fecha, fecha_aplicado, documento, concepto,
-                         monto, cargo, abono, tipo_remesa_id, cod_cta, es_contabilizado, num_partida,
-                         fingerprint, created_by, version)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-                    [
-                        cand.empresa_id,
-                        cand.cuenta_bancaria_id,
-                        cand.fecha,
-                        cand.fecha_aplicado,
-                        cand.documento,
-                        cand.concepto,
-                        cand.monto,
-                        cand.cargo,
-                        cand.abono,
-                        cand.tipo_remesa_id,
-                        cand.cod_cta,
-                        cand.es_contabilizado,
-                        cand.num_partida,
-                        cand.fingerprint,
-                        user?.id || null
-                    ]
+            if (accMovCandidates.length > 0) {
+                const [lockedMovRows] = await conn.query(
+                    `SELECT id, cuenta_bancaria_id, fecha, documento, cargo, abono, concepto, fingerprint, deleted_at
+                     FROM movimientos_bancarios
+                     WHERE cuenta_bancaria_id = ?
+                       AND fecha BETWEEN ? AND ?
+                     FOR UPDATE`,
+                    [accId, desde, hasta]
                 );
+                const lockedRwqLlaves = await loadSyncedRwqLlaves(conn, desde, hasta);
+                const lockedMovDiff = identifyMissingRrsMovements(
+                    accMovCandidates,
+                    lockedMovRows || [],
+                    lockedRwqLlaves
+                );
+                movExtraExisting = lockedMovDiff.existing.length;
 
-                const newId = Number(insRes.insertId);
-                insertedIds.push(newId);
-                totalAbonos = round2(totalAbonos + cand.abono);
-                totalCargos = round2(totalCargos + cand.cargo);
-                insertedRows.push(cand);
+                for (const cand of lockedMovDiff.missing) {
+                    if (isCandidateInClosedPeriod(cand, lockedDate)) {
+                        movClosedCount++;
+                        continue;
+                    }
 
-                if (cand.llave && cand.llave.toUpperCase().startsWith('RWQ')) {
-                    try {
-                        await conn.query(
-                            `INSERT IGNORE INTO rrs_remesas_sync_log
-                                (rrs_id, rrs_llave, movimiento_bancario_id, cuenta_bancaria_id, fingerprint, fecha, monto, status)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, 'INSERTED')`,
-                            [
-                                cand.rrs_id,
-                                cand.llave,
-                                newId,
-                                cand.cuenta_bancaria_id,
-                                cand.fingerprint,
-                                cand.fecha,
-                                cand.monto
-                            ]
-                        );
-                    } catch (errLog) {
-                        if (!isNoSuchTableError(errLog)) {
-                            throw errLog;
+                    const [insRes] = await conn.query(
+                        `INSERT INTO movimientos_bancarios
+                            (empresa_id, cuenta_bancaria_id, fecha, fecha_aplicado, documento, concepto,
+                             monto, cargo, abono, tipo_remesa_id, cod_cta, es_contabilizado, num_partida,
+                             fingerprint, created_by, version)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+                        [
+                            cand.empresa_id,
+                            cand.cuenta_bancaria_id,
+                            cand.fecha,
+                            cand.fecha_aplicado,
+                            cand.documento,
+                            cand.concepto,
+                            cand.monto,
+                            cand.cargo,
+                            cand.abono,
+                            cand.tipo_remesa_id,
+                            cand.cod_cta,
+                            cand.es_contabilizado,
+                            cand.num_partida,
+                            cand.fingerprint,
+                            user?.id || null
+                        ]
+                    );
+
+                    const newId = Number(insRes.insertId);
+                    insertedMovIds.push(newId);
+                    totalAbonos = round2(totalAbonos + cand.abono);
+                    totalCargos = round2(totalCargos + cand.cargo);
+                    insertedMovRows.push(cand);
+
+                    if (cand.llave && cand.llave.toUpperCase().startsWith('RWQ')) {
+                        try {
+                            await conn.query(
+                                `INSERT IGNORE INTO rrs_remesas_sync_log
+                                    (rrs_id, rrs_llave, movimiento_bancario_id, cuenta_bancaria_id, fingerprint, fecha, monto, status)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, 'INSERTED')`,
+                                [
+                                    cand.rrs_id,
+                                    cand.llave,
+                                    newId,
+                                    cand.cuenta_bancaria_id,
+                                    cand.fingerprint,
+                                    cand.fecha,
+                                    cand.monto
+                                ]
+                            );
+                        } catch (errLog) {
+                            if (!isNoSuchTableError(errLog)) {
+                                throw errLog;
+                            }
                         }
                     }
                 }
+
+                if (insertedMovIds.length > 0) {
+                    await recordBankAudit(conn, {
+                        cuentaBancariaId: accId,
+                        entidad: 'movimientos_bancarios',
+                        entidadId: insertedMovIds[0],
+                        accion: 'SYNC_RRS_MISSING',
+                        user,
+                        ipAddress,
+                        motivo: `Sincronización incremental de ${insertedMovIds.length} movimiento(s) faltante(s) desde RRS (${desde} a ${hasta})`,
+                        after: {
+                            inserted_count: insertedMovIds.length,
+                            total_abonos: totalAbonos,
+                            total_cargos: totalCargos,
+                            desde,
+                            hasta,
+                            inserted_ids: insertedMovIds.slice(0, 50)
+                        }
+                    });
+                }
             }
 
-            if (insertedIds.length > 0) {
-                await recordBankAudit(conn, {
-                    cuentaBancariaId: accId,
-                    entidad: 'movimientos_bancarios',
-                    entidadId: insertedIds[0],
-                    accion: 'SYNC_RRS_MISSING',
-                    user,
-                    ipAddress,
-                    motivo: `Sincronización incremental de ${insertedIds.length} movimiento(s) faltante(s) desde RRS (${desde} a ${hasta})`,
-                    after: {
-                        inserted_count: insertedIds.length,
-                        total_abonos: totalAbonos,
-                        total_cargos: totalCargos,
-                        desde,
-                        hasta,
-                        inserted_ids: insertedIds.slice(0, 50)
+            // 6b. Cheques
+            const insertedChequeRows = [];
+            const insertedChequeIds = [];
+            let chequeClosedCount = 0;
+            let chequeExtraExisting = 0;
+            let totalChequeValor = 0;
+
+            if (accChequeCandidates.length > 0) {
+                const candidateLlaves = accChequeCandidates.map((c) => c.llave).filter(Boolean);
+                const lockedCheques = await loadExistingLocalCheques(conn, [accId], desde, hasta, candidateLlaves, true);
+                const lockedChequeDiff = identifyMissingRrsCheques(accChequeCandidates, lockedCheques);
+                chequeExtraExisting = lockedChequeDiff.existing.length;
+
+                for (const cand of lockedChequeDiff.missing) {
+                    if (isCandidateInClosedPeriod(cand, lockedDate)) {
+                        chequeClosedCount++;
+                        continue;
                     }
-                });
+
+                    const [insRes] = await conn.query(
+                        `INSERT INTO cheques
+                            (empresa_id, cuenta_bancaria_id, llave, fecha, cheque_anulado, cheque,
+                             valor, a_nombre, fecha_aplicado, concepto, es_reservado, es_contabilizado,
+                             es_pago_contado, fue_noemitido, num_partida, created_by, version)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+                        [
+                            cand.empresa_id,
+                            cand.cuenta_bancaria_id,
+                            cand.llave,
+                            cand.fecha,
+                            cand.cheque_anulado,
+                            cand.cheque,
+                            cand.valor,
+                            cand.a_nombre,
+                            cand.fecha_aplicado,
+                            cand.concepto,
+                            cand.es_reservado,
+                            cand.es_contabilizado,
+                            cand.es_pago_contado,
+                            cand.fue_noemitido,
+                            cand.num_partida,
+                            user?.id || null
+                        ]
+                    );
+
+                    const newId = Number(insRes.insertId);
+                    insertedChequeIds.push(newId);
+                    totalChequeValor = round2(totalChequeValor + cand.valor);
+                    insertedChequeRows.push(cand);
+                }
+
+                if (insertedChequeIds.length > 0) {
+                    await recordBankAudit(conn, {
+                        cuentaBancariaId: accId,
+                        entidad: 'cheques',
+                        entidadId: insertedChequeIds[0],
+                        accion: 'SYNC_RRS_MISSING',
+                        user,
+                        ipAddress,
+                        motivo: `Sincronización incremental de ${insertedChequeIds.length} cheque(s) faltante(s) desde RRS (${desde} a ${hasta})`,
+                        after: {
+                            inserted_count: insertedChequeIds.length,
+                            total_valor: totalChequeValor,
+                            desde,
+                            hasta,
+                            inserted_ids: insertedChequeIds.slice(0, 50)
+                        }
+                    });
+                }
             }
 
             return {
-                insertedRows,
-                closedCount,
-                extraExisting: lockedDiff.existing.length
+                insertedMovRows,
+                movClosedCount,
+                movExtraExisting,
+                insertedChequeRows,
+                chequeClosedCount,
+                chequeExtraExisting
             };
         });
 
         const accSummary = getOrCreateAccountSummary(accId);
-        skippedExisting += txResult.extraExisting;
-        skippedClosedPeriod += txResult.closedCount;
-        accSummary.closed_period += txResult.closedCount;
-        accSummary.missing += txResult.insertedRows.length;
-        accSummary.inserted += txResult.insertedRows.length;
-        totalMissingEligible += txResult.insertedRows.length;
-        totalInserted += txResult.insertedRows.length;
+        movExistingCount += txResult.movExtraExisting;
+        chequeExistingCount += txResult.chequeExtraExisting;
+        movSkippedClosed += txResult.movClosedCount;
+        chequeSkippedClosed += txResult.chequeClosedCount;
+        accSummary.closed_period += txResult.movClosedCount + txResult.chequeClosedCount;
 
-        for (const cand of txResult.insertedRows) {
-            if (resultItems.length < MAX_PREVIEW_ITEMS) {
-                resultItems.push(serializeItem(cand));
-            }
+        const mCount = txResult.insertedMovRows.length;
+        const cCount = txResult.insertedChequeRows.length;
+        accSummary.missing_movements += mCount;
+        accSummary.inserted_movements += mCount;
+        accSummary.missing_cheques += cCount;
+        accSummary.inserted_cheques += cCount;
+        accSummary.missing += mCount + cCount;
+        accSummary.inserted += mCount + cCount;
+
+        movMissingEligible += mCount;
+        movInsertedTotal += mCount;
+        chequeMissingEligible += cCount;
+        chequeInsertedTotal += cCount;
+
+        for (const cand of txResult.insertedMovRows) {
+            allResultItems.push(serializeMovementItem(cand));
+        }
+        for (const cand of txResult.insertedChequeRows) {
+            allResultItems.push(serializeChequeItem(cand));
         }
 
-        if (txResult.insertedRows.length > 0) {
+        if (mCount > 0) {
             emitBankUpdate(io, 'movimientos_updated', {
                 cuenta_bancaria_id: accId,
                 source: 'rrs_sync',
-                count: txResult.insertedRows.length
+                count: mCount
             });
+        }
+        if (cCount > 0) {
+            emitBankUpdate(io, 'cheques_updated', {
+                cuenta_bancaria_id: accId,
+                source: 'rrs_sync',
+                count: cCount
+            });
+        }
+        if (mCount + cCount > 0) {
             emitBankUpdate(io, 'conciliacion_updated', {
                 cuenta_bancaria_id: accId,
                 accion: 'SYNC_RRS_MISSING',
-                count: txResult.insertedRows.length
+                count: mCount + cCount
             });
         }
     }
+
+    const sortedItems = sortCombinedItems(allResultItems);
+    const totalInserted = movInsertedTotal + chequeInsertedTotal;
 
     return {
         ok: true,
@@ -752,23 +1149,39 @@ async function syncMissingRrsMovements(options = {}) {
         scope,
         desde,
         hasta,
-        scanned,
-        missing_found: totalMissingEligible,
+        scanned: movScanned + chequeScanned,
+        missing_found: movMissingEligible + chequeMissingEligible,
         inserted: totalInserted,
-        skipped_existing: skippedExisting,
-        skipped_closed_period: skippedClosedPeriod,
+        skipped_existing: movExistingCount + chequeExistingCount,
+        skipped_closed_period: movSkippedClosed + chequeSkippedClosed,
         skipped_unresolved: skippedUnresolved,
         skipped_invalid: skippedInvalid,
         remapped_sign_type: remappedSignType,
+        movements: {
+            scanned: movScanned,
+            missing_found: movMissingEligible,
+            inserted: movInsertedTotal,
+            skipped_existing: movExistingCount,
+            skipped_closed_period: movSkippedClosed
+        },
+        cheques: {
+            scanned: chequeScanned,
+            missing_found: chequeMissingEligible,
+            inserted: chequeInsertedTotal,
+            skipped_existing: chequeExistingCount,
+            skipped_closed_period: chequeSkippedClosed
+        },
         affected_accounts: [...accountSummaries.values()].sort((a, b) => a.cuenta_label.localeCompare(b.cuenta_label)),
-        items: resultItems,
-        items_truncated: totalMissingEligible > MAX_PREVIEW_ITEMS,
+        items: sortedItems.slice(0, MAX_PREVIEW_ITEMS),
+        items_truncated: totalInserted > MAX_PREVIEW_ITEMS,
         duration_ms: Date.now() - startedAt
     };
 }
 
 module.exports = {
     buildCanonicalMovementKey,
+    buildCanonicalChequeKey,
     identifyMissingRrsMovements,
+    identifyMissingRrsCheques,
     syncMissingRrsMovements
 };

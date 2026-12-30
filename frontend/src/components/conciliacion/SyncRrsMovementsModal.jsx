@@ -37,6 +37,12 @@ const formatMoney = (val) => {
     return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
+const formatBreakdown = (movCount, chkCount) => {
+    const m = Number(movCount || 0);
+    const c = Number(chkCount || 0);
+    return `${m} mov. · ${c} cheque${c === 1 ? '' : 's'}`;
+};
+
 export default function SyncRrsMovementsModal({
     open,
     onClose,
@@ -142,17 +148,22 @@ export default function SyncRrsMovementsModal({
                 dry_run: false
             });
             const insertedCount = Number(data?.inserted || 0);
+            const movIns = Number(data?.movements?.inserted || 0);
+            const chkIns = Number(data?.cheques?.inserted || 0);
             if (insertedCount > 0) {
-                addToast(`Se sincronizaron ${insertedCount} movimiento(s) faltante(s) desde RRS.`, 'success');
+                addToast(
+                    `Se sincronizaron ${insertedCount} registro(s) desde RRS (${formatBreakdown(movIns, chkIns)}).`,
+                    'success'
+                );
             } else {
-                addToast('No se insertaron movimientos nuevos (ya existían o pertenecen a período cerrado).', 'warning');
+                addToast('No se insertaron registros nuevos (ya existían o pertenecen a período cerrado).', 'warning');
             }
             if (typeof onSynced === 'function') {
                 onSynced(data);
             }
             onClose();
         } catch (err) {
-            const msg = err?.response?.data?.error || err?.response?.data?.message || 'Error al sincronizar movimientos desde RRS.';
+            const msg = err?.response?.data?.error || err?.response?.data?.message || 'Error al sincronizar registros desde RRS.';
             setErrorMsg(msg);
             addToast(msg, 'error');
         } finally {
@@ -163,6 +174,7 @@ export default function SyncRrsMovementsModal({
     const missingCount = Number(preview?.missing_found || 0);
     const closedCount = Number(preview?.skipped_closed_period || 0);
     const remappedCount = Number(preview?.remapped_sign_type || 0);
+    const hasBreakdown = Boolean(preview?.movements && preview?.cheques);
     const items = Array.isArray(preview?.items) ? preview.items : [];
 
     const footerContent = (
@@ -189,18 +201,28 @@ export default function SyncRrsMovementsModal({
                     </>
                 ) : (
                     <>
-                        <Database size={15} /> Sincronizar {missingCount} movimiento{missingCount === 1 ? '' : 's'}
+                        <Database size={15} /> Sincronizar {missingCount} registro{missingCount === 1 ? '' : 's'}
                     </>
                 )}
             </button>
         </div>
     );
 
+    const getBadgeColors = (item) => {
+        if (item.origen_tipo === 'CK' || item.tipo_codigo === 'CK') {
+            return { background: 'rgba(139, 92, 246, 0.16)', color: '#6d28d9' };
+        }
+        if (item.abono > 0) {
+            return { background: 'rgba(16, 185, 129, 0.14)', color: '#047857' };
+        }
+        return { background: 'rgba(239, 68, 68, 0.14)', color: '#b91c1c' };
+    };
+
     return (
         <Modal
             open={open}
             onClose={syncing ? () => {} : onClose}
-            title="Sincronizar Movimientos desde RRS"
+            title="Sincronizar Movimientos y Cheques desde RRS"
             size="lg"
             footer={footerContent}
         >
@@ -321,21 +343,41 @@ export default function SyncRrsMovementsModal({
                     <>
                         {/* Resumen KPI */}
                         <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-                            <div style={{ flex: '1 1 130px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)' }}>
+                            <div style={{ flex: '1 1 140px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)' }}>
                                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Analizados en RRS</div>
                                 <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>{preview.scanned}</div>
+                                {hasBreakdown && (
+                                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                        {formatBreakdown(preview.movements.scanned, preview.cheques.scanned)}
+                                    </div>
+                                )}
                             </div>
-                            <div style={{ flex: '1 1 130px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)' }}>
+                            <div style={{ flex: '1 1 140px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-card)' }}>
                                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Ya registrados</div>
                                 <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#059669' }}>{preview.skipped_existing}</div>
+                                {hasBreakdown && (
+                                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                        {formatBreakdown(preview.movements.skipped_existing, preview.cheques.skipped_existing)}
+                                    </div>
+                                )}
                             </div>
-                            <div style={{ flex: '1 1 130px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: missingCount > 0 ? '1px solid rgba(37, 99, 235, 0.45)' : '1px solid var(--border-color)', background: missingCount > 0 ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg-card)' }}>
+                            <div style={{ flex: '1 1 140px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: missingCount > 0 ? '1px solid rgba(37, 99, 235, 0.45)' : '1px solid var(--border-color)', background: missingCount > 0 ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg-card)' }}>
                                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Faltantes</div>
                                 <div style={{ fontSize: '1.1rem', fontWeight: 700, color: missingCount > 0 ? 'var(--primary)' : 'var(--text-main)' }}>{missingCount}</div>
+                                {hasBreakdown && (
+                                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                        {formatBreakdown(preview.movements.missing_found, preview.cheques.missing_found)}
+                                    </div>
+                                )}
                             </div>
-                            <div style={{ flex: '1 1 130px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: closedCount > 0 ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid var(--border-color)', background: closedCount > 0 ? 'rgba(245, 158, 11, 0.1)' : 'var(--bg-card)' }}>
+                            <div style={{ flex: '1 1 140px', padding: '0.55rem 0.75rem', borderRadius: '8px', border: closedCount > 0 ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid var(--border-color)', background: closedCount > 0 ? 'rgba(245, 158, 11, 0.1)' : 'var(--bg-card)' }}>
                                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Período cerrado</div>
                                 <div style={{ fontSize: '1.1rem', fontWeight: 700, color: closedCount > 0 ? '#b45309' : 'var(--text-main)' }}>{closedCount}</div>
+                                {hasBreakdown && closedCount > 0 && (
+                                    <div style={{ fontSize: '0.7rem', color: '#92400e' }}>
+                                        {formatBreakdown(preview.movements.skipped_closed_period, preview.cheques.skipped_closed_period)}
+                                    </div>
+                                )}
                             </div>
                         </div>
 
@@ -352,7 +394,7 @@ export default function SyncRrsMovementsModal({
                             }}>
                                 <AlertTriangle size={15} style={{ flexShrink: 0 }} />
                                 <span>
-                                    Se omitirán automáticamente {closedCount} movimiento(s) cuya fecha pertenece a un período de conciliación cerrado.
+                                    Se omitirán automáticamente {closedCount} registro(s) cuya fecha pertenece a un período de conciliación cerrado.
                                 </span>
                             </div>
                         )}
@@ -376,17 +418,17 @@ export default function SyncRrsMovementsModal({
                                 fontSize: '0.85rem'
                             }}>
                                 <CheckCircle2 size={18} />
-                                <span>No se encontraron movimientos faltantes en RRS para este rango.</span>
+                                <span>No se encontraron movimientos ni cheques faltantes en RRS para este rango.</span>
                             </div>
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                                 {preview.items_truncated && (
                                     <div style={{ fontSize: '0.76rem', color: '#b45309' }}>
-                                        Mostrando los primeros 500 de {missingCount} movimientos faltantes. Al sincronizar se importarán todos los {missingCount}.
+                                        Mostrando los primeros 500 de {missingCount} registros faltantes. Al sincronizar se importarán todos los {missingCount}.
                                     </div>
                                 )}
                                 <div className="table-responsive" style={{ maxHeight: '340px', overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
-                                    <table style={{ width: '100%', minWidth: '720px', borderCollapse: 'collapse' }}>
+                                    <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse' }}>
                                         <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-card)', zIndex: 1 }}>
                                             <tr>
                                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>Fecha</th>
@@ -395,47 +437,74 @@ export default function SyncRrsMovementsModal({
                                                 )}
                                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'center', borderBottom: '1px solid var(--border-color)' }}>Tipo</th>
                                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>Documento</th>
-                                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>Concepto</th>
+                                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>Concepto / Beneficiario</th>
                                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'right', borderBottom: '1px solid var(--border-color)' }}>Abono</th>
                                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'right', borderBottom: '1px solid var(--border-color)' }}>Cargo</th>
                                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.03em', textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>Aplicado</th>
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {items.map((item, idx) => (
-                                                <tr key={`${item.cuenta_bancaria_id}-${item.rrs_id}-${idx}`} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>{formatDisplayDate(item.fecha)}</td>
-                                                    {scope === 'all' && (
-                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.78rem', whiteSpace: 'nowrap' }} title={item.cuenta_label}>
-                                                            {item.numero_cuenta}
+                                            {items.map((item, idx) => {
+                                                const badgeStyle = getBadgeColors(item);
+                                                const isCheque = item.origen_tipo === 'CK';
+                                                return (
+                                                    <tr key={`${item.origen_tipo || 'MOV'}-${item.cuenta_bancaria_id}-${item.llave || item.rrs_id || idx}`} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>{formatDisplayDate(item.fecha)}</td>
+                                                        {scope === 'all' && (
+                                                            <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.78rem', whiteSpace: 'nowrap' }} title={item.cuenta_label}>
+                                                                {item.numero_cuenta}
+                                                            </td>
+                                                        )}
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.76rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                                                                <span style={{
+                                                                    display: 'inline-block',
+                                                                    padding: '0.15rem 0.45rem',
+                                                                    borderRadius: '4px',
+                                                                    fontSize: '0.72rem',
+                                                                    fontWeight: 600,
+                                                                    ...badgeStyle
+                                                                }}>
+                                                                    {item.tipo_codigo || '-'}
+                                                                </span>
+                                                                {isCheque && item.cheque_anulado && (
+                                                                    <span style={{ padding: '0.1rem 0.35rem', borderRadius: '4px', fontSize: '0.66rem', fontWeight: 700, background: 'rgba(239, 68, 68, 0.14)', color: '#b91c1c' }}>
+                                                                        ANULADO
+                                                                    </span>
+                                                                )}
+                                                                {isCheque && !item.cheque_anulado && item.fue_noemitido && (
+                                                                    <span style={{ padding: '0.1rem 0.35rem', borderRadius: '4px', fontSize: '0.66rem', fontWeight: 700, background: 'rgba(100, 116, 139, 0.18)', color: '#475569' }}>
+                                                                        NO EMITIDO
+                                                                    </span>
+                                                                )}
+                                                                {isCheque && !item.cheque_anulado && !item.fue_noemitido && item.es_reservado && (
+                                                                    <span style={{ padding: '0.1rem 0.35rem', borderRadius: '4px', fontSize: '0.66rem', fontWeight: 700, background: 'rgba(245, 158, 11, 0.18)', color: '#92400e' }}>
+                                                                        RESERVADO
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         </td>
-                                                    )}
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.76rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                                        <span style={{
-                                                            display: 'inline-block',
-                                                            padding: '0.15rem 0.45rem',
-                                                            borderRadius: '4px',
-                                                            fontSize: '0.72rem',
-                                                            fontWeight: 600,
-                                                            background: item.abono > 0 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
-                                                            color: item.abono > 0 ? '#047857' : '#b91c1c'
-                                                        }}>
-                                                            {item.tipo_codigo || '-'}
-                                                        </span>
-                                                    </td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>{item.documento || '-'}</td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', maxWidth: '280px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.concepto}>
-                                                        {item.concepto || '-'}
-                                                    </td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', whiteSpace: 'nowrap', color: item.abono > 0 ? '#047857' : 'var(--text-muted)', fontWeight: item.abono > 0 ? 600 : 400 }}>
-                                                        {item.abono > 0 ? formatMoney(item.abono) : '-'}
-                                                    </td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', whiteSpace: 'nowrap', color: item.cargo > 0 ? '#b91c1c' : 'var(--text-muted)', fontWeight: item.cargo > 0 ? 600 : 400 }}>
-                                                        {item.cargo > 0 ? formatMoney(item.cargo) : '-'}
-                                                    </td>
-                                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>{formatDisplayDate(item.fecha_aplicado)}</td>
-                                                </tr>
-                                            ))}
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>{item.documento || '-'}</td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', maxWidth: '300px' }} title={[item.beneficiario, item.concepto].filter(Boolean).join(' — ')}>
+                                                            {isCheque && item.beneficiario ? (
+                                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
+                                                                    <span style={{ fontWeight: 600, fontSize: '0.78rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.beneficiario}</span>
+                                                                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.concepto || '-'}</span>
+                                                                </div>
+                                                            ) : (
+                                                                <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.concepto || '-'}</div>
+                                                            )}
+                                                        </td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', whiteSpace: 'nowrap', color: item.abono > 0 ? '#047857' : 'var(--text-muted)', fontWeight: item.abono > 0 ? 600 : 400 }}>
+                                                            {item.abono > 0 ? formatMoney(item.abono) : '-'}
+                                                        </td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', textAlign: 'right', whiteSpace: 'nowrap', color: item.cargo > 0 ? '#b91c1c' : 'var(--text-muted)', fontWeight: item.cargo > 0 ? 600 : 400 }}>
+                                                            {item.cargo > 0 ? formatMoney(item.cargo) : '-'}
+                                                        </td>
+                                                        <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>{formatDisplayDate(item.fecha_aplicado)}</td>
+                                                    </tr>
+                                                );
+                                            })}
                                         </tbody>
                                     </table>
                                 </div>
@@ -447,7 +516,7 @@ export default function SyncRrsMovementsModal({
                 {loading && !preview && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '1.5rem 1rem', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
                         <RefreshCw size={16} className="animate-spin" />
-                        <span>Consultando movimientos en RRS y comparando con SIPE Admin...</span>
+                        <span>Consultando movimientos y cheques en RRS y comparando con SIPE Admin...</span>
                     </div>
                 )}
             </div>
