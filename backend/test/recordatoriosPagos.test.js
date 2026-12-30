@@ -650,6 +650,7 @@ describe('Control de Pagos Avanzado: Abonos Parciales, Sugerencias Inteligentes 
             assert.equal(resAndelsa.id_ubicacion_sugerida, 10, 'ANDELSA no debe ser secuestrado por la ciudad del emisor (Lourdes)');
             assert.equal(resAndelsa.descripcion_sugerida, 'INFILE', 'Debe limpiar sufijo legal sin truncar ni usar texto genérico CCF');
             assert.equal(resAndelsa.cuenta_bancaria_id, null, 'DTE impago no debe arrastrar cuenta bancaria del pie del PDF');
+            assert.equal(resAndelsa.metodo_pago, 'TRANSFERENCIA', 'Comprobante de Crédito Fiscal nunca debe clasificarse como TARJETA_CREDITO');
 
             // 2. DTE Puma donde Gemini copió fecha_emision en fecha_vencimiento -> debe aplicar regla +5d
             const rawSameDay = {

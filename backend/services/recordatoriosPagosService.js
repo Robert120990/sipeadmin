@@ -1301,7 +1301,7 @@ function matchExtractedReceiptToCatalog(rawAnalysis = {}, adminCuentas = [], con
     // Determinar método de pago dentro del catálogo permitido
     let metodoPago = normalizeMetodoPago(metodoRaw);
     const combinedTypeHints = normalizeStr(`${metodoRaw} ${tipoDoc} ${tarjetaDetectada}`);
-    if (/\bTC\b|CREDITO|VISA|MASTERCARD|AMEX|\bPOS\b|VOUCHER/i.test(combinedTypeHints) && !combinedTypeHints.includes('NOTA')) {
+    if (/\bTC\b|TARJETA|VISA|MASTERCARD|AMEX|\bPOS\b|VOUCHER/i.test(combinedTypeHints) && !combinedTypeHints.includes('NOTA')) {
         metodoPago = combinedTypeHints.includes('DEBITO') ? 'TARJETA_DEBITO' : 'TARJETA_CREDITO';
     } else if (/NOTA\s+DE\s+CREDITO|\bNC\b/i.test(combinedTypeHints)) {
         metodoPago = 'NOTA_CREDITO';

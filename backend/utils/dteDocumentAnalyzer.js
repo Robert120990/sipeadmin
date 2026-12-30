@@ -942,13 +942,18 @@ function enrichDteAnalysis({
     else if (esFacturaDte) categoriaDocumento = 'FACTURA_DTE';
 
     // Nota breve sugerida para el archivo PDF adjunto
-    const compNotaParts = [];
-    if (dteCorto) compNotaParts.push(dteCorto);
-    if (referenciaInterna) compNotaParts.push(referenciaInterna);
-    if (emisorNombre && !isOwnTaxpayerName(emisorNombre)) {
-        compNotaParts.push(cleanCompanyLegalSuffix(emisorNombre).slice(0, 45));
+    let notaComprobanteSugerida = null;
+    if (esFacturaDte) {
+        const compNotaParts = [];
+        if (dteCorto) compNotaParts.push(dteCorto);
+        if (referenciaInterna) compNotaParts.push(referenciaInterna);
+        if (emisorNombre && !isOwnTaxpayerName(emisorNombre)) {
+            compNotaParts.push(cleanCompanyLegalSuffix(emisorNombre).slice(0, 45));
+        }
+        notaComprobanteSugerida = compNotaParts.join(' · ').slice(0, 200) || null;
+    } else {
+        notaComprobanteSugerida = (baseMatched.notas_sugeridas || baseMatched.concepto || '').trim().slice(0, 200) || null;
     }
-    const notaComprobanteSugerida = compNotaParts.join(' · ').slice(0, 200) || null;
 
     // Para facturas/DTE sin banco emisor de pago, evitar mostrar el contribuyente receptor como "beneficiario"
     const cleanBeneficiario = (esFacturaDte && emisorNombre && !isOwnTaxpayerName(emisorNombre))
@@ -962,8 +967,11 @@ function enrichDteAnalysis({
 
     // Congruencia de método de pago y cuentas bancarias:
     // - En Notas de Crédito / Saldo a Favor siempre forzar NOTA_CREDITO sin cuenta bancaria ni tarjeta.
-    // - En Facturas/DTE pendientes de pago no heredar falsos matches de cuenta bancaria (ej. cuenta destino del proveedor impresa en el pie).
-    const finalMetodoPago = esNotaCredito ? 'NOTA_CREDITO' : baseMatched.metodo_pago;
+    // - En Facturas/CCF impagas nunca clasificar como TARJETA_CREDITO por la palabra "Crédito Fiscal" ni arrastrar cuentas del pie del PDF.
+    const rawMetodoNorm = (esFacturaDte && !esNotaCredito && baseMatched.metodo_pago === 'TARJETA_CREDITO' && !rawAnalysis.tarjeta_ultimos4)
+        ? 'TRANSFERENCIA'
+        : baseMatched.metodo_pago;
+    const finalMetodoPago = esNotaCredito ? 'NOTA_CREDITO' : rawMetodoNorm;
     const clearBankFields = esFacturaDte || esNotaCredito;
     const finalFechaPago = baseMatched.fecha_pago || (esNotaCredito || esFacturaDte ? fechaEmision : null) || null;
     const finalNotasSugeridas = esFacturaDte && !esNotaCredito
