@@ -14,6 +14,7 @@ import WorkspaceTabsBar from '../components/workspace/WorkspaceTabsBar';
 import WorkspaceTabViewport from '../components/workspace/WorkspaceTabViewport';
 import SidebarCollapsedFlyout from '../components/workspace/SidebarCollapsedFlyout';
 import EmailPushWatcher from '../components/email/EmailPushWatcher';
+import EmailOnboardingModal from '../components/email/EmailOnboardingModal';
 import { useWorkspaceTabShortcuts } from '../hooks/useWorkspaceTabShortcuts';
 import { miCorreoNavItem, tutorialesNavItem, exploradorWebNavItem, catalogItems, bancosMenu, bancosReportes, finanzasMenu, rrhhMenu, operacionesMenu, consultasItemsRoot, consultasEstaciones, consultasOtras, securityItems, configuracionMenu, estrategiaMenu } from '../config/navigation';
 
@@ -1789,6 +1790,13 @@ export default function DashboardLayout() {
             <EmailPushWatcher
                 user={user}
                 enabled={hasPermission('/dashboard/correo')}
+                onOpenEmail={() => openTab(miCorreoNavItem)}
+            />
+            <EmailOnboardingModal
+                user={user}
+                enabled={hasPermission('/dashboard/correo')}
+                appVersion={pkg.version}
+                activePath={activeTabPath}
                 onOpenEmail={() => openTab(miCorreoNavItem)}
             />
             <CommandPalette

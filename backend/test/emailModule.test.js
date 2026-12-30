@@ -475,3 +475,129 @@ test('routes/email: POST /send no registra FAILED en errores 400 y autocaptura c
         srv.server.close();
     }
 });
+
+test('habilitación global de Mi Correo a todos los roles y onboarding post-actualización', async () => {
+    const {
+        shouldPromptEmailOnboarding,
+        detectPresetSuggestionByEmail,
+        EMAIL_ONBOARDING_SNOOZE_MS
+    } = await import('../../frontend/src/utils/emailOnboardingUtils.js');
+
+    const now = 1_800_000_000_000;
+
+    // 1. Usuario ya configurado nunca debe ver el modal
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: true,
+        canConfigure: true,
+        appVersion: '1.0.263',
+        postUpdateFlag: true,
+        currentPath: '/dashboard',
+        nowMs: now,
+        state: {}
+    }), false);
+
+    // 2. Usuario sin permiso de configurar o ya dentro de /dashboard/correo no ve el modal
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: false,
+        appVersion: '1.0.263',
+        postUpdateFlag: true,
+        currentPath: '/dashboard',
+        nowMs: now
+    }), false);
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: true,
+        appVersion: '1.0.263',
+        postUpdateFlag: true,
+        currentPath: '/dashboard/correo',
+        nowMs: now
+    }), false);
+
+    // 3. Usuario sin configurar recibe el aviso en primer acceso y tras pulsar "Actualizar ahora"
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: true,
+        appVersion: '1.0.263',
+        postUpdateFlag: false,
+        currentPath: '/dashboard',
+        nowMs: now,
+        state: {}
+    }), true);
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: true,
+        appVersion: '1.0.263',
+        postUpdateFlag: true,
+        currentPath: '/dashboard',
+        nowMs: now,
+        state: { dismissedVersion: '1.0.263', snoozeUntil: now + EMAIL_ONBOARDING_SNOOZE_MS }
+    }), true);
+
+    // 4. Snooze de 24h y omisión por versión se respetan, pero una versión nueva vuelve a solicitarlo
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: true,
+        appVersion: '1.0.263',
+        postUpdateFlag: false,
+        currentPath: '/dashboard',
+        nowMs: now,
+        state: { lastPromptedVersion: '1.0.263', snoozeUntil: now + 60_000 }
+    }), false);
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: true,
+        appVersion: '1.0.263',
+        postUpdateFlag: false,
+        currentPath: '/dashboard',
+        nowMs: now + EMAIL_ONBOARDING_SNOOZE_MS + 1000,
+        state: { lastPromptedVersion: '1.0.263', snoozeUntil: now + EMAIL_ONBOARDING_SNOOZE_MS }
+    }), true);
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: true,
+        appVersion: '1.0.263',
+        postUpdateFlag: false,
+        currentPath: '/dashboard',
+        nowMs: now,
+        state: { lastPromptedVersion: '1.0.263', dismissedVersion: '1.0.263' }
+    }), false);
+    assert.equal(shouldPromptEmailOnboarding({
+        configured: false,
+        canConfigure: true,
+        appVersion: '1.0.264',
+        postUpdateFlag: false,
+        currentPath: '/dashboard',
+        nowMs: now,
+        state: { lastPromptedVersion: '1.0.263', dismissedVersion: '1.0.263' }
+    }), true);
+
+    // 5. Sugerencia automática de proveedor por dominio
+    assert.equal(detectPresetSuggestionByEmail('corina.sosah@sipesv.com')?.id, 'cpanel');
+    assert.equal(detectPresetSuggestionByEmail('Contabilidad@andelsa.com.sv')?.id, 'cpanel');
+    assert.equal(detectPresetSuggestionByEmail('jr_1209@outlook.com')?.id, 'outlook');
+    assert.equal(detectPresetSuggestionByEmail('alguien@gmail.com')?.id, 'gmail');
+    assert.equal(detectPresetSuggestionByEmail('otro@dominio-desconocido.org'), null);
+
+    // 6. Contratos de migración y cableado frontend/backend (AGENTS.md)
+    const root = path.resolve(__dirname, '..', '..');
+    const dbSrc = fs.readFileSync(path.join(root, 'backend/db.js'), 'utf8');
+    assert.ok(dbSrc.includes('email_all_roles_seeded_v1'), 'db.js debe incluir migración idempotente para todos los roles');
+    assert.ok(dbSrc.includes('personalEmailPerms'), 'db.js debe separar permisos personales de manage_email_global');
+
+    const updateSrc = fs.readFileSync(path.join(root, 'frontend/src/components/UpdateNotifier.jsx'), 'utf8');
+    assert.ok(updateSrc.includes('markPostUpdateEmailPrompt'), 'UpdateNotifier debe marcar solicitud post-actualización');
+
+    const layoutSrc = fs.readFileSync(path.join(root, 'frontend/src/pages/DashboardLayout.jsx'), 'utf8');
+    assert.ok(layoutSrc.includes('EmailOnboardingModal'), 'DashboardLayout debe montar EmailOnboardingModal');
+
+    for (const rel of [
+        'frontend/src/components/email/EmailOnboardingModal.jsx',
+        'frontend/src/utils/emailOnboardingUtils.js'
+    ]) {
+        const src = fs.readFileSync(path.join(root, rel), 'utf8');
+        assert.ok(!src.includes('gridTemplateColumns'), `${rel} no debe usar gridTemplateColumns inline`);
+        assert.ok(!src.includes('window.confirm'), `${rel} no debe usar window.confirm`);
+        assert.ok(!src.includes('react-hot-toast'), `${rel} no debe usar react-hot-toast`);
+    }
+});

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { RefreshCw, AlertTriangle, Sparkles, X } from 'lucide-react';
+import { markPostUpdateEmailPrompt } from '../utils/emailOnboardingUtils';
 
 const CHECK_INTERVAL_MS = 3 * 60 * 1000; // Cada 3 minutos
 const UPDATING_COOLDOWN_MS = 30 * 1000; // 30 segundos de enfriamiento tras aplicar actualización
@@ -167,6 +168,7 @@ export default function UpdateNotifier() {
 
     const handleApplyUpdate = async () => {
         setIsUpdating(true);
+        markPostUpdateEmailPrompt();
         try {
             if (updateInfo.newVersion) {
                 const releaseKey = updateInfo.buildId ? `${updateInfo.newVersion}:${updateInfo.buildId}` : updateInfo.newVersion;

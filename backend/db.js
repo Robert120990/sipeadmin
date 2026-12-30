@@ -2527,12 +2527,15 @@ const initDB = async () => {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             `);
 
-            const emailPerms = [
+            const personalEmailPerms = [
                 ['/dashboard/correo', 'Acceso a Mi Correo Corporativo (IMAP/SMTP)'],
                 ['view_email', 'Consultar bandeja y correos propios'],
                 ['create_email', 'Redactar y enviar correos propios'],
                 ['edit_email', 'Configurar cuenta propia y actualizar banderas de correo'],
-                ['delete_email', 'Eliminar correos propios'],
+                ['delete_email', 'Eliminar correos propios']
+            ];
+            const emailPerms = [
+                ...personalEmailPerms,
                 ['manage_email_global', 'Administrar políticas globales de correo corporativo']
             ];
             for (const [ePermName, ePermDesc] of emailPerms) {
@@ -2542,13 +2545,33 @@ const initDB = async () => {
                 "SELECT id FROM roles WHERE LOWER(name) IN ('admin', 'administrator', 'administrador', 'super admin', 'superadmin', 'super administrador') OR id = 1"
             );
             const [emailPermRows] = await pool.query(
-                'SELECT id FROM permissions WHERE name IN (?)',
+                'SELECT id, name FROM permissions WHERE name IN (?)',
                 [emailPerms.map(p => p[0])]
             );
             for (const r of adminRolesEmail) {
                 for (const ep of emailPermRows) {
                     await pool.query('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [r.id, ep.id]);
                 }
+            }
+
+            // Habilitar Mi Correo Corporativo (permisos personales) para TODOS los roles una sola vez,
+            // preservando futuras revocaciones manuales que haga un administrador en Seguridad -> Permisos.
+            const [allRolesSeededRows] = await pool.query(
+                "SELECT config_key FROM system_config WHERE config_key = 'email_all_roles_seeded_v1' LIMIT 1"
+            );
+            if (!Array.isArray(allRolesSeededRows) || allRolesSeededRows.length === 0) {
+                const personalPermNames = new Set(personalEmailPerms.map(p => p[0]));
+                const personalPermIds = emailPermRows.filter(ep => personalPermNames.has(ep.name)).map(ep => ep.id);
+                const [allRolesRows] = await pool.query('SELECT id FROM roles');
+                for (const r of (allRolesRows || [])) {
+                    for (const pid of personalPermIds) {
+                        await pool.query('INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [r.id, pid]);
+                    }
+                }
+                await pool.query(
+                    "INSERT IGNORE INTO system_config (config_key, config_value, updated_by) VALUES ('email_all_roles_seeded_v1', ?, 'system')",
+                    [JSON.stringify({ enabled_at: new Date().toISOString(), roles_count: (allRolesRows || []).length })]
+                );
             }
         } catch (emailMigErr) {
             console.error('Migration user_email_accounts / email_send_history / system_config:', emailMigErr.message);
