@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Mail, KeyRound, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2,
-    Server, ChevronDown, ChevronUp, Save, Clock, Sparkles
+    Server, ChevronDown, ChevronUp, Save, Clock, Sparkles, ExternalLink
 } from 'lucide-react';
 import Modal from '../Modal';
 import api from '../../services/api';
 import { useToast } from '../Toast';
-import { MAIL_PRESETS, detectMailPreset } from '../../utils/emailSettingsUtils';
+import { MAIL_PRESETS, detectMailPreset, isOutlookEmailDomain } from '../../utils/emailSettingsUtils';
 import { notifyEmailConfigUpdated } from '../../utils/emailPushNotifications';
+import { launchMicrosoftEmailOAuth } from '../../utils/microsoftOAuthPopup';
 import {
     EMAIL_ONBOARDING_SNOOZE_MS,
     clearPostUpdateEmailPrompt,
@@ -40,6 +41,8 @@ export default function EmailOnboardingModal({
     const [showAdvanced, setShowAdvanced] = useState(false);
     const [testing, setTesting] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [connectingMs, setConnectingMs] = useState(false);
+    const [msOAuthConfigured, setMsOAuthConfigured] = useState(false);
     const [testResult, setTestResult] = useState(null);
     const [preset, setPreset] = useState('cpanel');
     const [form, setForm] = useState({
@@ -127,6 +130,7 @@ export default function EmailOnboardingModal({
                     smtp_tls_reject_unauthorized: data?.smtp_tls_reject_unauthorized !== false
                 });
                 setPreset(detectMailPreset(imapHost, smtpHost));
+                setMsOAuthConfigured(Boolean(data?.microsoftOAuth?.configured));
                 setShowAdvanced(Boolean(useSuggested));
                 setTestResult(null);
                 clearPostUpdateEmailPrompt();
@@ -223,6 +227,28 @@ export default function EmailOnboardingModal({
             addToast(err?.response?.data?.message || 'No se pudo probar la conexión de correo.', 'error');
         } finally {
             setTesting(false);
+        }
+    };
+
+    const isOutlookTarget = isOutlookEmailDomain(form.email) || preset === 'outlook';
+
+    const handleConnectMicrosoft = async () => {
+        setConnectingMs(true);
+        try {
+            await launchMicrosoftEmailOAuth({
+                mode: 'create',
+                accountLabel: 'Outlook',
+                email: form.email.trim()
+            });
+            clearPostUpdateEmailPrompt();
+            notifyEmailConfigUpdated();
+            addToast('Correo Outlook / Microsoft conectado correctamente.', 'success');
+            setOpen(false);
+            onOpenEmail?.();
+        } catch (err) {
+            addToast(err?.response?.data?.message || err?.message || 'No se pudo conectar con Microsoft / Outlook.', 'error');
+        } finally {
+            setConnectingMs(false);
         }
     };
 
@@ -403,7 +429,44 @@ export default function EmailOnboardingModal({
                     </div>
                 </div>
 
-                {domainSuggestion && (
+                {isOutlookTarget && (
+                    <div
+                        style={{
+                            padding: '0.6rem 0.75rem',
+                            borderRadius: '6px',
+                            background: 'rgba(37, 99, 235, 0.1)',
+                            border: '1px solid rgba(59, 130, 246, 0.35)',
+                            fontSize: '0.76rem',
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.5rem'
+                        }}
+                    >
+                        <span style={{ flex: '1 1 220px', lineHeight: 1.4 }}>
+                            <strong>Correo Outlook / Hotmail / 365:</strong> Microsoft requiere autorización segura OAuth2 (bloquea contraseñas tradicionales por IMAP/SMTP).
+                        </span>
+                        {msOAuthConfigured ? (
+                            <button
+                                type="button"
+                                className="btn-primary"
+                                onClick={handleConnectMicrosoft}
+                                disabled={connectingMs}
+                                style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                            >
+                                {connectingMs ? <Loader2 size={13} className="spin" /> : <ExternalLink size={13} />}
+                                Conectar con Microsoft
+                            </button>
+                        ) : (
+                            <span style={{ fontSize: '0.73rem', opacity: 0.85 }}>
+                                Actívalo en <strong>Mi Correo → Configuración → Políticas Globales</strong>.
+                            </span>
+                        )}
+                    </div>
+                )}
+
+                {domainSuggestion && !isOutlookTarget && (
                     <div
                         style={{
                             padding: '0.5rem 0.7rem',

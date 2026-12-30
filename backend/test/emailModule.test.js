@@ -7,9 +7,10 @@ const express = require('express');
 
 const emailService = require('../services/emailService');
 const emailAiService = require('../services/emailAiService');
+const microsoftMailService = require('../services/microsoftMailService');
 const { createEmailRouter, hasCredentialTargetChanged, hasEmailAccess } = require('../routes/email');
 const { sanitizeData } = require('../middleware/bitacora');
-const { isEncryptedSecret } = require('../utils/secretCrypto');
+const { encryptConfigSecret, isEncryptedSecret } = require('../utils/secretCrypto');
 
 const startTestServer = (router, mockUser = null) => {
     const app = express();
@@ -900,4 +901,278 @@ test('multi-cuenta (hasta 2 correos): CRUD completo, límite de 2, anti-IDOR, en
     assert.ok(dbSrc.includes('idx_uea_user'), 'db.js debe crear índice no-único idx_uea_user antes de retirar UNIQUE(userId)');
     assert.ok(dbSrc.includes('is_primary'), 'db.js debe incluir columna is_primary para multi-cuenta');
     assert.ok(dbSrc.includes('account_label'), 'db.js debe incluir columna account_label');
+});
+
+test('microsoftMailService + routes/email: soporte completo Outlook / Hotmail / Microsoft 365 (OAuth2 + Graph API)', async () => {
+    // 1. Firma y verificación HMAC-SHA256 del state OAuth2
+    const state = microsoftMailService.signOAuthState({ userId: 7, mode: 'create', accountLabel: 'Outlook' });
+    const parsedState = microsoftMailService.verifyOAuthState(state);
+    assert.equal(parsedState.userId, 7);
+    assert.equal(parsedState.mode, 'create');
+    assert.equal(microsoftMailService.verifyOAuthState(`${state}tampered`), null);
+    assert.equal(microsoftMailService.verifyOAuthState('invalido'), null);
+
+    // 2. Construcción de URL de autorización con tenant common y scopes Graph
+    const authUrl = microsoftMailService.buildMicrosoftAuthUrl({
+        clientId: '11111111-2222-3333-4444-555555555555',
+        tenantId: 'common',
+        redirectUri: 'https://admin.sipesv.com/api/email/oauth/microsoft/callback',
+        state,
+        loginHint: 'jr_1209@outlook.com'
+    });
+    assert.ok(authUrl.startsWith('https://login.microsoftonline.com/common/oauth2/v2.0/authorize?'));
+    assert.ok(authUrl.includes('Mail.ReadWrite'));
+    assert.ok(authUrl.includes('Mail.Send'));
+    assert.ok(authUrl.includes('offline_access'));
+    assert.ok(authUrl.includes('login_hint=jr_1209%40outlook.com'));
+
+    // 3. Renovación automática de token vencido + llamadas Graph (carpetas, detalle con CID, envío, notificaciones)
+    const persisted = [];
+    const graphCalls = [];
+    const mockFetch = async (url, opts = {}) => {
+        graphCalls.push({ url, method: opts.method || 'GET' });
+        if (url.includes('/oauth2/v2.0/token')) {
+            return {
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({
+                    access_token: 'fresh-access-token',
+                    refresh_token: 'rotated-refresh-token',
+                    expires_in: 3600,
+                    scope: 'User.Read Mail.ReadWrite Mail.Send offline_access'
+                })
+            };
+        }
+        if (url.includes('/me/mailFolders?$top=50')) {
+            return {
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({
+                    value: [
+                        { id: 'fld-inbox', displayName: 'Bandeja de entrada', totalItemCount: 12, unreadItemCount: 2 },
+                        { id: 'fld-sent', displayName: 'Elementos enviados', totalItemCount: 5, unreadItemCount: 0 }
+                    ]
+                })
+            };
+        }
+        if (url.includes('/me/mailFolders/inbox?$select=id')) {
+            return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'fld-inbox' }) };
+        }
+        if (url.includes('/me/mailFolders/sentitems?$select=id')) {
+            return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'fld-sent' }) };
+        }
+        if (url.includes('/me/mailFolders/')) {
+            return { ok: true, status: 200, text: async () => JSON.stringify({ totalItemCount: 12, unreadItemCount: 2, value: [] }) };
+        }
+        if (url.includes('/me/sendMail')) {
+            return { ok: true, status: 202, text: async () => '' };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({}) };
+    };
+
+    const expiredAccount = {
+        id: 'ms-acc-1',
+        userId: 7,
+        email: 'jr_1209@outlook.com',
+        auth_type: 'microsoft_oauth',
+        oauth_access_token: encryptConfigSecret('old-token'),
+        oauth_refresh_token: encryptConfigSecret('old-refresh'),
+        oauth_expires_at: new Date(Date.now() - 60000)
+    };
+    const msCtx = {
+        fetch: mockFetch,
+        oauthConfig: { clientId: 'cid-123', clientSecret: 'sec-456', tenantId: 'common' },
+        persistTokens: async (p) => { persisted.push(p); }
+    };
+
+    const boxes = await microsoftMailService.fetchMailboxes(expiredAccount, msCtx);
+    assert.equal(persisted.length, 1, 'Debe renovar y persistir tokens cifrados al expirar');
+    assert.ok(isEncryptedSecret(persisted[0].accessTokenEnc));
+    assert.ok(isEncryptedSecret(persisted[0].refreshTokenEnc));
+    assert.equal(boxes[0].path, 'INBOX');
+    assert.equal(boxes[0].specialUse, '\\Inbox');
+    assert.equal(boxes[1].specialUse, '\\Sent');
+
+    const sentRes = await microsoftMailService.sendEmail(expiredAccount, {
+        to: 'dest@sipesv.com',
+        subject: 'Prueba Outlook Graph',
+        html: '<p>Hola desde Outlook</p>',
+        attachments: [{ filename: 'nota.txt', contentType: 'text/plain', contentBase64: Buffer.from('ok').toString('base64') }]
+    }, {}, msCtx);
+    assert.equal(sentRes.success, true);
+    assert.equal(sentRes.to[0], 'dest@sipesv.com');
+    assert.ok(graphCalls.some((c) => c.url.includes('/me/sendMail') && c.method === 'POST'));
+
+    // 4. Rutas OAuth2 en routes/email: settings (admin only), start, callback (sin JWT) y edición de cuenta OAuth sin password
+    const sysCfg = new Map();
+    const accountsStore = [];
+    const mockDb = {
+        async query(sql, params = []) {
+            if (/SELECT config_value FROM system_config WHERE config_key = 'email_microsoft_oauth'/i.test(sql)) {
+                const v = sysCfg.get('email_microsoft_oauth');
+                return [v ? [{ config_value: v }] : []];
+            }
+            if (/INSERT INTO system_config[\s\S]*email_microsoft_oauth/i.test(sql)) {
+                sysCfg.set('email_microsoft_oauth', params[0]);
+                return [{ affectedRows: 1 }];
+            }
+            if (/FROM system_config/i.test(sql)) return [[]];
+            if (/SELECT \* FROM user_email_accounts WHERE userId = \?/i.test(sql)) {
+                const uid = Number(params[0]);
+                return [accountsStore.filter((a) => Number(a.userId) === uid).map((a) => ({ ...a }))];
+            }
+            if (/SELECT email FROM users WHERE id = \?/i.test(sql)) return [[{ email: 'jr_1209@outlook.com' }]];
+            if (/SELECT id(, username)? FROM users WHERE LOWER\((email|username)\)/i.test(sql)) return [[]];
+            if (/SELECT userId(, email)? FROM user_email_accounts WHERE LOWER\(email\)/i.test(sql)) return [[]];
+            if (/INSERT INTO user_email_accounts/i.test(sql)) {
+                accountsStore.push({
+                    id: params[0],
+                    userId: Number(params[1]),
+                    email: params[2],
+                    account_label: params[3],
+                    is_primary: Number(params[4]),
+                    auth_type: 'microsoft_oauth',
+                    display_name: params[5],
+                    password: '',
+                    oauth_access_token: params[6],
+                    oauth_refresh_token: params[7],
+                    oauth_expires_at: params[8],
+                    oauth_scope: params[9],
+                    imap_host: 'outlook.office365.com',
+                    imap_port: 993,
+                    imap_secure: 1,
+                    smtp_host: 'smtp.office365.com',
+                    smtp_port: 587,
+                    smtp_secure: 0,
+                    preferences_json: params[10],
+                    templates_json: '{}',
+                    contacts_json: '[]'
+                });
+                return [{ affectedRows: 1 }];
+            }
+            if (/UPDATE user_email_accounts[\s\S]*SET email = \?/i.test(sql)) {
+                const id = params[params.length - 2];
+                const acc = accountsStore.find((a) => a.id === id);
+                if (acc) acc.account_label = params[1];
+                return [{ affectedRows: 1 }];
+            }
+            return [[]];
+        }
+    };
+
+    const mockMsRouterSvc = {
+        ...microsoftMailService,
+        async exchangeCodeForTokens() {
+            return {
+                accessToken: 'cb-access',
+                refreshToken: 'cb-refresh',
+                expiresAt: new Date(Date.now() + 3600000),
+                scope: 'User.Read Mail.ReadWrite Mail.Send offline_access'
+            };
+        },
+        async fetchMicrosoftProfile() {
+            return { email: 'jr_1209@outlook.com', displayName: 'Robert Outlook' };
+        },
+        async fetchMailboxes() {
+            return [{ path: 'INBOX', name: 'Inbox', specialUse: '\\Inbox', total: 3, unseen: 1 }];
+        }
+    };
+
+    const router = createEmailRouter({
+        getDb: () => mockDb,
+        microsoftMailService: mockMsRouterSvc,
+        authenticateToken: (req, res, next) => {
+            if (!req.user) return res.status(401).json({ message: 'No auth' });
+            return next();
+        }
+    });
+
+    // 4a. Usuario no-admin NO puede guardar credenciales Microsoft (403)
+    const userSrv = await startTestServer(router, { id: 6, username: 'dania', role_id: 2, role: 'Asistente', permissions: ['/dashboard/correo'] });
+    try {
+        const denied = await requestJson(`${userSrv.baseUrl}/api/email/oauth/microsoft/settings`, {
+            method: 'PUT',
+            body: { clientId: 'cid-1', clientSecret: 'sec-1' }
+        });
+        assert.equal(denied.status, 403);
+    } finally {
+        userSrv.server.close();
+    }
+
+    // 4b. Admin configura credenciales Microsoft, inicia flujo, completa callback SIN Bearer y lista carpetas vía Graph
+    const adminSrv = await startTestServer(router, { id: 1, username: 'admin', nombre: 'Admin', role_id: 1, role: 'Administrator', permissions: [] });
+    let capturedState = '';
+    try {
+        const saveCreds = await requestJson(`${adminSrv.baseUrl}/api/email/oauth/microsoft/settings`, {
+            method: 'PUT',
+            body: { clientId: '11111111-2222-3333-4444-555555555555', clientSecret: 'SuperSecretMs!', tenantId: 'common' }
+        });
+        assert.equal(saveCreds.status, 200);
+        assert.equal(saveCreds.json.microsoftOAuth.configured, true);
+        assert.equal(saveCreds.json.microsoftOAuth.clientSecret, undefined, 'Nunca exponer clientSecret');
+
+        const startRes = await requestJson(`${adminSrv.baseUrl}/api/email/oauth/microsoft/start`, {
+            method: 'POST',
+            body: { mode: 'create', account_label: 'Mi Outlook', email: 'jr_1209@outlook.com' }
+        });
+        assert.equal(startRes.status, 200);
+        assert.ok(startRes.json.authUrl.includes('login.microsoftonline.com/common/oauth2/v2.0/authorize'));
+        capturedState = new URL(startRes.json.authUrl).searchParams.get('state');
+        assert.ok(capturedState);
+    } finally {
+        adminSrv.server.close();
+    }
+
+    // Callback SIN req.user (simula redirección directa desde Microsoft)
+    const publicCbSrv = await startTestServer(router, null);
+    try {
+        const badCb = await requestJson(`${publicCbSrv.baseUrl}/api/email/oauth/microsoft/callback?code=abc&state=invalido`);
+        assert.equal(badCb.status, 400);
+
+        const okCb = await requestJson(`${publicCbSrv.baseUrl}/api/email/oauth/microsoft/callback?code=valid-code&state=${encodeURIComponent(capturedState)}`);
+        assert.equal(okCb.status, 200);
+        assert.ok(okCb.raw.includes('sipe-email-oauth-result'));
+        assert.equal(accountsStore.length, 1);
+        assert.equal(accountsStore[0].auth_type, 'microsoft_oauth');
+        assert.equal(accountsStore[0].email, 'jr_1209@outlook.com');
+        assert.ok(isEncryptedSecret(accountsStore[0].oauth_refresh_token));
+    } finally {
+        publicCbSrv.server.close();
+    }
+
+    // Despacho Graph en /mailboxes + actualización de etiqueta sin exigir password
+    const adminAfterSrv = await startTestServer(router, { id: 1, username: 'admin', nombre: 'Admin', role_id: 1, role: 'Administrator', permissions: [] });
+    try {
+        const mbRes = await requestJson(`${adminAfterSrv.baseUrl}/api/email/mailboxes?accountId=${encodeURIComponent(accountsStore[0].id)}`);
+        assert.equal(mbRes.status, 200);
+        assert.equal(mbRes.json.mailboxes[0].path, 'INBOX');
+
+        const updRes = await requestJson(`${adminAfterSrv.baseUrl}/api/email/config`, {
+            method: 'POST',
+            body: {
+                accountId: accountsStore[0].id,
+                email: 'jr_1209@outlook.com',
+                account_label: 'Outlook Principal',
+                display_name: 'Robert'
+            }
+        });
+        assert.equal(updRes.status, 200);
+        assert.equal(accountsStore[0].account_label, 'Outlook Principal');
+    } finally {
+        adminAfterSrv.server.close();
+    }
+
+    // 5. Helpers frontend y reglas AGENTS.md
+    const { isOutlookEmailDomain } = await import('../../frontend/src/utils/emailSettingsUtils.js');
+    assert.equal(isOutlookEmailDomain('jr_1209@outlook.com'), true);
+    assert.equal(isOutlookEmailDomain('alguien@hotmail.es'), true);
+    assert.equal(isOutlookEmailDomain('usuario@live.com'), true);
+    assert.equal(isOutlookEmailDomain('dania.climaco@sipesv.com'), false);
+
+    const root = path.resolve(__dirname, '..', '..');
+    const dbSrc = fs.readFileSync(path.join(root, 'backend/db.js'), 'utf8');
+    assert.ok(dbSrc.includes('oauth_refresh_token') && dbSrc.includes('auth_type'));
+    const popupSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/microsoftOAuthPopup.js'), 'utf8');
+    assert.ok(popupSrc.includes('sipe-email-oauth-result'));
+    assert.ok(!popupSrc.includes('window.confirm'));
 });

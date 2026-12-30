@@ -267,6 +267,14 @@ export const formatBytes = (bytes = 0) => {
 
 export const MAX_USER_EMAIL_ACCOUNTS = 2;
 
+export const isOutlookEmailDomain = (email = '') => {
+    const clean = String(email || '').trim().toLowerCase();
+    const at = clean.lastIndexOf('@');
+    if (at <= 0) return false;
+    const domain = clean.slice(at + 1);
+    return /^(outlook|hotmail|live|msn)\.[a-z.]{2,}$/i.test(domain);
+};
+
 export const extractEmailAccounts = (config) => {
     if (!config || typeof config !== 'object') return [];
     if (Array.isArray(config.accounts) && config.accounts.length > 0) {

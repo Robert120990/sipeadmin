@@ -2513,6 +2513,21 @@ const initDB = async () => {
                 if (!colNames.has('is_primary')) {
                     await pool.query('ALTER TABLE user_email_accounts ADD COLUMN is_primary TINYINT(1) NOT NULL DEFAULT 0 AFTER account_label');
                 }
+                if (!colNames.has('auth_type')) {
+                    await pool.query("ALTER TABLE user_email_accounts ADD COLUMN auth_type VARCHAR(30) NOT NULL DEFAULT 'password' AFTER is_primary");
+                }
+                if (!colNames.has('oauth_access_token')) {
+                    await pool.query('ALTER TABLE user_email_accounts ADD COLUMN oauth_access_token LONGTEXT NULL AFTER password');
+                }
+                if (!colNames.has('oauth_refresh_token')) {
+                    await pool.query('ALTER TABLE user_email_accounts ADD COLUMN oauth_refresh_token LONGTEXT NULL AFTER oauth_access_token');
+                }
+                if (!colNames.has('oauth_expires_at')) {
+                    await pool.query('ALTER TABLE user_email_accounts ADD COLUMN oauth_expires_at DATETIME NULL AFTER oauth_refresh_token');
+                }
+                if (!colNames.has('oauth_scope')) {
+                    await pool.query('ALTER TABLE user_email_accounts ADD COLUMN oauth_scope VARCHAR(500) NULL AFTER oauth_expires_at');
+                }
 
                 const [ueaIndexes] = await pool.query('SHOW INDEX FROM user_email_accounts');
                 const hasNonUniqueUserIdx = (ueaIndexes || []).some(

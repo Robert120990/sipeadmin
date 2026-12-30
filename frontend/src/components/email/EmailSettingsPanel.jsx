@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Server, KeyRound, CheckCircle2, AlertCircle, Loader2, Save, Trash2,
-    Send, Users, RefreshCw, Plus, Shield, Bell, FileText, Edit3, Star, Mail, X
+    Send, Users, RefreshCw, Plus, Shield, Bell, FileText, Edit3, Star, Mail, X,
+    ExternalLink, Copy
 } from 'lucide-react';
 import RichEmailEditor from './RichEmailEditor';
 import api from '../../services/api';
@@ -12,10 +13,12 @@ import {
     detectMailPreset,
     DOCUMENT_TEMPLATE_DEFS,
     extractEmailAccounts,
+    isOutlookEmailDomain,
     MAIL_PRESETS,
     MAX_USER_EMAIL_ACCOUNTS
 } from '../../utils/emailSettingsUtils';
 import { detectPresetSuggestionByEmail } from '../../utils/emailOnboardingUtils';
+import { launchMicrosoftEmailOAuth } from '../../utils/microsoftOAuthPopup';
 import {
     getNotificationPermission,
     notifyEmailConfigUpdated,
@@ -115,6 +118,49 @@ export default function EmailSettingsPanel({
         defaultSignatureHtml: ''
     });
     const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
+    const [msOAuthStatus, setMsOAuthStatus] = useState({
+        configured: Boolean(config?.microsoftOAuth?.configured),
+        source: 'none',
+        clientId: '',
+        hasClientSecret: false,
+        tenantId: 'common',
+        redirectUri: config?.microsoftOAuth?.redirectUri || 'https://admin.sipesv.com/api/email/oauth/microsoft/callback'
+    });
+    const [msOAuthForm, setMsOAuthForm] = useState({
+        clientId: '',
+        clientSecret: '',
+        tenantId: 'common',
+        redirectUri: ''
+    });
+    const [connectingMs, setConnectingMs] = useState(false);
+    const [savingMsOAuth, setSavingMsOAuth] = useState(false);
+
+    const loadMicrosoftOAuthStatus = useCallback(async () => {
+        try {
+            const { data } = await api.get('/email/oauth/microsoft/status');
+            if (!data) return;
+            setMsOAuthStatus({
+                configured: Boolean(data.configured),
+                source: data.source || 'none',
+                clientId: data.clientId || '',
+                hasClientSecret: Boolean(data.hasClientSecret),
+                tenantId: data.tenantId || 'common',
+                redirectUri: data.redirectUri || 'https://admin.sipesv.com/api/email/oauth/microsoft/callback'
+            });
+            setMsOAuthForm((prev) => ({
+                ...prev,
+                clientId: data.clientId || prev.clientId || '',
+                tenantId: data.tenantId || 'common',
+                redirectUri: prev.redirectUri || ''
+            }));
+        } catch {
+            // noop
+        }
+    }, []);
+
+    useEffect(() => {
+        loadMicrosoftOAuthStatus();
+    }, [loadMicrosoftOAuthStatus]);
 
     useEffect(() => {
         const syncPerm = () => setNotifPerm(getNotificationPermission());
@@ -281,12 +327,93 @@ export default function EmailSettingsPanel({
         onSelectAccount?.(accId);
     };
 
+    const isCurrentMicrosoftOAuth = Boolean(!isAddingNew && currentAccount?.auth_type === 'microsoft_oauth');
+    const showOutlookOAuthCard = isCurrentMicrosoftOAuth || preset === 'outlook' || isOutlookEmailDomain(form.email);
+
+    const handleConnectMicrosoft = async () => {
+        if (!msOAuthStatus.configured) {
+            if (canManageGlobal) {
+                setActiveTab('global');
+                addToast('Configura primero Client ID y Client Secret de Microsoft en Políticas Globales.', 'warning');
+            } else {
+                addToast('Pide a un administrador activar Outlook / Microsoft 365 en Políticas Globales.', 'warning');
+            }
+            return;
+        }
+        setConnectingMs(true);
+        try {
+            const mode = isAddingNew || accounts.length === 0 ? 'create' : 'update';
+            const res = await launchMicrosoftEmailOAuth({
+                mode,
+                accountId: mode === 'update' ? currentAccount?.id : null,
+                accountLabel: form.account_label || 'Outlook',
+                email: form.email || ''
+            });
+            const { data: freshConfig } = await api.get('/email/config', {
+                params: res?.accountId ? { accountId: res.accountId } : undefined
+            });
+            setIsAddingNew(false);
+            onCancelAddAccount?.();
+            if (freshConfig?.activeAccountId) {
+                setEditingAccountId(freshConfig.activeAccountId);
+                onSelectAccount?.(freshConfig.activeAccountId);
+            }
+            notifyEmailConfigUpdated();
+            addToast(`Cuenta Outlook "${res?.email || freshConfig?.email || ''}" conectada correctamente.`, 'success');
+            onSaved?.(freshConfig);
+        } catch (err) {
+            addToast(err?.response?.data?.message || err?.message || 'No se pudo conectar con Microsoft / Outlook.', 'error');
+        } finally {
+            setConnectingMs(false);
+        }
+    };
+
+    const handleSaveMicrosoftOAuthSettings = async () => {
+        if (!msOAuthForm.clientId.trim()) {
+            addToast('Ingresa el Application (client) ID de Microsoft Entra ID.', 'warning');
+            return;
+        }
+        if (!msOAuthForm.clientSecret.trim() && !msOAuthStatus.hasClientSecret) {
+            addToast('Ingresa el Client Secret generado en Microsoft Entra ID.', 'warning');
+            return;
+        }
+        setSavingMsOAuth(true);
+        try {
+            const { data } = await api.put('/email/oauth/microsoft/settings', {
+                clientId: msOAuthForm.clientId.trim(),
+                clientSecret: msOAuthForm.clientSecret.trim() || undefined,
+                tenantId: msOAuthForm.tenantId.trim() || 'common',
+                redirectUri: msOAuthForm.redirectUri.trim() || undefined
+            });
+            setMsOAuthForm((prev) => ({ ...prev, clientSecret: '' }));
+            if (data?.microsoftOAuth) {
+                setMsOAuthStatus(data.microsoftOAuth);
+            } else {
+                await loadMicrosoftOAuthStatus();
+            }
+            addToast('Integración Microsoft / Outlook (OAuth2) activada correctamente.', 'success');
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'Error al guardar credenciales de Microsoft.', 'error');
+        } finally {
+            setSavingMsOAuth(false);
+        }
+    };
+
+    const handleCopyRedirectUri = async () => {
+        try {
+            await navigator.clipboard.writeText(msOAuthStatus.redirectUri);
+            addToast('URL de redirección copiada al portapapeles.', 'success');
+        } catch {
+            addToast('Copia manualmente la URL de redirección mostrada.', 'warning');
+        }
+    };
+
     const handleSave = async () => {
         if (!form.email.trim()) {
             addToast('El correo electrónico es obligatorio.', 'warning');
             return;
         }
-        if ((isAddingNew || !currentAccount?.hasPassword) && !form.password.trim()) {
+        if (!isCurrentMicrosoftOAuth && (isAddingNew || !currentAccount?.hasPassword) && !form.password.trim()) {
             addToast('Ingresa la contraseña de esta cuenta de correo.', 'warning');
             return;
         }
@@ -635,22 +762,97 @@ export default function EmailSettingsPanel({
                         </div>
                     )}
 
-                    <div>
-                        <label style={labelStyle}>Proveedor / Preconfiguración</label>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
-                            {MAIL_PRESETS.map((p) => (
-                                <button
-                                    key={p.id}
-                                    type="button"
-                                    className={preset === p.id ? 'btn-primary' : 'btn-secondary'}
-                                    onClick={() => applyPreset(p.id)}
-                                    style={{ height: '30px', fontSize: '0.74rem', padding: '0 0.6rem' }}
-                                >
-                                    {p.label}
-                                </button>
-                            ))}
+                    {!isCurrentMicrosoftOAuth && (
+                        <div>
+                            <label style={labelStyle}>Proveedor / Preconfiguración</label>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                                {MAIL_PRESETS.map((p) => (
+                                    <button
+                                        key={p.id}
+                                        type="button"
+                                        className={preset === p.id ? 'btn-primary' : 'btn-secondary'}
+                                        onClick={() => applyPreset(p.id)}
+                                        style={{ height: '30px', fontSize: '0.74rem', padding: '0 0.6rem' }}
+                                    >
+                                        {p.label}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
-                    </div>
+                    )}
+
+                    {showOutlookOAuthCard && (
+                        <div
+                            className="card glass"
+                            style={{
+                                padding: '0.75rem 0.9rem',
+                                border: isCurrentMicrosoftOAuth
+                                    ? '1px solid rgba(74, 222, 128, 0.35)'
+                                    : '1px solid rgba(59, 130, 246, 0.4)',
+                                background: isCurrentMicrosoftOAuth
+                                    ? 'rgba(34, 197, 94, 0.08)'
+                                    : 'rgba(37, 99, 235, 0.08)',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '0.65rem'
+                            }}
+                        >
+                            <div style={{ flex: '1 1 280px', fontSize: '0.78rem', lineHeight: 1.45 }}>
+                                {isCurrentMicrosoftOAuth ? (
+                                    <>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600, color: '#4ade80' }}>
+                                            <CheckCircle2 size={15} /> Conectado vía Microsoft / Outlook (OAuth2)
+                                        </div>
+                                        <div style={{ opacity: 0.85, marginTop: '0.15rem' }}>
+                                            Tu buzón <strong>{currentAccount?.email}</strong> usa Microsoft Graph API con renovación automática de tokens (sin contraseña en texto plano).
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div style={{ fontWeight: 600 }}>
+                                            Conexión oficial para Outlook, Hotmail, Live y Microsoft 365
+                                        </div>
+                                        <div style={{ opacity: 0.82, marginTop: '0.15rem' }}>
+                                            Microsoft deshabilitó el inicio de sesión con contraseña normal en Outlook/Hotmail. Conecta tu cuenta de forma segura con OAuth2 en un clic.
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                                {msOAuthStatus.configured ? (
+                                    <button
+                                        type="button"
+                                        className="btn-primary"
+                                        onClick={handleConnectMicrosoft}
+                                        disabled={connectingMs}
+                                        style={{ height: '36px', fontSize: '0.8rem', padding: '0 0.95rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                                    >
+                                        {connectingMs ? <Loader2 size={14} className="spin" /> : <ExternalLink size={14} />}
+                                        {connectingMs
+                                            ? 'Esperando a Microsoft...'
+                                            : (isCurrentMicrosoftOAuth ? 'Reconectar con Microsoft' : 'Conectar con Microsoft / Outlook')}
+                                    </button>
+                                ) : (
+                                    canManageGlobal ? (
+                                        <button
+                                            type="button"
+                                            className="btn-primary"
+                                            onClick={() => setActiveTab('global')}
+                                            style={{ height: '36px', fontSize: '0.78rem', padding: '0 0.9rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                                        >
+                                            <Shield size={14} /> Activar Outlook en Políticas Globales
+                                        </button>
+                                    ) : (
+                                        <span style={{ fontSize: '0.74rem', opacity: 0.8 }}>
+                                            Solicita a un administrador activar Outlook en Políticas Globales.
+                                        </span>
+                                    )
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     <div className="form-grid form-grid-2">
                         <div>
@@ -658,9 +860,10 @@ export default function EmailSettingsPanel({
                             <input
                                 type="email"
                                 value={form.email}
+                                disabled={isCurrentMicrosoftOAuth}
                                 onChange={(e) => setForm({ ...form, email: e.target.value })}
-                                placeholder={isAddingNew ? 'segundo.correo@andelsa.com.sv' : 'usuario@sipesv.com'}
-                                style={inputStyle}
+                                placeholder={isAddingNew ? 'segundo.correo@outlook.com' : 'usuario@sipesv.com'}
+                                style={{ ...inputStyle, ...(isCurrentMicrosoftOAuth ? { opacity: 0.75 } : {}) }}
                             />
                         </div>
                         <div>
@@ -669,7 +872,7 @@ export default function EmailSettingsPanel({
                                 type="text"
                                 value={form.account_label}
                                 onChange={(e) => setForm({ ...form, account_label: e.target.value })}
-                                placeholder={isAddingNew ? 'Ej: Andelsa / Contabilidad 2' : 'Ej: SIPE Principal'}
+                                placeholder={isAddingNew ? 'Ej: Outlook / Andelsa' : 'Ej: SIPE Principal'}
                                 maxLength={80}
                                 style={inputStyle}
                             />
@@ -678,30 +881,34 @@ export default function EmailSettingsPanel({
                             <label style={labelStyle}>Nombre visible (Remitente)</label>
                             <input type="text" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} placeholder="Ej: Raúl Sosa - SIPE" style={inputStyle} />
                         </div>
-                        <div>
-                            <label style={labelStyle}>
-                                <KeyRound size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-                                Contraseña {hasExistingPassword ? '(guardada cifrada)' : '*'}
-                            </label>
-                            <input
-                                type="password"
-                                value={form.password}
-                                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                                placeholder={hasExistingPassword ? 'Dejar en blanco para conservar' : 'Contraseña o App Password'}
-                                style={inputStyle}
-                            />
-                        </div>
-                        <div>
-                            <label style={labelStyle}>Usuario de autenticación (opcional)</label>
-                            <input type="text" value={form.auth_username} onChange={(e) => setForm({ ...form, auth_username: e.target.value })} placeholder="Igual al correo si queda vacío" style={inputStyle} />
-                        </div>
+                        {!isCurrentMicrosoftOAuth && (
+                            <>
+                                <div>
+                                    <label style={labelStyle}>
+                                        <KeyRound size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                                        Contraseña {hasExistingPassword ? '(guardada cifrada)' : '*'}
+                                    </label>
+                                    <input
+                                        type="password"
+                                        value={form.password}
+                                        onChange={(e) => setForm({ ...form, password: e.target.value })}
+                                        placeholder={hasExistingPassword ? 'Dejar en blanco para conservar' : 'Contraseña o App Password'}
+                                        style={inputStyle}
+                                    />
+                                </div>
+                                <div>
+                                    <label style={labelStyle}>Usuario de autenticación (opcional)</label>
+                                    <input type="text" value={form.auth_username} onChange={(e) => setForm({ ...form, auth_username: e.target.value })} placeholder="Igual al correo si queda vacío" style={inputStyle} />
+                                </div>
+                            </>
+                        )}
                         <div>
                             <label style={labelStyle}>Responder a (Reply-To, opcional)</label>
                             <input type="email" value={form.reply_to} onChange={(e) => setForm({ ...form, reply_to: e.target.value })} style={inputStyle} />
                         </div>
                     </div>
 
-                    {domainSuggestion && (
+                    {!isCurrentMicrosoftOAuth && domainSuggestion && (
                         <div
                             className="card glass"
                             style={{
@@ -727,33 +934,35 @@ export default function EmailSettingsPanel({
                         </div>
                     )}
 
-                    <div className="form-grid form-grid-3">
-                        <div>
-                            <label style={labelStyle}>Servidor IMAP (Entrante)</label>
-                            <input type="text" value={form.imap_host} onChange={(e) => setForm({ ...form, imap_host: e.target.value })} style={inputStyle} />
-                        </div>
-                        <div>
-                            <label style={labelStyle}>Puerto IMAP</label>
-                            <input type="number" value={form.imap_port} onChange={(e) => setForm({ ...form, imap_port: Number(e.target.value) })} style={{ ...inputStyle, maxWidth: '130px' }} />
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', justifyContent: 'center' }}>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={form.imap_secure} onChange={(e) => setForm({ ...form, imap_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL / TLS</label>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={!form.imap_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, imap_tls_reject_unauthorized: !e.target.checked })} style={{ width: '16px', height: '16px' }} /> Permitir certificado TLS autofirmado</label>
-                        </div>
+                    {!isCurrentMicrosoftOAuth && (
+                        <div className="form-grid form-grid-3">
+                            <div>
+                                <label style={labelStyle}>Servidor IMAP (Entrante)</label>
+                                <input type="text" value={form.imap_host} onChange={(e) => setForm({ ...form, imap_host: e.target.value })} style={inputStyle} />
+                            </div>
+                            <div>
+                                <label style={labelStyle}>Puerto IMAP</label>
+                                <input type="number" value={form.imap_port} onChange={(e) => setForm({ ...form, imap_port: Number(e.target.value) })} style={{ ...inputStyle, maxWidth: '130px' }} />
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', justifyContent: 'center' }}>
+                                <label style={checkLabelStyle}><input type="checkbox" checked={form.imap_secure} onChange={(e) => setForm({ ...form, imap_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL / TLS</label>
+                                <label style={checkLabelStyle}><input type="checkbox" checked={!form.imap_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, imap_tls_reject_unauthorized: !e.target.checked })} style={{ width: '16px', height: '16px' }} /> Permitir certificado TLS autofirmado</label>
+                            </div>
 
-                        <div>
-                            <label style={labelStyle}>Servidor SMTP (Saliente)</label>
-                            <input type="text" value={form.smtp_host} onChange={(e) => setForm({ ...form, smtp_host: e.target.value })} style={inputStyle} />
+                            <div>
+                                <label style={labelStyle}>Servidor SMTP (Saliente)</label>
+                                <input type="text" value={form.smtp_host} onChange={(e) => setForm({ ...form, smtp_host: e.target.value })} style={inputStyle} />
+                            </div>
+                            <div>
+                                <label style={labelStyle}>Puerto SMTP</label>
+                                <input type="number" value={form.smtp_port} onChange={(e) => setForm({ ...form, smtp_port: Number(e.target.value) })} style={{ ...inputStyle, maxWidth: '130px' }} />
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', justifyContent: 'center' }}>
+                                <label style={checkLabelStyle}><input type="checkbox" checked={form.smtp_secure} onChange={(e) => setForm({ ...form, smtp_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL / TLS</label>
+                                <label style={checkLabelStyle}><input type="checkbox" checked={!form.smtp_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, smtp_tls_reject_unauthorized: !e.target.checked })} style={{ width: '16px', height: '16px' }} /> Permitir certificado TLS autofirmado</label>
+                            </div>
                         </div>
-                        <div>
-                            <label style={labelStyle}>Puerto SMTP</label>
-                            <input type="number" value={form.smtp_port} onChange={(e) => setForm({ ...form, smtp_port: Number(e.target.value) })} style={{ ...inputStyle, maxWidth: '130px' }} />
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', justifyContent: 'center' }}>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={form.smtp_secure} onChange={(e) => setForm({ ...form, smtp_secure: e.target.checked })} style={{ width: '16px', height: '16px' }} /> SSL / TLS</label>
-                            <label style={checkLabelStyle}><input type="checkbox" checked={!form.smtp_tls_reject_unauthorized} onChange={(e) => setForm({ ...form, smtp_tls_reject_unauthorized: !e.target.checked })} style={{ width: '16px', height: '16px' }} /> Permitir certificado TLS autofirmado</label>
-                        </div>
-                    </div>
+                    )}
 
                     <div className="form-grid form-grid-2">
                         <div>
@@ -1012,6 +1221,96 @@ export default function EmailSettingsPanel({
                         <button type="button" className="btn-primary" onClick={handleSaveGlobal} disabled={saving} style={{ height: '36px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
                             {saving ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Guardar políticas globales
                         </button>
+                    </div>
+
+                    <div
+                        className="card glass"
+                        style={{
+                            padding: '0.9rem 1rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.7rem',
+                            border: '1px solid rgba(59, 130, 246, 0.3)'
+                        }}
+                    >
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                            <strong style={{ fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                                <Mail size={15} /> Integración Outlook / Hotmail / Microsoft 365 (OAuth2)
+                            </strong>
+                            <span className={`badge ${msOAuthStatus.configured ? 'badge-active' : 'badge-inactive'}`} style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem' }}>
+                                {msOAuthStatus.configured ? `Activa (${msOAuthStatus.source.toUpperCase()})` : 'Pendiente de configurar'}
+                            </span>
+                        </div>
+
+                        <div style={{ fontSize: '0.77rem', opacity: 0.85, lineHeight: 1.5 }}>
+                            Microsoft exige OAuth2 para cuentas <strong>@outlook.com, @hotmail.com, @live.com y Microsoft 365</strong>. Registra una app gratuita (sin tarjeta) en{' '}
+                            <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa' }}>
+                                Microsoft Entra ID (App registrations)
+                            </a>
+                            : elige <em>&quot;Cuentas en cualquier directorio organizativo y cuentas personales de Microsoft&quot;</em>, agrega la URI Web de abajo y los permisos delegados de Microsoft Graph <code>User.Read</code>, <code>Mail.ReadWrite</code>, <code>Mail.Send</code> y <code>offline_access</code>.
+                        </div>
+
+                        <div>
+                            <label style={labelStyle}>URI de redirección (Web) a registrar en Microsoft</label>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                                <input
+                                    type="text"
+                                    readOnly
+                                    value={msOAuthStatus.redirectUri}
+                                    style={{ ...inputStyle, flex: '1 1 280px', fontFamily: 'monospace', fontSize: '0.78rem' }}
+                                />
+                                <button type="button" className="btn-secondary" onClick={handleCopyRedirectUri} style={{ height: '36px', fontSize: '0.78rem', padding: '0 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                    <Copy size={13} /> Copiar URI
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="form-grid form-grid-2">
+                            <div>
+                                <label style={labelStyle}>Application (client) ID *</label>
+                                <input
+                                    type="text"
+                                    value={msOAuthForm.clientId}
+                                    onChange={(e) => setMsOAuthForm({ ...msOAuthForm, clientId: e.target.value })}
+                                    placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                                    style={inputStyle}
+                                />
+                            </div>
+                            <div>
+                                <label style={labelStyle}>
+                                    Client Secret (Value) {msOAuthStatus.hasClientSecret ? '(guardado cifrado)' : '*'}
+                                </label>
+                                <input
+                                    type="password"
+                                    value={msOAuthForm.clientSecret}
+                                    onChange={(e) => setMsOAuthForm({ ...msOAuthForm, clientSecret: e.target.value })}
+                                    placeholder={msOAuthStatus.hasClientSecret ? 'Dejar vacío para conservar el actual' : 'Pegar Value del secreto'}
+                                    style={inputStyle}
+                                />
+                            </div>
+                            <div>
+                                <label style={labelStyle}>Tenant ID (usar &quot;common&quot; para Outlook + 365)</label>
+                                <input
+                                    type="text"
+                                    value={msOAuthForm.tenantId}
+                                    onChange={(e) => setMsOAuthForm({ ...msOAuthForm, tenantId: e.target.value })}
+                                    placeholder="common"
+                                    style={inputStyle}
+                                />
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                                <button
+                                    type="button"
+                                    className="btn-primary"
+                                    onClick={handleSaveMicrosoftOAuthSettings}
+                                    disabled={savingMsOAuth}
+                                    style={{ height: '36px', fontSize: '0.8rem', padding: '0 1rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                                >
+                                    {savingMsOAuth ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
+                                    Guardar credenciales Microsoft
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             )}

@@ -649,8 +649,8 @@ export default function CorreoCorporativo() {
                     </h1>
                     <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.8rem', opacity: 0.75 }}>
                         {isConfigured
-                            ? `Conectado como ${activeAccount?.email || config?.email}${accounts.length > 1 ? ` · ${accounts.length} cuentas activas` : ''} · IMAP/SMTP con Copiloto IA`
-                            : 'Configura hasta 2 buzones personales IMAP/SMTP (independiente del SMTP global de alertas)'}
+                            ? `Conectado como ${activeAccount?.email || config?.email}${accounts.length > 1 ? ` · ${accounts.length} cuentas activas` : ''} · ${activeAccount?.auth_type === 'microsoft_oauth' ? 'Microsoft / Outlook OAuth2' : 'IMAP/SMTP'} con Copiloto IA`
+                            : 'Configura hasta 2 buzones personales (SIPE, Outlook/365, Gmail, etc.)'}
                     </p>
                 </div>
 

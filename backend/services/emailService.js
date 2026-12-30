@@ -1056,14 +1056,21 @@ const resolveAccountPassword = (config) => {
     return decryptPassword(config.password);
 };
 
-const sanitizeMailConnectionError = (error, protocol = 'IMAP') => {
+const sanitizeMailConnectionError = (error, protocol = 'IMAP', hostHint = '') => {
     if (Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500) {
         return error.message || `Error de configuración ${protocol}.`;
+    }
+    const raw = `${error?.code || ''} ${error?.responseCode || ''} ${error?.response || ''} ${error?.message || ''}`.toLowerCase();
+    const isOutlookHost = /(outlook\.office365\.com|smtp\.office365\.com|smtp-mail\.outlook\.com|imap-mail\.outlook\.com)/i.test(String(hostHint || ''));
+    if (
+        isOutlookHost
+        && (/5\.7\.139|basic authentication|authentication unsuccessful|eauth|535|auth|login failed|command failed/i.test(raw))
+    ) {
+        return 'Microsoft / Outlook deshabilitó el acceso con contraseña normal por IMAP/SMTP. Usa el botón "Conectar con Microsoft / Outlook (OAuth2)" en Configuración.';
     }
     if (process.env.NODE_ENV !== 'production') {
         return error?.message || `No se pudo conectar al servidor ${protocol}.`;
     }
-    const raw = `${error?.code || ''} ${error?.responseCode || ''} ${error?.message || ''}`.toLowerCase();
     if (/eauth|535|auth|credential|password|login/.test(raw)) {
         return `Credenciales rechazadas por el servidor ${protocol}. Verifica el usuario y la contraseña.`;
     }
@@ -1135,6 +1142,7 @@ function createSmtpTransport(config, deps = {}) {
     const isHostDomain = Boolean(originalHost && net.isIP(originalHost) === 0);
     const shouldPinIp = Boolean(deps.pinnedIp && isHostDomain);
     const tlsConfig = {
+        minVersion: 'TLSv1.2',
         ...(rejectUnauthorized ? {} : { rejectUnauthorized: false }),
         ...(isHostDomain ? { servername: originalHost } : {})
     };
@@ -1143,7 +1151,8 @@ function createSmtpTransport(config, deps = {}) {
         ...(isHostDomain ? { servername: originalHost } : {}),
         port,
         secure,
-        ...(Object.keys(tlsConfig).length > 0 ? { tls: tlsConfig } : {}),
+        ...(!secure && port === 587 ? { requireTLS: true } : {}),
+        tls: tlsConfig,
         auth: {
             user: String(config.auth_username || config.email || '').trim(),
             pass
@@ -1162,7 +1171,7 @@ async function testImapConnection(config, deps = {}) {
         const list = await client.list();
         return { ok: true, mailboxes: (list || []).map((m) => m.path) };
     } catch (error) {
-        return { ok: false, mailboxes: [], error: sanitizeMailConnectionError(error, 'IMAP') };
+        return { ok: false, mailboxes: [], error: sanitizeMailConnectionError(error, 'IMAP', config?.imap_host) };
     } finally {
         if (client) {
             try { await client.logout(); } catch { try { client.close?.(); } catch { /* noop */ } }
@@ -1178,7 +1187,7 @@ async function testSmtpConnection(config, deps = {}) {
         await transporter.verify();
         return { ok: true };
     } catch (error) {
-        return { ok: false, error: sanitizeMailConnectionError(error, 'SMTP') };
+        return { ok: false, error: sanitizeMailConnectionError(error, 'SMTP', config?.smtp_host) };
     } finally {
         if (transporter && typeof transporter.close === 'function') {
             try { transporter.close(); } catch { /* noop */ }

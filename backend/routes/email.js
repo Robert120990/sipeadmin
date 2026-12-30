@@ -1,15 +1,35 @@
 const express = require('express');
-const { randomUUID } = require('crypto');
+const crypto = require('crypto');
+const { randomUUID } = crypto;
 const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = rateLimit;
 const { getDb } = require('../db');
 const { authenticateToken, isAdminUser, invalidateUserAuthCache } = require('../middleware/auth');
 const defaultEmailService = require('../services/emailService');
 const defaultEmailAiService = require('../services/emailAiService');
+const defaultMicrosoftMailService = require('../services/microsoftMailService');
+const { encryptConfigSecret, decryptConfigSecret } = require('../utils/secretCrypto');
 const { sendSafeError } = require('../utils/errorHandler');
 
 const MAX_SIGNATURE_HTML_BYTES = 100 * 1024; // 100 KB
 const MAX_USER_EMAIL_ACCOUNTS = 2;
+
+const isMicrosoftOAuthAccount = (account) => (
+    String(account?.auth_type || '').trim().toLowerCase() === 'microsoft_oauth'
+);
+
+const escapeHtmlText = (raw) => String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const sanitizePopupOrigin = (rawOrigin) => {
+    const clean = String(rawOrigin || '').trim();
+    if (/^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?$/i.test(clean)) return clean;
+    return null;
+};
 
 const safeJsonParse = (raw, fallback) => {
     if (raw === undefined || raw === null || raw === '') return fallback;
@@ -150,7 +170,103 @@ function createEmailRouter(deps = {}) {
     const resolveDb = deps.getDb || getDb;
     const svc = deps.emailService || defaultEmailService;
     const aiSvc = deps.emailAiService || defaultEmailAiService;
+    const msSvc = deps.microsoftMailService || defaultMicrosoftMailService;
     const authMiddleware = deps.authenticateToken || authenticateToken;
+
+    const resolveDefaultMicrosoftRedirectUri = (req = null) => {
+        const envUri = String(process.env.MICROSOFT_REDIRECT_URI || '').trim();
+        if (envUri) return envUri;
+        if (req) {
+            const rawHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim();
+            if (rawHost && /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawHost)) {
+                const rawProto = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+                const proto = (rawProto === 'http' && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost)) ? 'http' : 'https';
+                return `${proto}://${rawHost}/api/email/oauth/microsoft/callback`;
+            }
+        }
+        return 'https://admin.sipesv.com/api/email/oauth/microsoft/callback';
+    };
+
+    const loadMicrosoftOAuthConfig = async (req = null) => {
+        const db = resolveDb();
+        let dbCfg = null;
+        if (db) {
+            try {
+                const [rows] = await db.query(
+                    "SELECT config_value FROM system_config WHERE config_key = 'email_microsoft_oauth' LIMIT 1"
+                );
+                const parsed = safeJsonParse(rows?.[0]?.config_value, null);
+                if (parsed && typeof parsed === 'object') {
+                    let decryptedSecret = '';
+                    if (parsed.clientSecretEnc) {
+                        try { decryptedSecret = decryptConfigSecret(String(parsed.clientSecretEnc)); } catch { decryptedSecret = ''; }
+                    }
+                    dbCfg = {
+                        clientId: String(parsed.clientId || '').trim(),
+                        clientSecret: decryptedSecret,
+                        tenantId: msSvc.sanitizeTenantId(parsed.tenantId),
+                        redirectUri: String(parsed.redirectUri || '').trim()
+                    };
+                }
+            } catch {
+                dbCfg = null;
+            }
+        }
+
+        const envClientId = String(process.env.MICROSOFT_CLIENT_ID || '').trim();
+        const envClientSecret = String(process.env.MICROSOFT_CLIENT_SECRET || '').trim();
+        const envTenantId = msSvc.sanitizeTenantId(process.env.MICROSOFT_TENANT_ID);
+        const defaultRedirect = resolveDefaultMicrosoftRedirectUri(req);
+
+        if (dbCfg?.clientId && dbCfg?.clientSecret) {
+            return {
+                configured: true,
+                source: 'db',
+                clientId: dbCfg.clientId,
+                clientSecret: dbCfg.clientSecret,
+                hasClientSecret: true,
+                tenantId: dbCfg.tenantId || msSvc.MICROSOFT_DEFAULT_TENANT,
+                redirectUri: dbCfg.redirectUri || defaultRedirect
+            };
+        }
+        if (envClientId && envClientSecret) {
+            return {
+                configured: true,
+                source: 'env',
+                clientId: envClientId,
+                clientSecret: envClientSecret,
+                hasClientSecret: true,
+                tenantId: envTenantId,
+                redirectUri: defaultRedirect
+            };
+        }
+        return {
+            configured: false,
+            source: 'none',
+            clientId: dbCfg?.clientId || envClientId || '',
+            clientSecret: '',
+            hasClientSecret: false,
+            tenantId: dbCfg?.tenantId || envTenantId || msSvc.MICROSOFT_DEFAULT_TENANT,
+            redirectUri: dbCfg?.redirectUri || defaultRedirect
+        };
+    };
+
+    const buildMicrosoftCtx = async (req = null) => {
+        const oauthConfig = await loadMicrosoftOAuthConfig(req);
+        const db = resolveDb();
+        return {
+            oauthConfig,
+            persistTokens: async ({ accountId, userId, accessTokenEnc, refreshTokenEnc, expiresAt, scope }) => {
+                if (!db || !accountId || !userId) return;
+                await db.query(
+                    `UPDATE user_email_accounts
+                     SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_scope = ?
+                     WHERE id = ? AND userId = ?`,
+                    [accessTokenEnc, refreshTokenEnc, expiresAt, scope || null, accountId, userId]
+                );
+            }
+        };
+    };
 
     const loadUserEmailAccounts = async (userId) => {
         const db = resolveDb();
@@ -263,12 +379,14 @@ function createEmailRouter(deps = {}) {
             id: row.id,
             account_label: row.account_label || '',
             is_primary: row.is_primary === 1 || row.is_primary === true,
+            auth_type: row.auth_type || 'password',
+            oauth_connected: Boolean(isMicrosoftOAuthAccount(row) && row.oauth_refresh_token),
             assigned_email: assignedEmail || String(row.email || '').trim().toLowerCase(),
             email: row.email || '',
             display_name: row.display_name || '',
             auth_username: row.auth_username || '',
             reply_to: row.reply_to || '',
-            hasPassword: Boolean(row.password),
+            hasPassword: Boolean(row.password) || Boolean(isMicrosoftOAuthAccount(row) && row.oauth_refresh_token),
             imap_host: row.imap_host || safeGlobal.defaultImapHost,
             imap_port: Number(row.imap_port || safeGlobal.defaultImapPort),
             imap_secure: row.imap_secure !== 0 && row.imap_secure !== false,
@@ -290,7 +408,7 @@ function createEmailRouter(deps = {}) {
         };
     };
 
-    const buildConfigResponse = (accounts, selectedRow, globalSettings, ownerMeta = {}) => {
+    const buildConfigResponse = (accounts, selectedRow, globalSettings, ownerMeta = {}, msOAuthConfig = null) => {
         const list = Array.isArray(accounts) ? accounts : [];
         const publicAccounts = list.map((acc) => toPublicAccountDto(acc, globalSettings, ownerMeta));
         const selected = selectedRow || list[0] || null;
@@ -300,7 +418,13 @@ function createEmailRouter(deps = {}) {
             accounts: publicAccounts,
             activeAccountId: selected?.id || null,
             maxAccounts: MAX_USER_EMAIL_ACCOUNTS,
-            canAddAccount: list.length < MAX_USER_EMAIL_ACCOUNTS
+            canAddAccount: list.length < MAX_USER_EMAIL_ACCOUNTS,
+            ...(msOAuthConfig ? {
+                microsoftOAuth: {
+                    configured: Boolean(msOAuthConfig.configured),
+                    redirectUri: msOAuthConfig.redirectUri || ''
+                }
+            } : {})
         };
     };
 
@@ -364,16 +488,342 @@ function createEmailRouter(deps = {}) {
         }
     };
 
-    // Todas las rutas requieren autenticación JWT válida
+    const renderOAuthPopupHtml = (res, { ok, message, email = '', accountId = null, targetOrigin = null }) => {
+        const nonce = crypto.randomBytes(16).toString('base64');
+        const safeOrigin = sanitizePopupOrigin(targetOrigin);
+        const payloadJson = JSON.stringify({
+            type: 'sipe-email-oauth-result',
+            provider: 'microsoft',
+            ok: Boolean(ok),
+            message: String(message || ''),
+            email: String(email || ''),
+            accountId: accountId || null
+        }).replace(/</g, '\\u003c');
+
+        res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+
+        const title = ok ? 'Cuenta Microsoft / Outlook conectada' : 'No se pudo conectar Outlook';
+        const accent = ok ? '#10b981' : '#ef4444';
+        return res.status(ok ? 200 : 400).send(`<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlText(title)}</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:1rem}
+.box{max-width:440px;width:100%;background:#1e293b;border:1px solid rgba(255,255,255,.12);border-top:4px solid ${accent};border-radius:12px;padding:1.25rem 1.5rem;text-align:center}
+h2{margin:0 0 .5rem;font-size:1.05rem}p{margin:0 0 1rem;font-size:.86rem;color:#cbd5e1;line-height:1.45}
+button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55rem 1.1rem;font-size:.84rem;cursor:pointer}</style>
+</head>
+<body><div class="box"><h2>${escapeHtmlText(title)}</h2><p>${escapeHtmlText(message)}</p><button id="closeBtn" type="button">Cerrar ventana</button></div>
+<script nonce="${nonce}">
+(function(){
+  var data = ${payloadJson};
+  var target = ${safeOrigin ? JSON.stringify(safeOrigin) : 'window.location.origin'};
+  try { if (window.opener && !window.opener.closed) { window.opener.postMessage(data, target); } } catch (e) {}
+  var btn = document.getElementById('closeBtn');
+  if (btn) btn.addEventListener('click', function(){ window.close(); });
+  if (data.ok) { setTimeout(function(){ window.close(); }, 900); }
+})();
+</script></body></html>`);
+    };
+
+    // 0. Callback OAuth2 de Microsoft / Outlook (autenticado por state firmado HMAC-SHA256; sin header Bearer)
+    router.get('/oauth/microsoft/callback', async (req, res) => {
+        const db = resolveDb();
+        const rawState = String(req.query?.state || '');
+        const state = msSvc.verifyOAuthState(rawState);
+        const targetOrigin = state?.origin || null;
+
+        if (req.query?.error) {
+            const errDesc = String(req.query.error_description || req.query.error || 'Autorización cancelada.');
+            return renderOAuthPopupHtml(res, {
+                ok: false,
+                message: `Microsoft canceló o rechazó la autorización: ${errDesc.slice(0, 220)}`,
+                targetOrigin
+            });
+        }
+
+        const code = String(req.query?.code || '').trim();
+        if (!state || !state.userId || !code) {
+            return renderOAuthPopupHtml(res, {
+                ok: false,
+                message: 'La sesión de autorización expiró o es inválida. Intenta conectar tu cuenta de Outlook nuevamente.',
+                targetOrigin
+            });
+        }
+
+        try {
+            const oauthConfig = await loadMicrosoftOAuthConfig(req);
+            if (!oauthConfig.configured) {
+                return renderOAuthPopupHtml(res, {
+                    ok: false,
+                    message: 'La integración Microsoft / Outlook no está configurada en el servidor.',
+                    targetOrigin
+                });
+            }
+
+            const tokens = await msSvc.exchangeCodeForTokens({
+                code,
+                clientId: oauthConfig.clientId,
+                clientSecret: oauthConfig.clientSecret,
+                tenantId: oauthConfig.tenantId,
+                redirectUri: oauthConfig.redirectUri
+            });
+            if (!tokens.refreshToken) {
+                return renderOAuthPopupHtml(res, {
+                    ok: false,
+                    message: 'Microsoft no devolvió un token de renovación (offline_access). Verifica los permisos de la aplicación en Entra ID.',
+                    targetOrigin
+                });
+            }
+
+            const profile = await msSvc.fetchMicrosoftProfile(tokens.accessToken);
+            const email = String(profile.email || '').trim().toLowerCase();
+            if (!svc.isValidEmailAddress(email)) {
+                return renderOAuthPopupHtml(res, {
+                    ok: false,
+                    message: 'No se pudo identificar una dirección de correo válida desde tu cuenta Microsoft.',
+                    targetOrigin
+                });
+            }
+
+            const actorId = Number(state.userId);
+
+            // Validar unicidad frente a otros usuarios (anti-IDOR / anti-colisión)
+            const [dupUsers] = await db.query(
+                'SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? LIMIT 3',
+                [email, actorId]
+            );
+            if ((dupUsers || []).some((r) => Number(r.id) !== actorId)) {
+                return renderOAuthPopupHtml(res, {
+                    ok: false,
+                    message: `El correo "${email}" ya está asignado a otro usuario en SIPE Admin.`,
+                    targetOrigin
+                });
+            }
+            const [dupAccounts] = await db.query(
+                'SELECT userId FROM user_email_accounts WHERE LOWER(email) = LOWER(?) AND userId != ? LIMIT 3',
+                [email, actorId]
+            );
+            if ((dupAccounts || []).some((r) => Number(r.userId) !== actorId)) {
+                return renderOAuthPopupHtml(res, {
+                    ok: false,
+                    message: `El correo "${email}" ya está conectado en la bandeja de otro usuario.`,
+                    targetOrigin
+                });
+            }
+
+            const existingAccounts = await loadUserEmailAccounts(actorId);
+            const sameEmailAccount = existingAccounts.find((a) => String(a.email || '').trim().toLowerCase() === email) || null;
+            const requestedTarget = state.accountId
+                ? (existingAccounts.find((a) => String(a.id) === String(state.accountId)) || null)
+                : null;
+            const targetExisting = sameEmailAccount || (state.mode === 'update' ? requestedTarget : null);
+
+            if (!targetExisting && existingAccounts.length >= MAX_USER_EMAIL_ACCOUNTS) {
+                return renderOAuthPopupHtml(res, {
+                    ok: false,
+                    message: `Ya alcanzaste el máximo de ${MAX_USER_EMAIL_ACCOUNTS} cuentas de correo configuradas. Desconecta una primero si deseas reemplazarla.`,
+                    targetOrigin
+                });
+            }
+
+            const accessTokenEnc = encryptConfigSecret(tokens.accessToken);
+            const refreshTokenEnc = encryptConfigSecret(tokens.refreshToken);
+            const accountLabel = svc.sanitizeHeaderValue(
+                state.accountLabel || targetExisting?.account_label || 'Outlook',
+                80
+            );
+            const displayName = svc.sanitizeHeaderValue(
+                profile.displayName || targetExisting?.display_name || '',
+                150
+            );
+            const effectiveIsPrimary = targetExisting
+                ? ((targetExisting.is_primary === 1 || targetExisting.is_primary === true || existingAccounts.length === 1) ? 1 : 0)
+                : (existingAccounts.length === 0 ? 1 : 0);
+
+            let savedId = targetExisting?.id || randomUUID();
+            if (targetExisting) {
+                await db.query(
+                    `UPDATE user_email_accounts
+                     SET email = ?, account_label = ?, auth_type = 'microsoft_oauth', display_name = ?,
+                         imap_host = 'outlook.office365.com', imap_port = 993, imap_secure = 1, imap_tls_reject_unauthorized = 1,
+                         smtp_host = 'smtp.office365.com', smtp_port = 587, smtp_secure = 0, smtp_tls_reject_unauthorized = 1,
+                         oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_scope = ?
+                     WHERE id = ? AND userId = ?`,
+                    [
+                        email, accountLabel || null, displayName || null,
+                        accessTokenEnc, refreshTokenEnc, tokens.expiresAt, tokens.scope || null,
+                        targetExisting.id, actorId
+                    ]
+                );
+            } else {
+                const defaultPrefs = JSON.stringify(svc.DEFAULT_USER_EMAIL_PREFERENCES);
+                await db.query(
+                    `INSERT INTO user_email_accounts
+                     (id, userId, email, account_label, is_primary, auth_type, display_name, password,
+                      oauth_access_token, oauth_refresh_token, oauth_expires_at, oauth_scope,
+                      imap_host, imap_port, imap_secure, imap_tls_reject_unauthorized,
+                      smtp_host, smtp_port, smtp_secure, smtp_tls_reject_unauthorized,
+                      preferences_json, templates_json, contacts_json)
+                     VALUES (?, ?, ?, ?, ?, 'microsoft_oauth', ?, '', ?, ?, ?, ?, 'outlook.office365.com', 993, 1, 1, 'smtp.office365.com', 587, 0, 1, ?, '{}', '[]')`,
+                    [
+                        savedId, actorId, email, accountLabel || null, effectiveIsPrimary, displayName || null,
+                        accessTokenEnc, refreshTokenEnc, tokens.expiresAt, tokens.scope || null,
+                        defaultPrefs
+                    ]
+                );
+            }
+
+            svc.clearAttachmentCache?.(actorId);
+            emitUserEmailUpdate(req, actorId, { type: 'config_saved', accountId: savedId, email, auth_type: 'microsoft_oauth' });
+            return renderOAuthPopupHtml(res, {
+                ok: true,
+                message: `La cuenta ${email} quedó conectada correctamente en SIPE Admin.`,
+                email,
+                accountId: savedId,
+                targetOrigin
+            });
+        } catch (error) {
+            return renderOAuthPopupHtml(res, {
+                ok: false,
+                message: error?.message || 'Error al finalizar la conexión con Microsoft / Outlook.',
+                targetOrigin
+            });
+        }
+    });
+
+    // Todas las demás rutas requieren autenticación JWT válida
     router.use(authMiddleware);
+
+    // 0b. Estado de integración Microsoft / Outlook OAuth2
+    router.get('/oauth/microsoft/status', requireEmailPermission('view'), async (req, res) => {
+        try {
+            const cfg = await loadMicrosoftOAuthConfig(req);
+            const canManageGlobal = hasEmailAccess(req.user, 'global');
+            return res.json({
+                configured: cfg.configured,
+                source: cfg.source,
+                tenantId: cfg.tenantId,
+                redirectUri: cfg.redirectUri,
+                ...(canManageGlobal ? {
+                    clientId: cfg.clientId,
+                    hasClientSecret: cfg.hasClientSecret
+                } : {})
+            });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al consultar estado de Microsoft OAuth');
+        }
+    });
+
+    // 0c. Guardar credenciales de aplicación Microsoft Entra ID (solo administradores / manage_email_global)
+    router.put('/oauth/microsoft/settings', requireEmailPermission('global'), async (req, res) => {
+        const db = resolveDb();
+        try {
+            const body = req.body || {};
+            const clientId = String(body.clientId || '').trim();
+            const rawSecret = String(body.clientSecret || '').trim();
+            const tenantId = msSvc.sanitizeTenantId(body.tenantId);
+            const redirectUriRaw = String(body.redirectUri || '').trim();
+
+            if (!clientId || clientId.length > 120 || !/^[a-z0-9._-]+$/i.test(clientId)) {
+                return res.status(400).json({ message: 'Ingresa un Application (client) ID válido de Microsoft Entra ID.' });
+            }
+            if (redirectUriRaw && !/^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?\/api\/email\/oauth\/microsoft\/callback$/i.test(redirectUriRaw)) {
+                return res.status(400).json({ message: 'La URL de redirección debe terminar en /api/email/oauth/microsoft/callback.' });
+            }
+
+            const existing = await loadMicrosoftOAuthConfig(req);
+            const finalSecret = rawSecret || existing.clientSecret;
+            if (!finalSecret) {
+                return res.status(400).json({ message: 'Ingresa el Client Secret generado en Microsoft Entra ID.' });
+            }
+
+            const payload = {
+                clientId,
+                clientSecretEnc: encryptConfigSecret(finalSecret),
+                tenantId,
+                redirectUri: redirectUriRaw || ''
+            };
+
+            await db.query(
+                `INSERT INTO system_config (config_key, config_value, updated_by)
+                 VALUES ('email_microsoft_oauth', ?, ?)
+                 ON DUPLICATE KEY UPDATE config_value = VALUES(config_value), updated_by = VALUES(updated_by)`,
+                [JSON.stringify(payload), req.user?.username || 'admin']
+            );
+
+            const updated = await loadMicrosoftOAuthConfig(req);
+            return res.json({
+                success: true,
+                microsoftOAuth: {
+                    configured: updated.configured,
+                    source: updated.source,
+                    clientId: updated.clientId,
+                    hasClientSecret: updated.hasClientSecret,
+                    tenantId: updated.tenantId,
+                    redirectUri: updated.redirectUri
+                }
+            });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al guardar configuración de Microsoft / Outlook');
+        }
+    });
+
+    // 0d. Iniciar flujo OAuth2 para conectar cuenta Outlook / Hotmail / Microsoft 365
+    router.post('/oauth/microsoft/start', requireEmailPermission('manage'), async (req, res) => {
+        try {
+            const oauthConfig = await loadMicrosoftOAuthConfig(req);
+            if (!oauthConfig.configured) {
+                return res.status(400).json({
+                    message: 'La conexión con Microsoft / Outlook aún no está configurada. Un administrador debe registrar Client ID y Client Secret en Configuración → Políticas Globales.'
+                });
+            }
+
+            const body = req.body || {};
+            const mode = String(body.mode || 'create').trim().toLowerCase() === 'update' ? 'update' : 'create';
+            const existingAccounts = await loadUserEmailAccounts(req.user.id);
+            const accountId = mode === 'update' ? (String(body.accountId || '').trim() || null) : null;
+
+            if (accountId && !existingAccounts.some((a) => String(a.id) === accountId)) {
+                return res.status(404).json({ message: 'La cuenta de correo a reconectar no pertenece a tu usuario.' });
+            }
+            if (mode === 'create' && existingAccounts.length >= MAX_USER_EMAIL_ACCOUNTS) {
+                return res.status(400).json({
+                    message: `Ya alcanzaste el límite máximo de ${MAX_USER_EMAIL_ACCOUNTS} cuentas de correo por usuario.`
+                });
+            }
+
+            const state = msSvc.signOAuthState({
+                userId: req.user.id,
+                mode,
+                accountId,
+                accountLabel: svc.sanitizeHeaderValue(body.account_label || '', 80),
+                origin: sanitizePopupOrigin(req.headers?.origin) || null
+            });
+
+            const authUrl = msSvc.buildMicrosoftAuthUrl({
+                clientId: oauthConfig.clientId,
+                tenantId: oauthConfig.tenantId,
+                redirectUri: oauthConfig.redirectUri,
+                state,
+                loginHint: String(body.email || '').trim()
+            });
+
+            return res.json({ authUrl, redirectUri: oauthConfig.redirectUri });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al iniciar conexión con Microsoft / Outlook');
+        }
+    });
 
     // 1. Obtener configuración de correo propia del usuario (incluye lista de hasta 2 cuentas)
     router.get('/config', requireEmailPermission('view'), async (req, res) => {
         try {
-            const [accounts, globalSettings, assignedEmail] = await Promise.all([
+            const [accounts, globalSettings, assignedEmail, msOAuth] = await Promise.all([
                 loadUserEmailAccounts(req.user.id),
                 loadEmailGlobalSettings(),
-                loadUserAssignedEmail(req.user.id, req.user.email || null)
+                loadUserAssignedEmail(req.user.id, req.user.email || null),
+                loadMicrosoftOAuthConfig(req)
             ]);
             const requestedId = String(req.query.accountId || '').trim();
             let selected = accounts[0] || null;
@@ -389,7 +839,7 @@ function createEmailRouter(deps = {}) {
                 username: req.user.username,
                 nombre: req.user.nombre,
                 assignedEmail
-            }));
+            }, msOAuth));
         } catch (error) {
             return handleRouteError(res, error, 'Error al consultar configuración de correo');
         }
@@ -519,17 +969,31 @@ function createEmailRouter(deps = {}) {
                 return res.status(400).json({ message: 'La dirección "Responder a (Reply-To)" no es válida.' });
             }
 
-            const imapHostCheck = svc.validateMailHost(body.imap_host);
-            if (!imapHostCheck.valid) return res.status(400).json({ message: `IMAP: ${imapHostCheck.error}` });
-            const smtpHostCheck = svc.validateMailHost(body.smtp_host);
-            if (!smtpHostCheck.valid) return res.status(400).json({ message: `SMTP: ${smtpHostCheck.error}` });
+            const isEditingMicrosoftOAuth = Boolean(existing && isMicrosoftOAuthAccount(existing));
 
-            const imapPort = svc.validatePort(body.imap_port, 993, 'imap');
-            const smtpPort = svc.validatePort(body.smtp_port, 465, 'smtp');
-            const imapSecure = body.imap_secure === false || body.imap_secure === 0 || body.imap_secure === '0' ? 0 : 1;
-            const smtpSecure = body.smtp_secure === false || body.smtp_secure === 0 || body.smtp_secure === '0' ? 0 : 1;
-            const imapTlsReject = body.imap_tls_reject_unauthorized === false || body.imap_tls_reject_unauthorized === 0 || body.imap_tls_reject_unauthorized === '0' ? 0 : 1;
-            const smtpTlsReject = body.smtp_tls_reject_unauthorized === false || body.smtp_tls_reject_unauthorized === 0 || body.smtp_tls_reject_unauthorized === '0' ? 0 : 1;
+            let imapHostVal = existing?.imap_host || 'outlook.office365.com';
+            let smtpHostVal = existing?.smtp_host || 'smtp.office365.com';
+            let imapPort = Number(existing?.imap_port || 993);
+            let smtpPort = Number(existing?.smtp_port || 587);
+            let imapSecure = existing?.imap_secure === 0 || existing?.imap_secure === false ? 0 : 1;
+            let smtpSecure = existing?.smtp_secure === 0 || existing?.smtp_secure === false ? 0 : 1;
+            let imapTlsReject = existing?.imap_tls_reject_unauthorized === 0 || existing?.imap_tls_reject_unauthorized === false ? 0 : 1;
+            let smtpTlsReject = existing?.smtp_tls_reject_unauthorized === 0 || existing?.smtp_tls_reject_unauthorized === false ? 0 : 1;
+
+            if (!isEditingMicrosoftOAuth) {
+                const imapHostCheck = svc.validateMailHost(body.imap_host);
+                if (!imapHostCheck.valid) return res.status(400).json({ message: `IMAP: ${imapHostCheck.error}` });
+                const smtpHostCheck = svc.validateMailHost(body.smtp_host);
+                if (!smtpHostCheck.valid) return res.status(400).json({ message: `SMTP: ${smtpHostCheck.error}` });
+                imapHostVal = imapHostCheck.host;
+                smtpHostVal = smtpHostCheck.host;
+                imapPort = svc.validatePort(body.imap_port, 993, 'imap');
+                smtpPort = svc.validatePort(body.smtp_port, 465, 'smtp');
+                imapSecure = body.imap_secure === false || body.imap_secure === 0 || body.imap_secure === '0' ? 0 : 1;
+                smtpSecure = body.smtp_secure === false || body.smtp_secure === 0 || body.smtp_secure === '0' ? 0 : 1;
+                imapTlsReject = body.imap_tls_reject_unauthorized === false || body.imap_tls_reject_unauthorized === 0 || body.imap_tls_reject_unauthorized === '0' ? 0 : 1;
+                smtpTlsReject = body.smtp_tls_reject_unauthorized === false || body.smtp_tls_reject_unauthorized === 0 || body.smtp_tls_reject_unauthorized === '0' ? 0 : 1;
+            }
 
             const accountLabel = svc.sanitizeHeaderValue(body.account_label ?? existing?.account_label ?? '', 80);
             const displayName = svc.sanitizeHeaderValue(body.display_name || '', 150);
@@ -544,21 +1008,24 @@ function createEmailRouter(deps = {}) {
             if (!defaultBccCheck.valid) return res.status(400).json({ message: defaultBccCheck.error });
 
             const rawPassword = body.password !== undefined && body.password !== null ? String(body.password) : '';
+            let passwordToStore = existing?.password || '';
 
-            if (!rawPassword && !existing?.password) {
-                return res.status(400).json({ message: 'La contraseña o contraseña de aplicación es obligatoria.' });
+            if (!isEditingMicrosoftOAuth) {
+                if (!rawPassword && !existing?.password) {
+                    return res.status(400).json({ message: 'La contraseña o contraseña de aplicación es obligatoria.' });
+                }
+
+                if (!rawPassword && existing && hasCredentialTargetChanged(existing, {
+                    email, authUsername, imapHost: imapHostVal, smtpHost: smtpHostVal,
+                    imapPort, smtpPort, imapSecure, smtpSecure, imapTlsReject, smtpTlsReject
+                })) {
+                    return res.status(400).json({
+                        message: 'Por seguridad, debes volver a ingresar la contraseña al cambiar el correo, usuario, puerto, cifrado TLS o servidor IMAP/SMTP.'
+                    });
+                }
+
+                passwordToStore = rawPassword ? svc.encryptPassword(rawPassword) : existing.password;
             }
-
-            if (!rawPassword && existing && hasCredentialTargetChanged(existing, {
-                email, authUsername, imapHost: imapHostCheck.host, smtpHost: smtpHostCheck.host,
-                imapPort, smtpPort, imapSecure, smtpSecure, imapTlsReject, smtpTlsReject
-            })) {
-                return res.status(400).json({
-                    message: 'Por seguridad, debes volver a ingresar la contraseña al cambiar el correo, usuario, puerto, cifrado TLS o servidor IMAP/SMTP.'
-                });
-            }
-
-            const passwordToStore = rawPassword ? svc.encryptPassword(rawPassword) : existing.password;
 
             let signatureHtml = existing?.signature_html || '';
             if (body.signature_html !== undefined) {
@@ -613,6 +1080,7 @@ function createEmailRouter(deps = {}) {
             }
 
             if (existing) {
+                const emailToSave = isEditingMicrosoftOAuth ? existing.email : email;
                 await db.query(
                     `UPDATE user_email_accounts
                      SET email = ?, account_label = ?, is_primary = ?, display_name = ?, auth_username = ?, reply_to = ?, password = ?,
@@ -623,9 +1091,9 @@ function createEmailRouter(deps = {}) {
                          preferences_json = ?, templates_json = ?, contacts_json = ?
                      WHERE id = ? AND userId = ?`,
                     [
-                        email, accountLabel || null, effectiveIsPrimary, displayName || null, authUsername || null, replyTo || null, passwordToStore,
-                        imapHostCheck.host, imapPort, imapSecure, imapTlsReject,
-                        smtpHostCheck.host, smtpPort, smtpSecure, smtpTlsReject,
+                        emailToSave, accountLabel || null, effectiveIsPrimary, displayName || null, authUsername || null, replyTo || null, passwordToStore,
+                        imapHostVal, imapPort, imapSecure, imapTlsReject,
+                        smtpHostVal, smtpPort, smtpSecure, smtpTlsReject,
                         defaultToCheck.emails.join(', ').slice(0, 500) || null,
                         defaultCcCheck.emails.join(', ').slice(0, 500) || null,
                         defaultBccCheck.emails.join(', ').slice(0, 500) || null,
@@ -646,8 +1114,8 @@ function createEmailRouter(deps = {}) {
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         savedAccountId, actorId, email, accountLabel || null, effectiveIsPrimary, displayName || null, authUsername || null, replyTo || null, passwordToStore,
-                        imapHostCheck.host, imapPort, imapSecure, imapTlsReject,
-                        smtpHostCheck.host, smtpPort, smtpSecure, smtpTlsReject,
+                        imapHostVal, imapPort, imapSecure, imapTlsReject,
+                        smtpHostVal, smtpPort, smtpSecure, smtpTlsReject,
                         defaultToCheck.emails.join(', ').slice(0, 500) || null,
                         defaultCcCheck.emails.join(', ').slice(0, 500) || null,
                         defaultBccCheck.emails.join(', ').slice(0, 500) || null,
@@ -669,15 +1137,16 @@ function createEmailRouter(deps = {}) {
             svc.clearAttachmentCache?.(actorId);
             emitUserEmailUpdate(req, actorId, { type: 'config_saved', accountId: savedAccountId, email });
 
-            const [allSaved, globalSettings, updatedAssignedEmail] = await Promise.all([
+            const [allSaved, globalSettings, updatedAssignedEmail, msOAuth] = await Promise.all([
                 loadUserEmailAccounts(actorId),
                 loadEmailGlobalSettings(),
-                loadUserAssignedEmail(actorId, currentAssignedEmail || email)
+                loadUserAssignedEmail(actorId, currentAssignedEmail || email),
+                loadMicrosoftOAuthConfig(req)
             ]);
             const savedRow = allSaved.find((a) => String(a.id) === String(savedAccountId)) || allSaved[0] || null;
             const configDto = buildConfigResponse(allSaved, savedRow, globalSettings, {
                 id: actorId, username: actor, nombre: req.user.nombre, assignedEmail: updatedAssignedEmail || email
-            });
+            }, msOAuth);
             return res.json({
                 success: true,
                 config: configDto,
@@ -704,15 +1173,16 @@ function createEmailRouter(deps = {}) {
             await db.query('UPDATE user_email_accounts SET is_primary = 1 WHERE id = ? AND userId = ?', [target.id, req.user.id]);
             emitUserEmailUpdate(req, req.user.id, { type: 'primary_changed', accountId: target.id, email: target.email });
 
-            const [updatedAccounts, globalSettings, assignedEmail] = await Promise.all([
+            const [updatedAccounts, globalSettings, assignedEmail, msOAuth] = await Promise.all([
                 loadUserEmailAccounts(req.user.id),
                 loadEmailGlobalSettings(),
-                loadUserAssignedEmail(req.user.id, req.user.email || null)
+                loadUserAssignedEmail(req.user.id, req.user.email || null),
+                loadMicrosoftOAuthConfig(req)
             ]);
             const primaryRow = updatedAccounts.find((a) => String(a.id) === String(target.id)) || updatedAccounts[0] || null;
             const configDto = buildConfigResponse(updatedAccounts, primaryRow, globalSettings, {
                 id: req.user.id, username: req.user.username, nombre: req.user.nombre, assignedEmail
-            });
+            }, msOAuth);
             return res.json({
                 success: true,
                 activeAccountId: primaryRow?.id || null,
@@ -751,14 +1221,15 @@ function createEmailRouter(deps = {}) {
 
             svc.clearAttachmentCache?.(req.user.id);
             emitUserEmailUpdate(req, req.user.id, { type: 'config_deleted', accountId: target?.id || null });
-            const [finalAccounts, globalSettings, assignedEmail] = await Promise.all([
+            const [finalAccounts, globalSettings, assignedEmail, msOAuth] = await Promise.all([
                 loadUserEmailAccounts(req.user.id),
                 loadEmailGlobalSettings(),
-                loadUserAssignedEmail(req.user.id, req.user.email || null)
+                loadUserAssignedEmail(req.user.id, req.user.email || null),
+                loadMicrosoftOAuthConfig(req)
             ]);
             const configDto = buildConfigResponse(finalAccounts, finalAccounts[0] || null, globalSettings, {
                 id: req.user.id, username: req.user.username, nombre: req.user.nombre, assignedEmail
-            });
+            }, msOAuth);
             return res.json({
                 success: true,
                 deletedAccountId: target?.id || null,
@@ -835,9 +1306,18 @@ function createEmailRouter(deps = {}) {
         };
     };
 
-    // 4. Probar conexión IMAP y SMTP en paralelo
+    // 4. Probar conexión IMAP/SMTP o Microsoft Graph OAuth2
     router.post('/test', emailTestLimiter, requireEmailPermission('manage'), async (req, res) => {
         try {
+            const body = req.body || {};
+            const isCreateMode = String(body.mode || '').trim().toLowerCase() === 'create';
+            const reqAccId = isCreateMode ? null : (String(body.accountId || body.id || '').trim() || null);
+            const existing = isCreateMode ? null : await resolveUserEmailAccount(req.user.id, reqAccId);
+            if (existing && isMicrosoftOAuthAccount(existing)) {
+                const msCtx = await buildMicrosoftCtx(req);
+                const result = await msSvc.testEmailConnections(existing, msCtx);
+                return res.json(result);
+            }
             const testConfig = await buildTestAccountFromBody(req);
             const result = await svc.testEmailConnections(testConfig);
             return res.json(result);
@@ -849,9 +1329,26 @@ function createEmailRouter(deps = {}) {
     // 5. Enviar correo de prueba
     router.post('/test-send', emailTestLimiter, requireEmailPermission('manage'), async (req, res) => {
         try {
-            const testConfig = await buildTestAccountFromBody(req);
-            const targetTo = String(req.body?.to || testConfig.email).trim();
+            const body = req.body || {};
+            const isCreateMode = String(body.mode || '').trim().toLowerCase() === 'create';
+            const reqAccId = isCreateMode ? null : (String(body.accountId || body.id || '').trim() || null);
+            const existing = isCreateMode ? null : await resolveUserEmailAccount(req.user.id, reqAccId);
             const globalSettings = await loadEmailGlobalSettings();
+
+            if (existing && isMicrosoftOAuthAccount(existing)) {
+                const targetTo = String(body.to || existing.email).trim();
+                const msCtx = await buildMicrosoftCtx(req);
+                const result = await msSvc.sendEmail(existing, {
+                    to: targetTo,
+                    subject: 'Prueba de conexión Outlook - SIPE Admin Correo',
+                    html: `<div style="font-family: Arial, sans-serif; color: #1e293b;"><h3 style="margin:0 0 8px 0; color:#0f766e;">Conexión Microsoft / Outlook exitosa</h3><p>Este correo confirma que tu buzón <strong>${existing.email}</strong> está conectado correctamente en <strong>SIPE Admin</strong> mediante OAuth2.</p><p style="font-size:12px; color:#64748b;">Fecha: ${new Date().toLocaleString('es-SV')}</p></div>`,
+                    saveToSent: false
+                }, { policy: globalSettings }, msCtx);
+                return res.json({ success: true, messageId: result.messageId, to: result.to });
+            }
+
+            const testConfig = await buildTestAccountFromBody(req);
+            const targetTo = String(body.to || testConfig.email).trim();
             const result = await svc.sendEmail(testConfig, {
                 to: targetTo,
                 subject: 'Prueba de conexión - SIPE Admin Correo',
@@ -897,12 +1394,14 @@ function createEmailRouter(deps = {}) {
         }
     });
 
-    // 7. Listar carpetas IMAP
+    // 7. Listar carpetas IMAP o Microsoft Graph
     router.get('/mailboxes', requireEmailPermission('view'), async (req, res) => {
         try {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
-            const mailboxes = await svc.fetchMailboxes(withUserPrefs(account));
+            const mailboxes = isMicrosoftOAuthAccount(account)
+                ? await msSvc.fetchMailboxes(account, await buildMicrosoftCtx(req))
+                : await svc.fetchMailboxes(withUserPrefs(account));
             return res.json({ accountId: account.id, email: account.email, mailboxes });
         } catch (error) {
             return handleRouteError(res, error, 'Error al listar carpetas del buzón');
@@ -915,13 +1414,16 @@ function createEmailRouter(deps = {}) {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const folder = String(req.query.folder || 'INBOX');
-            const page = await svc.fetchFolderMessagesPage(withUserPrefs(account), folder, {
+            const listOpts = {
                 limit: req.query.limit,
                 offset: req.query.offset,
                 search: req.query.search,
                 unreadOnly: req.query.unreadOnly === 'true' || req.query.unreadOnly === '1',
                 flaggedOnly: req.query.flaggedOnly === 'true' || req.query.flaggedOnly === '1'
-            });
+            };
+            const page = isMicrosoftOAuthAccount(account)
+                ? await msSvc.fetchFolderMessagesPage(account, folder, listOpts, await buildMicrosoftCtx(req))
+                : await svc.fetchFolderMessagesPage(withUserPrefs(account), folder, listOpts);
             return res.json({ ...page, accountId: account.id, email: account.email });
         } catch (error) {
             return handleRouteError(res, error, 'Error al consultar correos');
@@ -939,12 +1441,11 @@ function createEmailRouter(deps = {}) {
         try {
             const account = await loadUserEmailAccount(req.user.id, req.body?.accountId || req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
-            const result = await svc.bulkUpdateMessages(
-                withUserPrefs(account),
-                String(req.body?.folder || 'INBOX'),
-                req.body?.uids || [],
-                action
-            );
+            const folder = String(req.body?.folder || 'INBOX');
+            const uids = req.body?.uids || [];
+            const result = isMicrosoftOAuthAccount(account)
+                ? await msSvc.bulkUpdateMessages(account, folder, uids, action, await buildMicrosoftCtx(req))
+                : await svc.bulkUpdateMessages(withUserPrefs(account), folder, uids, action);
             emitUserEmailUpdate(req, req.user.id, { type: 'bulk_updated', accountId: account.id, action });
             return res.json(result);
         } catch (error) {
@@ -958,9 +1459,10 @@ function createEmailRouter(deps = {}) {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const folder = String(req.query.folder || 'INBOX');
-            const detail = await svc.getMessageDetails(withUserPrefs(account), folder, req.params.uid, {
-                markSeen: req.query.markSeen !== 'false'
-            });
+            const detailOpts = { markSeen: req.query.markSeen !== 'false' };
+            const detail = isMicrosoftOAuthAccount(account)
+                ? await msSvc.getMessageDetails(account, folder, req.params.uid, detailOpts, await buildMicrosoftCtx(req))
+                : await svc.getMessageDetails(withUserPrefs(account), folder, req.params.uid, detailOpts);
             if (!detail) return res.status(404).json({ message: 'Correo no encontrado.' });
             return res.json({ ...detail, accountId: account.id, accountEmail: account.email });
         } catch (error) {
@@ -974,7 +1476,9 @@ function createEmailRouter(deps = {}) {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const folder = String(req.query.folder || 'INBOX');
-            const att = await svc.getMessageAttachment(withUserPrefs(account), folder, req.params.uid, req.params.index);
+            const att = isMicrosoftOAuthAccount(account)
+                ? await msSvc.getMessageAttachment(account, folder, req.params.uid, req.params.index, await buildMicrosoftCtx(req))
+                : await svc.getMessageAttachment(withUserPrefs(account), folder, req.params.uid, req.params.index);
             if (!att) return res.status(404).json({ message: 'Adjunto no encontrado.' });
 
             const total = att.content.length;
@@ -1004,13 +1508,12 @@ function createEmailRouter(deps = {}) {
         try {
             const account = await loadUserEmailAccount(req.user.id, req.body?.accountId || req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
-            const result = await svc.toggleMessageFlag(
-                withUserPrefs(account),
-                String(req.body?.folder || req.query.folder || 'INBOX'),
-                req.params.uid,
-                String(req.body?.flag || '\\Seen'),
-                req.body?.add !== false
-            );
+            const folder = String(req.body?.folder || req.query.folder || 'INBOX');
+            const flag = String(req.body?.flag || '\\Seen');
+            const add = req.body?.add !== false;
+            const result = isMicrosoftOAuthAccount(account)
+                ? await msSvc.toggleMessageFlag(account, folder, req.params.uid, flag, add, await buildMicrosoftCtx(req))
+                : await svc.toggleMessageFlag(withUserPrefs(account), folder, req.params.uid, flag, add);
             return res.json(result);
         } catch (error) {
             return handleRouteError(res, error, 'Error al actualizar estado del correo');
@@ -1022,11 +1525,10 @@ function createEmailRouter(deps = {}) {
         try {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
-            const result = await svc.deleteMessage(
-                withUserPrefs(account),
-                String(req.query.folder || 'INBOX'),
-                req.params.uid
-            );
+            const folder = String(req.query.folder || 'INBOX');
+            const result = isMicrosoftOAuthAccount(account)
+                ? await msSvc.deleteMessage(account, folder, req.params.uid, await buildMicrosoftCtx(req))
+                : await svc.deleteMessage(withUserPrefs(account), folder, req.params.uid);
             emitUserEmailUpdate(req, req.user.id, { type: 'message_deleted', accountId: account.id, uid: req.params.uid });
             return res.json(result);
         } catch (error) {
@@ -1047,21 +1549,20 @@ function createEmailRouter(deps = {}) {
             const prefs = svc.normalizeUserEmailPreferences(safeJsonParse(account.preferences_json, {}));
             const body = req.body || {};
 
-            const result = await svc.sendEmail(
-                withUserPrefs(account),
-                {
-                    to: body.to,
-                    cc: body.cc,
-                    bcc: body.bcc,
-                    replyTo: body.replyTo,
-                    subject: body.subject,
-                    html: body.html,
-                    text: body.text,
-                    attachments: body.attachments || [],
-                    saveToSent: body.saveToSent !== undefined ? Boolean(body.saveToSent) : Boolean(prefs.saveToSent)
-                },
-                { policy: globalSettings }
-            );
+            const sendPayload = {
+                to: body.to,
+                cc: body.cc,
+                bcc: body.bcc,
+                replyTo: body.replyTo,
+                subject: body.subject,
+                html: body.html,
+                text: body.text,
+                attachments: body.attachments || [],
+                saveToSent: body.saveToSent !== undefined ? Boolean(body.saveToSent) : Boolean(prefs.saveToSent)
+            };
+            const result = isMicrosoftOAuthAccount(account)
+                ? await msSvc.sendEmail(account, sendPayload, { policy: globalSettings }, await buildMicrosoftCtx(req))
+                : await svc.sendEmail(withUserPrefs(account), sendPayload, { policy: globalSettings });
 
             const historyId = await saveSendHistory({
                 userId: actorId,
@@ -1167,7 +1668,9 @@ function createEmailRouter(deps = {}) {
             let inbox = null;
             if (checkInbox) {
                 try {
-                    inbox = await svc.checkNewInboxMessages(withUserPrefs(account), { sinceUid, maxMessages: 5 });
+                    inbox = isMicrosoftOAuthAccount(account)
+                        ? await msSvc.checkNewInboxMessages(account, { sinceUid, maxMessages: 5 }, await buildMicrosoftCtx(req))
+                        : await svc.checkNewInboxMessages(withUserPrefs(account), { sinceUid, maxMessages: 5 });
                 } catch (imapErr) {
                     inbox = { error: imapErr.message, latestUid: sinceUid, unseen: 0, newMessages: [] };
                 }
@@ -1216,10 +1719,13 @@ function createEmailRouter(deps = {}) {
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo antes de sincronizar contactos.' });
 
             const existingContacts = safeJsonParse(account.contacts_json, []);
-            const { harvested, stats } = await svc.syncContactsFromMailbox(withUserPrefs(account), {
+            const syncOpts = {
                 sentLimit: req.body?.sentLimit,
                 inboxLimit: req.body?.inboxLimit
-            });
+            };
+            const { harvested, stats } = isMicrosoftOAuthAccount(account)
+                ? await msSvc.syncContactsFromMailbox(account, syncOpts, await buildMicrosoftCtx(req))
+                : await svc.syncContactsFromMailbox(withUserPrefs(account), syncOpts);
             const merged = svc.mergeHarvestedContacts(existingContacts, harvested, { ownEmail: account.email });
 
             await db.query(
