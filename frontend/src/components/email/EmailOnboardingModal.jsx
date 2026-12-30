@@ -81,7 +81,8 @@ export default function EmailOnboardingModal({
                 if (cancelled) return;
                 checkedForKeyRef.current = checkKey;
 
-                if (data?.configured) {
+                const hasConfiguredAccount = Boolean(data?.configured) || (Array.isArray(data?.accounts) && data.accounts.length > 0);
+                if (hasConfiguredAccount) {
                     clearPostUpdateEmailPrompt();
                     setOpen(false);
                     return;
@@ -335,7 +336,7 @@ export default function EmailOnboardingModal({
                     <div style={{ fontSize: '0.8rem', lineHeight: 1.4 }}>
                         <strong>¡Mi Correo Corporativo ya está habilitado para tu usuario!</strong>
                         <div style={{ color: 'var(--text-muted)', marginTop: '0.15rem', fontSize: '0.76rem' }}>
-                            Ingresa tu correo y contraseña para recibir y enviar mensajes directamente desde SIPE Admin con notificaciones de escritorio. Tus credenciales se guardan cifradas.
+                            Ingresa tu correo y contraseña para recibir y enviar mensajes directamente desde SIPE Admin con notificaciones de escritorio. Luego podrás vincular hasta 2 cuentas en Configuración.
                         </div>
                     </div>
                 </div>

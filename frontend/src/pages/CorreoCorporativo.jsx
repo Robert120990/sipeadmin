@@ -20,9 +20,12 @@ import {
     sanitizeEmailHtmlWithDomPurify
 } from '../utils/emailHtmlUtils';
 import {
+    extractEmailAccounts,
     formatBytes,
     formatMessageListSummary,
     isOutgoingMailbox,
+    MAX_USER_EMAIL_ACCOUNTS,
+    resolveActiveEmailAccount,
     resolveInlineCidImages,
     resolveReplyRecipients
 } from '../utils/emailSettingsUtils';
@@ -38,6 +41,9 @@ import {
     triggerManualEmailPushCheck,
     updateUnreadDesktopBadge
 } from '../utils/emailPushNotifications';
+
+const ACTIVE_ACCOUNT_SESSION_KEY = 'sipe_email_active_account_id';
+const TARGET_ACCOUNT_SESSION_KEY = 'sipe_email_target_account_id';
 
 const formatShortDate = (iso) => {
     if (!iso) return '';
@@ -64,7 +70,20 @@ export default function CorreoCorporativo() {
     const canDeleteEmail = isAdmin || hasCorreoRoute || userPerms.includes('delete_email') || userPerms.includes('edit_email');
 
     const [viewMode, setViewMode] = useState('mailbox'); // mailbox | history | settings
+    const [settingsAddMode, setSettingsAddMode] = useState(false);
     const [config, setConfig] = useState(null);
+    const [activeAccountId, setActiveAccountId] = useState(() => {
+        try {
+            const pendingTarget = sessionStorage.getItem(TARGET_ACCOUNT_SESSION_KEY);
+            if (pendingTarget) {
+                sessionStorage.removeItem(TARGET_ACCOUNT_SESSION_KEY);
+                return pendingTarget;
+            }
+            return sessionStorage.getItem(ACTIVE_ACCOUNT_SESSION_KEY) || '';
+        } catch {
+            return '';
+        }
+    });
     const [loadingConfig, setLoadingConfig] = useState(true);
     const [pushPerm, setPushPerm] = useState(() => getNotificationPermission());
     const [hidePushBanner, setHidePushBanner] = useState(false);
@@ -97,7 +116,7 @@ export default function CorreoCorporativo() {
 
     // Historial
     const [historyItems, setHistoryItems] = useState([]);
-    const [historyScope, setHistoryScope] = useState('mine');
+    const [historyScope, setHistoryScope] = useState('mine'); // mine | account | all
     const [loadingHistory, setLoadingHistory] = useState(false);
 
     // Modales
@@ -105,36 +124,87 @@ export default function CorreoCorporativo() {
     const [composeInitial, setComposeInitial] = useState(null);
     const [previewAttachment, setPreviewAttachment] = useState(null);
 
+    const accounts = useMemo(() => extractEmailAccounts(config), [config]);
+    const maxAccounts = Number(config?.maxAccounts || MAX_USER_EMAIL_ACCOUNTS);
+    const activeAccount = useMemo(
+        () => resolveActiveEmailAccount(config, activeAccountId),
+        [config, activeAccountId]
+    );
+    const currentAccountId = activeAccount?.id || '';
+    const isConfigured = accounts.length > 0 || Boolean(config?.configured);
+
+    const persistActiveAccount = useCallback((nextId) => {
+        setActiveAccountId(nextId || '');
+        try {
+            if (nextId) sessionStorage.setItem(ACTIVE_ACCOUNT_SESSION_KEY, String(nextId));
+            else sessionStorage.removeItem(ACTIVE_ACCOUNT_SESSION_KEY);
+        } catch { /* noop */ }
+    }, []);
+
+    const handleSwitchAccount = useCallback((nextId) => {
+        if (!nextId || String(nextId) === String(currentAccountId)) return;
+        listReqSeqRef.current += 1;
+        detailReqSeqRef.current += 1;
+        persistActiveAccount(nextId);
+        setActiveFolder('INBOX');
+        setMailboxes([]);
+        setMessages([]);
+        setTotalMessages(0);
+        setHasMore(false);
+        setSelectedUids([]);
+        setActiveUid(null);
+        setActiveDetail(null);
+        setAiSummary(null);
+        setAiReplies(null);
+        setSettingsAddMode(false);
+    }, [currentAccountId, persistActiveAccount]);
+
     const loadConfig = useCallback(async () => {
         setLoadingConfig(true);
         try {
             const { data } = await api.get('/email/config');
             setConfig(data);
-            if (!data?.configured) setViewMode(canEditEmail ? 'settings' : 'mailbox');
+            const accs = extractEmailAccounts(data);
+            if (accs.length > 0) {
+                setActiveAccountId((prev) => {
+                    if (prev && accs.some((a) => String(a.id) === String(prev))) return prev;
+                    const primary = accs.find((a) => a.is_primary) || accs[0];
+                    const resolved = primary?.id || '';
+                    try { if (resolved) sessionStorage.setItem(ACTIVE_ACCOUNT_SESSION_KEY, String(resolved)); } catch { /* noop */ }
+                    return resolved;
+                });
+            } else {
+                persistActiveAccount('');
+                setViewMode(canEditEmail ? 'settings' : 'mailbox');
+            }
         } catch (err) {
             addToast(err?.response?.data?.message || 'Error al cargar configuración de correo.', 'error');
         } finally {
             setLoadingConfig(false);
         }
-    }, [addToast, canEditEmail]);
+    }, [addToast, canEditEmail, persistActiveAccount]);
 
     const syncBadgeFromMailboxes = useCallback((list = []) => {
+        if (accounts.length > 1) return; // Con 2 cuentas el badge global suma ambas desde EmailPushWatcher
         const inboxBox = list.find((mb) => mb?.specialUse === '\\Inbox' || /^inbox$/i.test(String(mb?.path || '')));
         if (inboxBox && typeof inboxBox.unseen === 'number') {
             updateUnreadDesktopBadge(inboxBox.unseen);
         }
-    }, []);
+    }, [accounts.length]);
 
-    const loadMailboxes = useCallback(async () => {
+    const loadMailboxes = useCallback(async (accIdOverride = currentAccountId) => {
+        if (!isConfigured) return;
         try {
-            const { data } = await api.get('/email/mailboxes');
+            const { data } = await api.get('/email/mailboxes', {
+                params: accIdOverride ? { accountId: accIdOverride } : undefined
+            });
             const list = Array.isArray(data?.mailboxes) ? data.mailboxes : [];
             setMailboxes(list);
             syncBadgeFromMailboxes(list);
         } catch {
             // noop
         }
-    }, [syncBadgeFromMailboxes]);
+    }, [isConfigured, currentAccountId, syncBadgeFromMailboxes]);
 
     const adjustMailboxUnseen = useCallback((folderPath, delta) => {
         if (!folderPath || !delta) return;
@@ -150,13 +220,30 @@ export default function CorreoCorporativo() {
         });
     }, [syncBadgeFromMailboxes]);
 
-    const loadMessages = useCallback(async ({ folder = activeFolder, offset = 0, append = false, search = searchQuery, unread = unreadOnly, flagged = flaggedOnly } = {}) => {
+    const loadMessages = useCallback(async ({
+        folder = activeFolder,
+        offset = 0,
+        append = false,
+        search = searchQuery,
+        unread = unreadOnly,
+        flagged = flaggedOnly,
+        accountId = currentAccountId
+    } = {}) => {
+        if (!isConfigured) return;
         const reqId = ++listReqSeqRef.current;
         setLoadingMessages(true);
         try {
-            const limit = Number(config?.preferences?.inboxLimit || 30);
+            const limit = Number(activeAccount?.preferences?.inboxLimit || 30);
             const { data } = await api.get('/email/messages', {
-                params: { folder, offset, limit, search: search || undefined, unreadOnly: unread ? 'true' : undefined, flaggedOnly: flagged ? 'true' : undefined }
+                params: {
+                    accountId: accountId || undefined,
+                    folder,
+                    offset,
+                    limit,
+                    search: search || undefined,
+                    unreadOnly: unread ? 'true' : undefined,
+                    flaggedOnly: flagged ? 'true' : undefined
+                }
             });
             if (reqId !== listReqSeqRef.current) return;
             const list = Array.isArray(data?.messages) ? data.messages : [];
@@ -177,63 +264,84 @@ export default function CorreoCorporativo() {
                 setLoadingMessages(false);
             }
         }
-    }, [activeFolder, searchQuery, unreadOnly, flaggedOnly, config?.preferences?.inboxLimit, addToast]);
+    }, [isConfigured, activeFolder, searchQuery, unreadOnly, flaggedOnly, currentAccountId, activeAccount?.preferences?.inboxLimit, addToast]);
 
     const loadHistory = useCallback(async (scopeOverride) => {
         const scope = scopeOverride || historyScope;
         setLoadingHistory(true);
         try {
-            const { data } = await api.get('/email/history', {
-                params: { limit: 80, ...(isAdmin ? { scope } : {}) }
-            });
+            const params = { limit: 80 };
+            if (scope === 'all' && isAdmin) {
+                params.scope = 'all';
+            } else if (scope === 'account' && currentAccountId) {
+                params.accountId = currentAccountId;
+            }
+            const { data } = await api.get('/email/history', { params });
             setHistoryItems(Array.isArray(data?.history) ? data.history : []);
         } catch (err) {
             addToast(err?.response?.data?.message || 'Error al consultar historial.', 'error');
         } finally {
             setLoadingHistory(false);
         }
-    }, [addToast, historyScope, isAdmin]);
+    }, [addToast, historyScope, isAdmin, currentAccountId]);
 
     useEffect(() => {
         loadConfig();
     }, [loadConfig]);
 
     useEffect(() => {
-        if (config?.configured) loadMailboxes();
-    }, [config?.configured, loadMailboxes]);
-
-    useEffect(() => {
-        if (config?.configured) {
-            loadMessages({ folder: activeFolder, offset: 0, append: false });
+        if (isConfigured && currentAccountId) {
+            loadMailboxes(currentAccountId);
+        } else if (isConfigured) {
+            loadMailboxes('');
         }
-    }, [config?.configured, activeFolder, searchQuery, unreadOnly, flaggedOnly, loadMessages]);
+    }, [isConfigured, currentAccountId, loadMailboxes]);
 
     useEffect(() => {
-        if (viewMode === 'history' && config?.configured) loadHistory(historyScope);
-    }, [viewMode, config?.configured, historyScope, loadHistory]);
+        if (isConfigured) {
+            loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
+        }
+    }, [isConfigured, currentAccountId, activeFolder, searchQuery, unreadOnly, flaggedOnly, loadMessages]);
 
     useEffect(() => {
-        const mins = Number(config?.preferences?.autoRefreshMinutes || 0);
-        if (viewMode !== 'mailbox' || !config?.configured || mins <= 0) return undefined;
+        if (viewMode === 'history' && isConfigured) loadHistory(historyScope);
+    }, [viewMode, isConfigured, historyScope, currentAccountId, loadHistory]);
+
+    useEffect(() => {
+        const mins = Number(activeAccount?.preferences?.autoRefreshMinutes || 0);
+        if (viewMode !== 'mailbox' || !isConfigured || mins <= 0) return undefined;
         const timer = setInterval(() => {
-            loadMailboxes();
-            loadMessages({ folder: activeFolder, offset: 0, append: false });
+            loadMailboxes(currentAccountId);
+            loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
         }, mins * 60 * 1000);
         return () => clearInterval(timer);
-    }, [viewMode, config?.configured, config?.preferences?.autoRefreshMinutes, activeFolder, loadMailboxes, loadMessages]);
+    }, [viewMode, isConfigured, activeAccount?.preferences?.autoRefreshMinutes, currentAccountId, activeFolder, loadMailboxes, loadMessages]);
 
     useEffect(() => {
-        const onNewMessages = () => {
-            if (config?.configured) {
-                loadMailboxes();
+        const onNewMessages = (evt) => {
+            if (!isConfigured) return;
+            const targetAccId = evt?.detail?.accountId;
+            if (!targetAccId || String(targetAccId) === String(currentAccountId)) {
+                loadMailboxes(currentAccountId);
                 if (viewMode === 'mailbox' && !searchQuery) {
-                    loadMessages({ folder: activeFolder, offset: 0, append: false });
+                    loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
                 }
             }
         };
+        const onSelectAccountEvent = (evt) => {
+            const targetAccId = evt?.detail?.accountId;
+            if (targetAccId && accounts.some((a) => String(a.id) === String(targetAccId))) {
+                handleSwitchAccount(targetAccId);
+                setViewMode('mailbox');
+            }
+        };
         window.addEventListener('sipe-email-new-messages', onNewMessages);
-        return () => window.removeEventListener('sipe-email-new-messages', onNewMessages);
-    }, [config?.configured, viewMode, activeFolder, searchQuery, loadMailboxes, loadMessages]);
+        window.addEventListener('sipe-email-select-account', onSelectAccountEvent);
+        return () => {
+            window.removeEventListener('sipe-email-new-messages', onNewMessages);
+            window.removeEventListener('sipe-email-select-account', onSelectAccountEvent);
+        };
+    }, [isConfigured, viewMode, activeFolder, searchQuery, currentAccountId, accounts, loadMailboxes, loadMessages, handleSwitchAccount]);
 
     useEffect(() => {
         const syncPerm = () => setPushPerm(getNotificationPermission());
@@ -261,7 +369,7 @@ export default function CorreoCorporativo() {
                 title: 'Notificaciones de escritorio activas',
                 body: 'Recibirás avisos cuando lleguen nuevos correos o falle un envío SMTP.',
                 tag: `sipe-email-test-${Date.now()}`,
-                playSound: config?.preferences?.pushSoundEnabled !== false,
+                playSound: activeAccount?.preferences?.pushSoundEnabled !== false,
                 soundKind: 'incoming',
                 data: { view: 'email', tab: 'inbox', url: '/dashboard/correo' }
             });
@@ -295,6 +403,7 @@ export default function CorreoCorporativo() {
     const handleOpenMessage = async (msg) => {
         const reqId = ++detailReqSeqRef.current;
         const folderAtClick = activeFolder;
+        const accountAtClick = currentAccountId;
         setActiveUid(msg.uid);
         setActiveDetail(null);
         setAiSummary(null);
@@ -302,7 +411,7 @@ export default function CorreoCorporativo() {
         setLoadingDetail(true);
         try {
             const { data } = await api.get(`/email/messages/${encodeURIComponent(msg.uid)}`, {
-                params: { folder: folderAtClick }
+                params: { folder: folderAtClick, accountId: accountAtClick || undefined }
             });
             if (reqId !== detailReqSeqRef.current) return;
             setActiveDetail(data);
@@ -324,6 +433,7 @@ export default function CorreoCorporativo() {
         if (!canEditEmail) return;
         try {
             await api.put(`/email/messages/${encodeURIComponent(msg.uid)}/flags`, {
+                accountId: currentAccountId || undefined,
                 folder: activeFolder,
                 flag,
                 add: nextAdd
@@ -346,7 +456,9 @@ export default function CorreoCorporativo() {
         if (!await confirm('¿Mover este correo a la papelera?', { variant: 'danger' })) return;
         const target = messages.find((m) => m.uid === uid);
         try {
-            await api.delete(`/email/messages/${encodeURIComponent(uid)}`, { params: { folder: activeFolder } });
+            await api.delete(`/email/messages/${encodeURIComponent(uid)}`, {
+                params: { folder: activeFolder, accountId: currentAccountId || undefined }
+            });
             setMessages((prev) => prev.filter((m) => m.uid !== uid));
             setSelectedUids((prev) => prev.filter((id) => id !== uid));
             if (target && !target.isSeen) adjustMailboxUnseen(activeFolder, -1);
@@ -367,10 +479,15 @@ export default function CorreoCorporativo() {
         if (action !== 'delete' && !canEditEmail) return;
         if (action === 'delete' && !await confirm(`¿Eliminar los ${selectedUids.length} correos seleccionados?`, { variant: 'danger' })) return;
         try {
-            await api.post('/email/messages/bulk', { folder: activeFolder, uids: selectedUids, action });
+            await api.post('/email/messages/bulk', {
+                accountId: currentAccountId || undefined,
+                folder: activeFolder,
+                uids: selectedUids,
+                action
+            });
             addToast('Acción masiva aplicada.', 'success');
-            loadMailboxes();
-            loadMessages({ folder: activeFolder, offset: 0, append: false });
+            loadMailboxes(currentAccountId);
+            loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
             if (action === 'delete' && selectedUids.includes(activeUid)) {
                 detailReqSeqRef.current += 1;
                 setActiveUid(null);
@@ -389,14 +506,15 @@ export default function CorreoCorporativo() {
 
     const handleReply = (replyAll = false, prefillText = '') => {
         if (!activeDetail || !canCreateEmail) return;
-        const recipients = resolveReplyRecipients(activeDetail, { ownEmail: config?.email, replyAll });
+        const recipients = resolveReplyRecipients(activeDetail, { ownEmail: activeAccount?.email, replyAll });
         const subj = activeDetail.subject || '';
         const reSubj = /^re:\s*/i.test(subj) ? subj : `Re: ${subj}`;
         const origHtml = buildSafeQuotedHtml(activeDetail);
-        const sigHtml = config?.signature_html || (config?.signature ? plainTextToHtml(`--\n${config.signature}`) : '');
+        const sigHtml = activeAccount?.signature_html || (activeAccount?.signature ? plainTextToHtml(`--\n${activeAccount.signature}`) : '');
         const prefillHtml = prefillText ? plainTextToHtml(prefillText) : '<p><br></p>';
         const quoted = `<br><blockquote style="border-left:2px solid #94a3b8;padding-left:10px;margin:10px 0;color:#64748b;">${origHtml}</blockquote>`;
         setComposeInitial({
+            accountId: activeDetail.accountId || currentAccountId || undefined,
             modalTitle: replyAll ? 'Responder a todos' : 'Responder correo',
             to: recipients.to,
             cc: recipients.cc,
@@ -412,7 +530,7 @@ export default function CorreoCorporativo() {
         const subj = detail.subject || '';
         const fwdSubj = /^fwd?:\s*/i.test(subj) ? subj : `Fwd: ${subj}`;
         const origHtml = buildSafeQuotedHtml(detail);
-        const sigHtml = config?.signature_html || (config?.signature ? plainTextToHtml(`--\n${config.signature}`) : '');
+        const sigHtml = activeAccount?.signature_html || (activeAccount?.signature ? plainTextToHtml(`--\n${activeAccount.signature}`) : '');
         const header = `<p style="color:#64748b;font-size:12px;">---------- Mensaje reenviado ----------<br>Asunto: ${escapeHtml(subj)}</p>`;
 
         const maxFiles = Math.min(Number(config?.globalSettings?.maxAttachmentsCount || MAX_EMAIL_ATTACHMENTS), MAX_EMAIL_ATTACHMENTS);
@@ -435,6 +553,7 @@ export default function CorreoCorporativo() {
                         const fetched = await fetchEmailAttachmentBytes({
                             folder: activeFolder,
                             uid: detail.uid,
+                            accountId: detail.accountId || currentAccountId || null,
                             attachment: att,
                             attachmentIndex: Number.isInteger(Number(att.index)) ? Number(att.index) : i
                         });
@@ -462,6 +581,7 @@ export default function CorreoCorporativo() {
         }
 
         setComposeInitial({
+            accountId: detail.accountId || currentAccountId || undefined,
             modalTitle: 'Reenviar correo',
             to: '',
             cc: '',
@@ -497,6 +617,7 @@ export default function CorreoCorporativo() {
             const data = await fetchEmailAttachmentBytes({
                 folder: activeFolder,
                 uid: activeDetail.uid,
+                accountId: activeDetail.accountId || currentAccountId || null,
                 attachment: att,
                 attachmentIndex: idx
             });
@@ -506,13 +627,18 @@ export default function CorreoCorporativo() {
         }
     };
 
-    const isOutgoing = isOutgoingMailbox(activeFolder, mailboxes, config?.preferences?.sentFolder);
+    const isOutgoing = isOutgoingMailbox(activeFolder, mailboxes, activeAccount?.preferences?.sentFolder);
     const renderedDetailHtml = useMemo(() => {
         if (!activeDetail) return '';
         const raw = activeDetail.html || plainTextToHtml(activeDetail.text || '');
         const withCid = resolveInlineCidImages(raw, activeDetail.attachments || []);
         return sanitizeEmailHtmlWithDomPurify(withCid);
     }, [activeDetail]);
+
+    const activeInboxUnseen = useMemo(() => {
+        const inboxBox = mailboxes.find((mb) => mb?.specialUse === '\\Inbox' || /^inbox$/i.test(String(mb?.path || '')));
+        return Number(inboxBox?.unseen || 0);
+    }, [mailboxes]);
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -522,14 +648,14 @@ export default function CorreoCorporativo() {
                         <Mail size={22} /> Mi Correo Corporativo
                     </h1>
                     <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.8rem', opacity: 0.75 }}>
-                        {config?.configured
-                            ? `Conectado como ${config.email} · IMAP/SMTP personal con Copiloto IA`
-                            : 'Configura tu buzón personal IMAP/SMTP (independiente del SMTP global de alertas)'}
+                        {isConfigured
+                            ? `Conectado como ${activeAccount?.email || config?.email}${accounts.length > 1 ? ` · ${accounts.length} cuentas activas` : ''} · IMAP/SMTP con Copiloto IA`
+                            : 'Configura hasta 2 buzones personales IMAP/SMTP (independiente del SMTP global de alertas)'}
                     </p>
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
-                    {config?.configured && (
+                    {isConfigured && (
                         <>
                             {canCreateEmail && (
                                 <button
@@ -544,7 +670,7 @@ export default function CorreoCorporativo() {
                             <button
                                 type="button"
                                 className={viewMode === 'mailbox' ? 'btn-primary' : 'btn-secondary'}
-                                onClick={() => setViewMode('mailbox')}
+                                onClick={() => { setSettingsAddMode(false); setViewMode('mailbox'); }}
                                 style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                             >
                                 <Inbox size={14} /> Bandeja
@@ -552,14 +678,14 @@ export default function CorreoCorporativo() {
                             <button
                                 type="button"
                                 className={viewMode === 'history' ? 'btn-primary' : 'btn-secondary'}
-                                onClick={() => setViewMode('history')}
+                                onClick={() => { setSettingsAddMode(false); setViewMode('history'); }}
                                 style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                             >
                                 <History size={14} /> Enviados
                             </button>
                         </>
                     )}
-                    {config?.configured && pushPerm !== 'unsupported' && (
+                    {isConfigured && pushPerm !== 'unsupported' && (
                         <button
                             type="button"
                             className="btn-secondary"
@@ -583,7 +709,7 @@ export default function CorreoCorporativo() {
                         <button
                             type="button"
                             className={viewMode === 'settings' ? 'btn-primary' : 'btn-secondary'}
-                            onClick={() => setViewMode('settings')}
+                            onClick={() => { setSettingsAddMode(false); setViewMode('settings'); }}
                             style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                         >
                             <Settings size={14} /> Configuración
@@ -603,7 +729,89 @@ export default function CorreoCorporativo() {
                 </div>
             </div>
 
-            {!loadingConfig && config?.configured && pushPerm === 'default' && !hidePushBanner && (
+            {/* Selector rápido de cuentas (hasta 2 correos) */}
+            {!loadingConfig && isConfigured && viewMode !== 'settings' && (
+                <div
+                    className="card glass"
+                    style={{
+                        padding: '0.55rem 0.85rem',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem'
+                    }}
+                >
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+                        <span style={{ fontSize: '0.76rem', fontWeight: 600, opacity: 0.75 }}>
+                            Buzón ({accounts.length}/{maxAccounts}):
+                        </span>
+                        {accounts.map((acc) => {
+                            const isSelected = String(acc.id) === String(currentAccountId);
+                            return (
+                                <button
+                                    key={acc.id || acc.email}
+                                    type="button"
+                                    className={isSelected ? 'btn-primary' : 'btn-secondary'}
+                                    onClick={() => handleSwitchAccount(acc.id)}
+                                    style={{
+                                        height: '32px',
+                                        padding: '0 0.75rem',
+                                        fontSize: '0.78rem',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.35rem'
+                                    }}
+                                    title={`${acc.email}${acc.is_primary ? ' (Principal)' : ''}`}
+                                >
+                                    {acc.is_primary && <Star size={12} fill="currentColor" />}
+                                    <span>{acc.account_label || acc.email}</span>
+                                    {acc.account_label && (
+                                        <span style={{ opacity: 0.75, fontSize: '0.7rem' }}>({acc.email})</span>
+                                    )}
+                                    {isSelected && activeInboxUnseen > 0 && (
+                                        <span
+                                            className="badge"
+                                            style={{
+                                                fontSize: '0.68rem',
+                                                padding: '0.05rem 0.4rem',
+                                                background: 'rgba(255,255,255,0.2)',
+                                                color: 'inherit'
+                                            }}
+                                        >
+                                            {activeInboxUnseen}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {canEditEmail && accounts.length < maxAccounts && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => {
+                                setSettingsAddMode(true);
+                                setViewMode('settings');
+                            }}
+                            style={{
+                                height: '32px',
+                                padding: '0 0.75rem',
+                                fontSize: '0.76rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                borderStyle: 'dashed'
+                            }}
+                        >
+                            <Plus size={13} /> Agregar 2° correo
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {!loadingConfig && isConfigured && pushPerm === 'default' && !hidePushBanner && (
                 <div
                     className="card glass"
                     style={{
@@ -654,29 +862,59 @@ export default function CorreoCorporativo() {
                     <EmailSettingsPanel
                         config={config}
                         user={user}
-                        onSaved={(savedCfg) => {
-                            setConfig(savedCfg);
-                            if (savedCfg?.configured) setViewMode('mailbox');
+                        selectedAccountId={currentAccountId}
+                        initialAddAccount={settingsAddMode}
+                        onCancelAddAccount={() => setSettingsAddMode(false)}
+                        onSelectAccount={(accId) => {
+                            setSettingsAddMode(false);
+                            handleSwitchAccount(accId);
                         }}
-                        onDeleted={() => {
-                            loadConfig();
+                        onSaved={(savedCfg, opts = {}) => {
+                            setConfig(savedCfg);
+                            setSettingsAddMode(false);
+                            if (savedCfg?.activeAccountId) {
+                                persistActiveAccount(savedCfg.activeAccountId);
+                            }
+                            if (savedCfg?.configured && !opts.stayInSettings) {
+                                setViewMode('mailbox');
+                            }
+                        }}
+                        onDeleted={(nextCfg) => {
+                            setSettingsAddMode(false);
+                            if (nextCfg) {
+                                setConfig(nextCfg);
+                                persistActiveAccount(nextCfg.activeAccountId || '');
+                                if (!nextCfg.configured) setViewMode('settings');
+                            } else {
+                                loadConfig();
+                            }
                         }}
                     />
                 </div>
             )}
 
-            {!loadingConfig && viewMode === 'history' && config?.configured && (
+            {!loadingConfig && viewMode === 'history' && isConfigured && (
                 <div className="card glass table-responsive" style={{ padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                    {isAdmin && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                        <button
+                            type="button"
+                            className={historyScope === 'mine' ? 'btn-primary' : 'btn-secondary'}
+                            onClick={() => setHistoryScope('mine')}
+                            style={{ height: '32px', fontSize: '0.78rem', padding: '0 0.75rem' }}
+                        >
+                            {accounts.length > 1 ? 'Todas mis cuentas' : 'Mis envíos'}
+                        </button>
+                        {accounts.length > 1 && (
                             <button
                                 type="button"
-                                className={historyScope === 'mine' ? 'btn-primary' : 'btn-secondary'}
-                                onClick={() => setHistoryScope('mine')}
+                                className={historyScope === 'account' ? 'btn-primary' : 'btn-secondary'}
+                                onClick={() => setHistoryScope('account')}
                                 style={{ height: '32px', fontSize: '0.78rem', padding: '0 0.75rem' }}
                             >
-                                Mis envíos
+                                Solo {activeAccount?.account_label || activeAccount?.email}
                             </button>
+                        )}
+                        {isAdmin && (
                             <button
                                 type="button"
                                 className={historyScope === 'all' ? 'btn-primary' : 'btn-secondary'}
@@ -685,13 +923,14 @@ export default function CorreoCorporativo() {
                             >
                                 Todos los usuarios
                             </button>
-                        </div>
-                    )}
-                    <table style={{ width: '100%', minWidth: '820px', borderCollapse: 'collapse' }}>
+                        )}
+                    </div>
+                    <table style={{ width: '100%', minWidth: '880px', borderCollapse: 'collapse' }}>
                         <thead>
                             <tr>
                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Fecha</th>
                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Estado</th>
+                                <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Desde</th>
                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Para</th>
                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Asunto</th>
                                 <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>Adjuntos</th>
@@ -699,10 +938,10 @@ export default function CorreoCorporativo() {
                         </thead>
                         <tbody>
                             {loadingHistory && (
-                                <tr><td colSpan={5} style={{ padding: '1.5rem', textAlign: 'center' }}><Loader2 size={16} className="spin" /> Cargando historial...</td></tr>
+                                <tr><td colSpan={6} style={{ padding: '1.5rem', textAlign: 'center' }}><Loader2 size={16} className="spin" /> Cargando historial...</td></tr>
                             )}
                             {!loadingHistory && historyItems.length === 0 && (
-                                <tr><td colSpan={5} style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.82rem', opacity: 0.7 }}>Aún no has enviado correos desde SIPE Admin.</td></tr>
+                                <tr><td colSpan={6} style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.82rem', opacity: 0.7 }}>Aún no has enviado correos desde SIPE Admin.</td></tr>
                             )}
                             {!loadingHistory && historyItems.map((h) => (
                                 <tr key={h.id} style={{ borderTop: '1px solid var(--border-color, rgba(255,255,255,0.08))' }}>
@@ -713,6 +952,7 @@ export default function CorreoCorporativo() {
                                             {h.status === 'SENT' ? 'Enviado' : 'Fallido'}
                                         </span>
                                     </td>
+                                    <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.78rem', opacity: 0.85 }}>{h.from_email || '-'}</td>
                                     <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem' }}>{h.to_emails}</td>
                                     <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem' }}>
                                         {h.subject}
@@ -726,7 +966,7 @@ export default function CorreoCorporativo() {
                 </div>
             )}
 
-            {!loadingConfig && viewMode === 'mailbox' && config?.configured && (
+            {!loadingConfig && viewMode === 'mailbox' && isConfigured && (
                 <>
                     <div className="card glass" style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
                         <select
@@ -775,7 +1015,7 @@ export default function CorreoCorporativo() {
                         <button
                             type="button"
                             className="btn-secondary"
-                            onClick={() => { loadMailboxes(); loadMessages({ folder: activeFolder, offset: 0, append: false }); }}
+                            onClick={() => { loadMailboxes(currentAccountId); loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId }); }}
                             disabled={loadingMessages}
                             style={{ height: '36px', padding: '0 0.75rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                         >
@@ -786,27 +1026,7 @@ export default function CorreoCorporativo() {
                     {selectedUids.length > 0 && (canEditEmail || canDeleteEmail) && (
                         <div className="card glass" style={{ padding: '0.5rem 0.85rem', display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
                             <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{selectedUids.length} seleccionado(s):</span>
-                            {config?.configured && pushPerm !== 'unsupported' && (
-                        <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={handleDesktopNotificationsButton}
-                            style={{
-                                height: '36px',
-                                padding: '0 0.75rem',
-                                fontSize: '0.78rem',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.35rem',
-                                ...(pushPerm === 'granted' ? { color: '#4ade80' } : pushPerm === 'denied' ? { color: '#f87171' } : {})
-                            }}
-                            title={pushPerm === 'granted' ? 'Notificaciones de escritorio activas (clic para probar)' : 'Permitir notificaciones en escritorio'}
-                        >
-                            {pushPerm === 'denied' ? <BellOff size={14} /> : <Bell size={14} />}
-                            {pushPerm === 'granted' ? 'Escritorio ON' : pushPerm === 'denied' ? 'Escritorio bloqueado' : 'Activar escritorio'}
-                        </button>
-                    )}
-                    {canEditEmail && (
+                            {canEditEmail && (
                                 <>
                                     <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_read')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar leído</button>
                                     <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_unread')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar no leído</button>
@@ -848,11 +1068,11 @@ export default function CorreoCorporativo() {
                                         <tr><td colSpan={3} style={{ padding: '2rem', textAlign: 'center', fontSize: '0.82rem', opacity: 0.7 }}>No hay correos en esta carpeta con los filtros actuales.</td></tr>
                                     )}
                                     {messages.map((msg) => {
-                                        const summary = formatMessageListSummary(msg, { isOutgoing, ownEmail: config?.email });
+                                        const summary = formatMessageListSummary(msg, { isOutgoing, ownEmail: activeAccount?.email });
                                         const isActive = activeUid === msg.uid;
                                         return (
                                             <tr
-                                                key={msg.uid}
+                                                key={`${currentAccountId}-${msg.uid}`}
                                                 onClick={() => handleOpenMessage(msg)}
                                                 style={{
                                                     borderTop: '1px solid var(--border-color, rgba(255,255,255,0.08))',
@@ -896,7 +1116,7 @@ export default function CorreoCorporativo() {
                             </table>
                             {hasMore && (
                                 <div style={{ padding: '0.6rem', textAlign: 'center' }}>
-                                    <button type="button" className="btn-secondary" disabled={loadingMessages} onClick={() => loadMessages({ folder: activeFolder, offset: messages.length, append: true })} style={{ height: '32px', fontSize: '0.78rem', padding: '0 1rem' }}>
+                                    <button type="button" className="btn-secondary" disabled={loadingMessages} onClick={() => loadMessages({ folder: activeFolder, offset: messages.length, append: true, accountId: currentAccountId })} style={{ height: '32px', fontSize: '0.78rem', padding: '0 1rem' }}>
                                         Cargar más correos
                                     </button>
                                 </div>
@@ -927,27 +1147,7 @@ export default function CorreoCorporativo() {
                                                 </button>
                                             </>
                                         )}
-                                        {config?.configured && pushPerm !== 'unsupported' && (
-                        <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={handleDesktopNotificationsButton}
-                            style={{
-                                height: '36px',
-                                padding: '0 0.75rem',
-                                fontSize: '0.78rem',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.35rem',
-                                ...(pushPerm === 'granted' ? { color: '#4ade80' } : pushPerm === 'denied' ? { color: '#f87171' } : {})
-                            }}
-                            title={pushPerm === 'granted' ? 'Notificaciones de escritorio activas (clic para probar)' : 'Permitir notificaciones en escritorio'}
-                        >
-                            {pushPerm === 'denied' ? <BellOff size={14} /> : <Bell size={14} />}
-                            {pushPerm === 'granted' ? 'Escritorio ON' : pushPerm === 'denied' ? 'Escritorio bloqueado' : 'Activar escritorio'}
-                        </button>
-                    )}
-                    {canEditEmail && (() => {
+                                        {canEditEmail && (() => {
                                             const listMsg = messages.find((m) => m.uid === activeDetail.uid);
                                             const currentlySeen = listMsg ? Boolean(listMsg.isSeen) : true;
                                             return (
@@ -1073,12 +1273,16 @@ export default function CorreoCorporativo() {
             <ComposeEmailModal
                 open={composeOpen}
                 onClose={() => setComposeOpen(false)}
-                config={config}
+                config={activeAccount || config}
+                accounts={accounts}
+                activeAccountId={currentAccountId}
                 user={user}
                 initialData={composeInitial}
-                onSent={() => {
+                onSent={(res) => {
                     if (viewMode === 'history') loadHistory();
-                    else if (isOutgoing) loadMessages({ folder: activeFolder, offset: 0, append: false });
+                    else if (isOutgoing && (!res?.accountId || String(res.accountId) === String(currentAccountId))) {
+                        loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
+                    }
                 }}
             />
 
@@ -1087,6 +1291,7 @@ export default function CorreoCorporativo() {
                 onClose={() => setPreviewAttachment(null)}
                 folder={activeFolder}
                 uid={activeDetail?.uid}
+                accountId={activeDetail?.accountId || currentAccountId || null}
                 attachment={previewAttachment?.att}
                 attachmentIndex={previewAttachment?.idx || 0}
             />

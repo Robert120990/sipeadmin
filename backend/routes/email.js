@@ -9,6 +9,7 @@ const defaultEmailAiService = require('../services/emailAiService');
 const { sendSafeError } = require('../utils/errorHandler');
 
 const MAX_SIGNATURE_HTML_BYTES = 100 * 1024; // 100 KB
+const MAX_USER_EMAIL_ACCOUNTS = 2;
 
 const safeJsonParse = (raw, fallback) => {
     if (raw === undefined || raw === null || raw === '') return fallback;
@@ -151,15 +152,42 @@ function createEmailRouter(deps = {}) {
     const aiSvc = deps.emailAiService || defaultEmailAiService;
     const authMiddleware = deps.authenticateToken || authenticateToken;
 
-    const loadUserEmailAccount = async (userId) => {
+    const loadUserEmailAccounts = async (userId) => {
         const db = resolveDb();
-        if (!db || !userId) return null;
+        if (!db || !userId) return [];
         const [rows] = await db.query(
-            'SELECT * FROM user_email_accounts WHERE userId = ? LIMIT 1',
+            'SELECT * FROM user_email_accounts WHERE userId = ? ORDER BY is_primary DESC, created_at ASC',
             [userId]
         );
-        return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+        if (!Array.isArray(rows) || rows.length === 0) return [];
+        return [...rows].sort((a, b) => {
+            const pa = a?.is_primary === 1 || a?.is_primary === true ? 1 : 0;
+            const pb = b?.is_primary === 1 || b?.is_primary === true ? 1 : 0;
+            if (pb !== pa) return pb - pa;
+            const ta = a?.created_at ? new Date(a.created_at).getTime() : 0;
+            const tb = b?.created_at ? new Date(b.created_at).getTime() : 0;
+            return ta - tb;
+        });
     };
+
+    const resolveUserEmailAccount = async (userId, accountId = null) => {
+        const accounts = await loadUserEmailAccounts(userId);
+        const cleanId = accountId !== undefined && accountId !== null ? String(accountId).trim() : '';
+        if (cleanId) {
+            const found = accounts.find((a) => String(a.id) === cleanId);
+            if (!found) {
+                const err = new Error('La cuenta de correo seleccionada no existe o no pertenece a tu usuario.');
+                err.statusCode = 404;
+                throw err;
+            }
+            return found;
+        }
+        return accounts[0] || null;
+    };
+
+    const loadUserEmailAccount = async (userId, accountId = null) => (
+        resolveUserEmailAccount(userId, accountId)
+    );
 
     const loadUserAssignedEmail = async (userId, fallbackEmail = null) => {
         const db = resolveDb();
@@ -194,6 +222,9 @@ function createEmailRouter(deps = {}) {
         if (!row) {
             return {
                 configured: false,
+                id: null,
+                account_label: '',
+                is_primary: true,
                 assigned_email: assignedEmail,
                 email: assignedEmail,
                 display_name: ownerMeta.nombre || '',
@@ -230,6 +261,8 @@ function createEmailRouter(deps = {}) {
         return {
             configured: true,
             id: row.id,
+            account_label: row.account_label || '',
+            is_primary: row.is_primary === 1 || row.is_primary === true,
             assigned_email: assignedEmail || String(row.email || '').trim().toLowerCase(),
             email: row.email || '',
             display_name: row.display_name || '',
@@ -254,6 +287,20 @@ function createEmailRouter(deps = {}) {
             contacts,
             globalSettings: safeGlobal,
             updated_at: row.updated_at || null
+        };
+    };
+
+    const buildConfigResponse = (accounts, selectedRow, globalSettings, ownerMeta = {}) => {
+        const list = Array.isArray(accounts) ? accounts : [];
+        const publicAccounts = list.map((acc) => toPublicAccountDto(acc, globalSettings, ownerMeta));
+        const selected = selectedRow || list[0] || null;
+        const primaryDto = toPublicAccountDto(selected, globalSettings, ownerMeta);
+        return {
+            ...primaryDto,
+            accounts: publicAccounts,
+            activeAccountId: selected?.id || null,
+            maxAccounts: MAX_USER_EMAIL_ACCOUNTS,
+            canAddAccount: list.length < MAX_USER_EMAIL_ACCOUNTS
         };
     };
 
@@ -320,15 +367,24 @@ function createEmailRouter(deps = {}) {
     // Todas las rutas requieren autenticación JWT válida
     router.use(authMiddleware);
 
-    // 1. Obtener configuración de correo propia del usuario
+    // 1. Obtener configuración de correo propia del usuario (incluye lista de hasta 2 cuentas)
     router.get('/config', requireEmailPermission('view'), async (req, res) => {
         try {
-            const [account, globalSettings, assignedEmail] = await Promise.all([
-                loadUserEmailAccount(req.user.id),
+            const [accounts, globalSettings, assignedEmail] = await Promise.all([
+                loadUserEmailAccounts(req.user.id),
                 loadEmailGlobalSettings(),
                 loadUserAssignedEmail(req.user.id, req.user.email || null)
             ]);
-            return res.json(toPublicAccountDto(account, globalSettings, {
+            const requestedId = String(req.query.accountId || '').trim();
+            let selected = accounts[0] || null;
+            if (requestedId) {
+                const match = accounts.find((a) => String(a.id) === requestedId);
+                if (!match) {
+                    return res.status(404).json({ message: 'La cuenta de correo seleccionada no existe o no pertenece a tu usuario.' });
+                }
+                selected = match;
+            }
+            return res.json(buildConfigResponse(accounts, selected, globalSettings, {
                 id: req.user.id,
                 username: req.user.username,
                 nombre: req.user.nombre,
@@ -339,7 +395,34 @@ function createEmailRouter(deps = {}) {
         }
     });
 
-    // 2. Guardar/actualizar configuración propia IMAP/SMTP, firma, preferencias, plantillas y contactos
+    // 1b. Listar todas las cuentas de correo configuradas del usuario (máximo 2)
+    router.get('/accounts', requireEmailPermission('view'), async (req, res) => {
+        try {
+            const [accounts, globalSettings, assignedEmail] = await Promise.all([
+                loadUserEmailAccounts(req.user.id),
+                loadEmailGlobalSettings(),
+                loadUserAssignedEmail(req.user.id, req.user.email || null)
+            ]);
+            const ownerMeta = {
+                id: req.user.id,
+                username: req.user.username,
+                nombre: req.user.nombre,
+                assignedEmail
+            };
+            return res.json({
+                accounts: accounts.map((acc) => toPublicAccountDto(acc, globalSettings, ownerMeta)),
+                activeAccountId: accounts[0]?.id || null,
+                maxAccounts: MAX_USER_EMAIL_ACCOUNTS,
+                canAddAccount: accounts.length < MAX_USER_EMAIL_ACCOUNTS,
+                assigned_email: assignedEmail,
+                globalSettings
+            });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al consultar cuentas de correo');
+        }
+    });
+
+    // 2. Guardar/actualizar configuración propia IMAP/SMTP, firma, preferencias, plantillas y contactos (hasta 2 cuentas)
     router.post('/config', requireEmailPermission('manage'), async (req, res) => {
         const db = resolveDb();
         const actor = req.user?.username || 'Sistema';
@@ -353,11 +436,58 @@ function createEmailRouter(deps = {}) {
                 return res.status(400).json({ message: 'Ingresa una dirección de correo electrónico válida.' });
             }
 
+            const existingAccounts = await loadUserEmailAccounts(actorId);
+            const isCreateMode = String(body.mode || '').trim().toLowerCase() === 'create';
+            const requestedAccountId = isCreateMode
+                ? null
+                : (String(body.accountId || body.id || '').trim() || null);
+
+            let existing = null;
+            if (requestedAccountId) {
+                existing = existingAccounts.find((a) => String(a.id) === requestedAccountId) || null;
+                if (!existing) {
+                    return res.status(404).json({ message: 'La cuenta de correo que intentas editar no existe o no pertenece a tu usuario.' });
+                }
+            } else if (isCreateMode) {
+                if (existingAccounts.length >= MAX_USER_EMAIL_ACCOUNTS) {
+                    return res.status(400).json({
+                        message: `Ya alcanzaste el límite máximo de ${MAX_USER_EMAIL_ACCOUNTS} cuentas de correo por usuario.`
+                    });
+                }
+            } else {
+                existing = existingAccounts[0] || null;
+            }
+
+            const isFirstAccount = existingAccounts.length === 0;
+            const isEditingPrimary = Boolean(
+                existing && (existing.is_primary === 1 || existing.is_primary === true || existingAccounts.length === 1)
+            );
             const currentAssignedEmail = await loadUserAssignedEmail(actorId, req.user?.email || null);
-            if (currentAssignedEmail && currentAssignedEmail !== email && !isAdminActor) {
+            const anotherOwnAccountHoldsAssigned = Boolean(
+                currentAssignedEmail && existingAccounts.some((a) => (
+                    (!existing || String(a.id) !== String(existing.id))
+                    && String(a.email || '').trim().toLowerCase() === currentAssignedEmail
+                ))
+            );
+
+            // Solo restringe cambiar el correo principal asignado; permite agregar o editar libremente la 2da cuenta.
+            if (
+                currentAssignedEmail
+                && currentAssignedEmail !== email
+                && !isAdminActor
+                && (isFirstAccount || (isEditingPrimary && !anotherOwnAccountHoldsAssigned))
+            ) {
                 return res.status(403).json({
-                    message: `Tu cuenta tiene asignado el correo "${currentAssignedEmail}". Solo un administrador puede cambiarlo.`
+                    message: `Tu cuenta principal tiene asignado el correo "${currentAssignedEmail}". Puedes agregar otro correo como segunda cuenta o pedir a un administrador cambiar el principal.`
                 });
+            }
+
+            const duplicateOwnAccount = existingAccounts.some((a) => (
+                (!existing || String(a.id) !== String(existing.id))
+                && String(a.email || '').trim().toLowerCase() === email
+            ));
+            if (duplicateOwnAccount) {
+                return res.status(409).json({ message: `El correo "${email}" ya está configurado en tu otra cuenta.` });
             }
 
             const [dupUsers] = await db.query(
@@ -401,6 +531,7 @@ function createEmailRouter(deps = {}) {
             const imapTlsReject = body.imap_tls_reject_unauthorized === false || body.imap_tls_reject_unauthorized === 0 || body.imap_tls_reject_unauthorized === '0' ? 0 : 1;
             const smtpTlsReject = body.smtp_tls_reject_unauthorized === false || body.smtp_tls_reject_unauthorized === 0 || body.smtp_tls_reject_unauthorized === '0' ? 0 : 1;
 
+            const accountLabel = svc.sanitizeHeaderValue(body.account_label ?? existing?.account_label ?? '', 80);
             const displayName = svc.sanitizeHeaderValue(body.display_name || '', 150);
             const authUsername = svc.sanitizeHeaderValue(body.auth_username || '', 150);
             const replyTo = replyToRaw ? svc.sanitizeHeaderValue(replyToRaw, 150) : '';
@@ -412,7 +543,6 @@ function createEmailRouter(deps = {}) {
             const defaultBccCheck = svc.parseEmailList(body.default_bcc, { required: false, fieldLabel: 'CCO por defecto' });
             if (!defaultBccCheck.valid) return res.status(400).json({ message: defaultBccCheck.error });
 
-            const existing = await loadUserEmailAccount(actorId);
             const rawPassword = body.password !== undefined && body.password !== null ? String(body.password) : '';
 
             if (!rawPassword && !existing?.password) {
@@ -458,10 +588,34 @@ function createEmailRouter(deps = {}) {
                     : svc.normalizeUserEmailContacts(safeJsonParse(existing?.contacts_json, []))
             );
 
+            let effectiveIsPrimary = 0;
+            if (isFirstAccount) {
+                effectiveIsPrimary = 1;
+            } else if (existing) {
+                if (existingAccounts.length === 1) {
+                    effectiveIsPrimary = 1;
+                } else if (body.is_primary === true || body.is_primary === 1 || body.is_primary === '1') {
+                    effectiveIsPrimary = 1;
+                } else {
+                    effectiveIsPrimary = (existing.is_primary === 1 || existing.is_primary === true) ? 1 : 0;
+                }
+            } else {
+                effectiveIsPrimary = (body.is_primary === true || body.is_primary === 1 || body.is_primary === '1') ? 1 : 0;
+            }
+
+            let savedAccountId = existing?.id || randomUUID();
+
+            if (effectiveIsPrimary === 1 && existingAccounts.length > 0) {
+                await db.query(
+                    'UPDATE user_email_accounts SET is_primary = 0 WHERE userId = ? AND id != ?',
+                    [actorId, savedAccountId]
+                );
+            }
+
             if (existing) {
                 await db.query(
                     `UPDATE user_email_accounts
-                     SET email = ?, display_name = ?, auth_username = ?, reply_to = ?, password = ?,
+                     SET email = ?, account_label = ?, is_primary = ?, display_name = ?, auth_username = ?, reply_to = ?, password = ?,
                          imap_host = ?, imap_port = ?, imap_secure = ?, imap_tls_reject_unauthorized = ?,
                          smtp_host = ?, smtp_port = ?, smtp_secure = ?, smtp_tls_reject_unauthorized = ?,
                          default_to = ?, default_cc = ?, default_bcc = ?,
@@ -469,7 +623,7 @@ function createEmailRouter(deps = {}) {
                          preferences_json = ?, templates_json = ?, contacts_json = ?
                      WHERE id = ? AND userId = ?`,
                     [
-                        email, displayName || null, authUsername || null, replyTo || null, passwordToStore,
+                        email, accountLabel || null, effectiveIsPrimary, displayName || null, authUsername || null, replyTo || null, passwordToStore,
                         imapHostCheck.host, imapPort, imapSecure, imapTlsReject,
                         smtpHostCheck.host, smtpPort, smtpSecure, smtpTlsReject,
                         defaultToCheck.emails.join(', ').slice(0, 500) || null,
@@ -483,15 +637,15 @@ function createEmailRouter(deps = {}) {
             } else {
                 await db.query(
                     `INSERT INTO user_email_accounts
-                     (id, userId, email, display_name, auth_username, reply_to, password,
+                     (id, userId, email, account_label, is_primary, display_name, auth_username, reply_to, password,
                       imap_host, imap_port, imap_secure, imap_tls_reject_unauthorized,
                       smtp_host, smtp_port, smtp_secure, smtp_tls_reject_unauthorized,
                       default_to, default_cc, default_bcc,
                       signature, signature_html,
                       preferences_json, templates_json, contacts_json)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
-                        randomUUID(), actorId, email, displayName || null, authUsername || null, replyTo || null, passwordToStore,
+                        savedAccountId, actorId, email, accountLabel || null, effectiveIsPrimary, displayName || null, authUsername || null, replyTo || null, passwordToStore,
                         imapHostCheck.host, imapPort, imapSecure, imapTlsReject,
                         smtpHostCheck.host, smtpPort, smtpSecure, smtpTlsReject,
                         defaultToCheck.emails.join(', ').slice(0, 500) || null,
@@ -503,47 +657,133 @@ function createEmailRouter(deps = {}) {
                 );
             }
 
-            try {
-                await db.query('UPDATE users SET email = ? WHERE id = ?', [email, actorId]);
-                invalidateUserAuthCache(actorId);
-            } catch {
-                // Ignorar si mock de prueba no soporta UPDATE users
+            if (effectiveIsPrimary === 1 && (isAdminActor || !currentAssignedEmail || currentAssignedEmail === email)) {
+                try {
+                    await db.query('UPDATE users SET email = ? WHERE id = ?', [email, actorId]);
+                    invalidateUserAuthCache(actorId);
+                } catch {
+                    // Ignorar si mock de prueba no soporta UPDATE users
+                }
             }
-            svc.clearAttachmentCache?.(actorId);
-            emitUserEmailUpdate(req, actorId, { type: 'config_saved', email });
 
-            const [saved, globalSettings] = await Promise.all([
-                loadUserEmailAccount(actorId),
-                loadEmailGlobalSettings()
+            svc.clearAttachmentCache?.(actorId);
+            emitUserEmailUpdate(req, actorId, { type: 'config_saved', accountId: savedAccountId, email });
+
+            const [allSaved, globalSettings, updatedAssignedEmail] = await Promise.all([
+                loadUserEmailAccounts(actorId),
+                loadEmailGlobalSettings(),
+                loadUserAssignedEmail(actorId, currentAssignedEmail || email)
             ]);
+            const savedRow = allSaved.find((a) => String(a.id) === String(savedAccountId)) || allSaved[0] || null;
+            const configDto = buildConfigResponse(allSaved, savedRow, globalSettings, {
+                id: actorId, username: actor, nombre: req.user.nombre, assignedEmail: updatedAssignedEmail || email
+            });
             return res.json({
                 success: true,
-                config: toPublicAccountDto(saved, globalSettings, {
-                    id: actorId, username: actor, nombre: req.user.nombre, assignedEmail: email
-                })
+                config: configDto,
+                accounts: configDto.accounts,
+                maxAccounts: MAX_USER_EMAIL_ACCOUNTS,
+                canAddAccount: configDto.canAddAccount
             });
         } catch (error) {
             return handleRouteError(res, error, 'Error al guardar configuración de correo');
         }
     });
 
-    // 3. Desconectar / eliminar cuenta propia (NO toca email_configs global)
-    router.delete('/config', requireEmailPermission('manage'), async (req, res) => {
+    // 2b. Establecer una de las cuentas del usuario como principal
+    router.put('/accounts/:accountId/primary', requireEmailPermission('manage'), async (req, res) => {
         const db = resolveDb();
         try {
-            await db.query('DELETE FROM user_email_accounts WHERE userId = ?', [req.user.id]);
-            svc.clearAttachmentCache?.(req.user.id);
-            emitUserEmailUpdate(req, req.user.id, { type: 'config_deleted' });
-            const assignedEmail = await loadUserAssignedEmail(req.user.id, req.user.email || null);
-            return res.json({ success: true, assigned_email: assignedEmail || '' });
+            const targetId = String(req.params.accountId || '').trim();
+            const existingAccounts = await loadUserEmailAccounts(req.user.id);
+            const target = existingAccounts.find((a) => String(a.id) === targetId);
+            if (!target) {
+                return res.status(404).json({ message: 'La cuenta de correo no existe o no pertenece a tu usuario.' });
+            }
+            await db.query('UPDATE user_email_accounts SET is_primary = 0 WHERE userId = ?', [req.user.id]);
+            await db.query('UPDATE user_email_accounts SET is_primary = 1 WHERE id = ? AND userId = ?', [target.id, req.user.id]);
+            emitUserEmailUpdate(req, req.user.id, { type: 'primary_changed', accountId: target.id, email: target.email });
+
+            const [updatedAccounts, globalSettings, assignedEmail] = await Promise.all([
+                loadUserEmailAccounts(req.user.id),
+                loadEmailGlobalSettings(),
+                loadUserAssignedEmail(req.user.id, req.user.email || null)
+            ]);
+            const primaryRow = updatedAccounts.find((a) => String(a.id) === String(target.id)) || updatedAccounts[0] || null;
+            const configDto = buildConfigResponse(updatedAccounts, primaryRow, globalSettings, {
+                id: req.user.id, username: req.user.username, nombre: req.user.nombre, assignedEmail
+            });
+            return res.json({
+                success: true,
+                activeAccountId: primaryRow?.id || null,
+                config: configDto,
+                accounts: configDto.accounts
+            });
         } catch (error) {
-            return handleRouteError(res, error, 'Error al desconectar cuenta de correo');
+            return handleRouteError(res, error, 'Error al establecer cuenta principal');
         }
     });
 
+    const handleDeleteAccount = async (req, res) => {
+        const db = resolveDb();
+        try {
+            const requestedId = String(req.params?.accountId || req.query?.accountId || req.body?.accountId || '').trim();
+            const existingAccounts = await loadUserEmailAccounts(req.user.id);
+            let target = null;
+            if (requestedId) {
+                target = existingAccounts.find((a) => String(a.id) === requestedId) || null;
+                if (!target) {
+                    return res.status(404).json({ message: 'La cuenta de correo no existe o no pertenece a tu usuario.' });
+                }
+                await db.query('DELETE FROM user_email_accounts WHERE id = ? AND userId = ?', [target.id, req.user.id]);
+            } else if (existingAccounts.length > 0) {
+                target = existingAccounts[0];
+                await db.query('DELETE FROM user_email_accounts WHERE id = ? AND userId = ?', [target.id, req.user.id]);
+            } else {
+                await db.query('DELETE FROM user_email_accounts WHERE userId = ?', [req.user.id]);
+            }
+
+            // Si quedó otra cuenta y ninguna es principal, promoverla automáticamente
+            const remaining = await loadUserEmailAccounts(req.user.id);
+            if (remaining.length > 0 && !remaining.some((a) => a.is_primary === 1 || a.is_primary === true)) {
+                await db.query('UPDATE user_email_accounts SET is_primary = 1 WHERE id = ? AND userId = ?', [remaining[0].id, req.user.id]);
+            }
+
+            svc.clearAttachmentCache?.(req.user.id);
+            emitUserEmailUpdate(req, req.user.id, { type: 'config_deleted', accountId: target?.id || null });
+            const [finalAccounts, globalSettings, assignedEmail] = await Promise.all([
+                loadUserEmailAccounts(req.user.id),
+                loadEmailGlobalSettings(),
+                loadUserAssignedEmail(req.user.id, req.user.email || null)
+            ]);
+            const configDto = buildConfigResponse(finalAccounts, finalAccounts[0] || null, globalSettings, {
+                id: req.user.id, username: req.user.username, nombre: req.user.nombre, assignedEmail
+            });
+            return res.json({
+                success: true,
+                deletedAccountId: target?.id || null,
+                remainingCount: finalAccounts.length,
+                assigned_email: assignedEmail || '',
+                config: configDto
+            });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al desconectar cuenta de correo');
+        }
+    };
+
+    // 3. Desconectar / eliminar cuenta propia (NO toca email_configs global)
+    router.delete('/config', requireEmailPermission('manage'), handleDeleteAccount);
+    router.delete('/accounts/:accountId', requireEmailPermission('manage'), handleDeleteAccount);
+
     const buildTestAccountFromBody = async (req) => {
         const body = req.body || {};
-        const existing = await loadUserEmailAccount(req.user.id);
+        const isCreateMode = String(body.mode || '').trim().toLowerCase() === 'create';
+        const requestedAccountId = isCreateMode
+            ? null
+            : (String(body.accountId || body.id || '').trim() || null);
+        const existing = isCreateMode
+            ? null
+            : await resolveUserEmailAccount(req.user.id, requestedAccountId);
         const email = String(body.email || existing?.email || '').trim().toLowerCase();
         if (!svc.isValidEmailAddress(email)) {
             const err = new Error('Ingresa una dirección de correo electrónico válida para probar.');
@@ -660,10 +900,10 @@ function createEmailRouter(deps = {}) {
     // 7. Listar carpetas IMAP
     router.get('/mailboxes', requireEmailPermission('view'), async (req, res) => {
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const mailboxes = await svc.fetchMailboxes(withUserPrefs(account));
-            return res.json({ mailboxes });
+            return res.json({ accountId: account.id, email: account.email, mailboxes });
         } catch (error) {
             return handleRouteError(res, error, 'Error al listar carpetas del buzón');
         }
@@ -672,7 +912,7 @@ function createEmailRouter(deps = {}) {
     // 8. Listar mensajes paginados de una carpeta
     router.get('/messages', requireEmailPermission('view'), async (req, res) => {
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const folder = String(req.query.folder || 'INBOX');
             const page = await svc.fetchFolderMessagesPage(withUserPrefs(account), folder, {
@@ -682,7 +922,7 @@ function createEmailRouter(deps = {}) {
                 unreadOnly: req.query.unreadOnly === 'true' || req.query.unreadOnly === '1',
                 flaggedOnly: req.query.flaggedOnly === 'true' || req.query.flaggedOnly === '1'
             });
-            return res.json(page);
+            return res.json({ ...page, accountId: account.id, email: account.email });
         } catch (error) {
             return handleRouteError(res, error, 'Error al consultar correos');
         }
@@ -697,7 +937,7 @@ function createEmailRouter(deps = {}) {
             return res.status(403).json({ message: 'No tienes permiso para realizar esta acción masiva.' });
         }
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.body?.accountId || req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const result = await svc.bulkUpdateMessages(
                 withUserPrefs(account),
@@ -705,7 +945,7 @@ function createEmailRouter(deps = {}) {
                 req.body?.uids || [],
                 action
             );
-            emitUserEmailUpdate(req, req.user.id, { type: 'bulk_updated', action });
+            emitUserEmailUpdate(req, req.user.id, { type: 'bulk_updated', accountId: account.id, action });
             return res.json(result);
         } catch (error) {
             return handleRouteError(res, error, 'Error al ejecutar acción masiva de correos');
@@ -715,14 +955,14 @@ function createEmailRouter(deps = {}) {
     // 10. Leer detalle de un correo
     router.get('/messages/:uid', requireEmailPermission('view'), async (req, res) => {
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const folder = String(req.query.folder || 'INBOX');
             const detail = await svc.getMessageDetails(withUserPrefs(account), folder, req.params.uid, {
                 markSeen: req.query.markSeen !== 'false'
             });
             if (!detail) return res.status(404).json({ message: 'Correo no encontrado.' });
-            return res.json(detail);
+            return res.json({ ...detail, accountId: account.id, accountEmail: account.email });
         } catch (error) {
             return handleRouteError(res, error, 'Error al abrir correo');
         }
@@ -731,7 +971,7 @@ function createEmailRouter(deps = {}) {
     // 11. Descargar adjunto (con soporte de fragmentos offset/length)
     router.get('/messages/:uid/attachments/:index', requireEmailPermission('view'), async (req, res) => {
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const folder = String(req.query.folder || 'INBOX');
             const att = await svc.getMessageAttachment(withUserPrefs(account), folder, req.params.uid, req.params.index);
@@ -762,7 +1002,7 @@ function createEmailRouter(deps = {}) {
     // 12. Actualizar banderas (leído/destacado)
     router.put('/messages/:uid/flags', requireEmailPermission('edit'), async (req, res) => {
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.body?.accountId || req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const result = await svc.toggleMessageFlag(
                 withUserPrefs(account),
@@ -780,14 +1020,14 @@ function createEmailRouter(deps = {}) {
     // 13. Eliminar correo
     router.delete('/messages/:uid', requireEmailPermission('delete'), async (req, res) => {
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const result = await svc.deleteMessage(
                 withUserPrefs(account),
                 String(req.query.folder || 'INBOX'),
                 req.params.uid
             );
-            emitUserEmailUpdate(req, req.user.id, { type: 'message_deleted', uid: req.params.uid });
+            emitUserEmailUpdate(req, req.user.id, { type: 'message_deleted', accountId: account.id, uid: req.params.uid });
             return res.json(result);
         } catch (error) {
             return handleRouteError(res, error, 'Error al eliminar correo');
@@ -801,7 +1041,7 @@ function createEmailRouter(deps = {}) {
         const actorId = req.user?.id;
         let account = null;
         try {
-            account = await loadUserEmailAccount(actorId);
+            account = await loadUserEmailAccount(actorId, req.body?.accountId || req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo antes de enviar.' });
             const globalSettings = await loadEmailGlobalSettings();
             const prefs = svc.normalizeUserEmailPreferences(safeJsonParse(account.preferences_json, {}));
@@ -857,8 +1097,8 @@ function createEmailRouter(deps = {}) {
                 // No interrumpir un envío ya confirmado si falla la autocaptura de contactos
             }
 
-            emitUserEmailUpdate(req, actorId, { type: 'message_sent', messageId: result.messageId, historyId });
-            return res.json({ ...result, historyId });
+            emitUserEmailUpdate(req, actorId, { type: 'message_sent', accountId: account.id, fromEmail: account.email, messageId: result.messageId, historyId });
+            return res.json({ ...result, accountId: account.id, fromEmail: account.email, historyId });
         } catch (error) {
             const isClientValidationError = Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500;
             if (account && !isClientValidationError) {
@@ -876,21 +1116,30 @@ function createEmailRouter(deps = {}) {
                     status: 'FAILED',
                     errorMessage: error.message
                 });
-                emitUserEmailUpdate(req, actorId, { type: 'send_failed', historyId, error: error.message });
+                emitUserEmailUpdate(req, actorId, { type: 'send_failed', accountId: account.id, historyId, error: error.message });
             }
             return handleRouteError(res, error, 'Error al enviar correo');
         }
     });
 
-    // 15. Historial de envíos propios (admins pueden ver ?scope=all)
+    // 15. Historial de envíos propios (admins pueden ver ?scope=all; soporta filtro ?accountId=)
     router.get('/history', requireEmailPermission('view'), async (req, res) => {
         const db = resolveDb();
         try {
             const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit || 50), 10) || 50, 1), 200);
             const isAll = req.query.scope === 'all' && isAdminUser(req.user);
-            const [rows] = isAll
-                ? await db.query('SELECT * FROM email_send_history ORDER BY created_at DESC LIMIT ?', [limit])
-                : await db.query('SELECT * FROM email_send_history WHERE userId = ? ORDER BY created_at DESC LIMIT ?', [req.user.id, limit]);
+            let rows = [];
+            if (isAll) {
+                [rows] = await db.query('SELECT * FROM email_send_history ORDER BY created_at DESC LIMIT ?', [limit]);
+            } else if (req.query.accountId) {
+                const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
+                [rows] = await db.query(
+                    'SELECT * FROM email_send_history WHERE userId = ? AND LOWER(from_email) = LOWER(?) ORDER BY created_at DESC LIMIT ?',
+                    [req.user.id, account.email, limit]
+                );
+            } else {
+                [rows] = await db.query('SELECT * FROM email_send_history WHERE userId = ? ORDER BY created_at DESC LIMIT ?', [req.user.id, limit]);
+            }
 
             const items = (rows || []).map((r) => ({
                 ...r,
@@ -902,11 +1151,11 @@ function createEmailRouter(deps = {}) {
         }
     });
 
-    // 16. Verificación ligera de correos nuevos / fallos recientes para notificaciones
+    // 16. Verificación ligera de correos nuevos / fallos recientes para notificaciones (soporta ?accountId=)
     router.get('/notifications/check', emailNotifyCheckLimiter, requireEmailPermission('view'), async (req, res) => {
         const db = resolveDb();
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) {
                 return res.json({ configured: false, inbox: null, failed: [] });
             }
@@ -928,17 +1177,32 @@ function createEmailRouter(deps = {}) {
             if (checkFailed && db) {
                 const sinceDate = req.query.sinceFailedAt ? new Date(String(req.query.sinceFailedAt)) : new Date(Date.now() - 24 * 3600 * 1000);
                 const validSince = Number.isNaN(sinceDate.getTime()) ? new Date(Date.now() - 24 * 3600 * 1000) : sinceDate;
-                const [failedRows] = await db.query(
-                    `SELECT id, to_emails, subject, error_message, created_at
-                     FROM email_send_history
-                     WHERE userId = ? AND status = 'FAILED' AND created_at > ?
-                     ORDER BY created_at DESC LIMIT 5`,
-                    [req.user.id, validSince]
-                );
+                const [failedRows] = req.query.accountId
+                    ? await db.query(
+                        `SELECT id, from_email, to_emails, subject, error_message, created_at
+                         FROM email_send_history
+                         WHERE userId = ? AND LOWER(from_email) = LOWER(?) AND status = 'FAILED' AND created_at > ?
+                         ORDER BY created_at DESC LIMIT 5`,
+                        [req.user.id, account.email, validSince]
+                    )
+                    : await db.query(
+                        `SELECT id, from_email, to_emails, subject, error_message, created_at
+                         FROM email_send_history
+                         WHERE userId = ? AND status = 'FAILED' AND created_at > ?
+                         ORDER BY created_at DESC LIMIT 5`,
+                        [req.user.id, validSince]
+                    );
                 failed = failedRows || [];
             }
 
-            return res.json({ configured: true, email: account.email, inbox, failed });
+            return res.json({
+                configured: true,
+                accountId: account.id,
+                account_label: account.account_label || '',
+                email: account.email,
+                inbox,
+                failed
+            });
         } catch (error) {
             return handleRouteError(res, error, 'Error al verificar notificaciones de correo');
         }
@@ -948,7 +1212,7 @@ function createEmailRouter(deps = {}) {
     router.post('/contacts/sync', emailContactsSyncLimiter, requireEmailPermission('manage'), async (req, res) => {
         const db = resolveDb();
         try {
-            const account = await loadUserEmailAccount(req.user.id);
+            const account = await loadUserEmailAccount(req.user.id, req.body?.accountId || req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo antes de sincronizar contactos.' });
 
             const existingContacts = safeJsonParse(account.contacts_json, []);
@@ -962,10 +1226,11 @@ function createEmailRouter(deps = {}) {
                 'UPDATE user_email_accounts SET contacts_json = ? WHERE id = ? AND userId = ?',
                 [JSON.stringify(merged.contacts), account.id, req.user.id]
             );
-            emitUserEmailUpdate(req, req.user.id, { type: 'contacts_synced', totalCount: merged.totalCount });
+            emitUserEmailUpdate(req, req.user.id, { type: 'contacts_synced', accountId: account.id, totalCount: merged.totalCount });
 
             return res.json({
                 success: true,
+                accountId: account.id,
                 contacts: merged.contacts,
                 addedCount: merged.addedCount,
                 updatedCount: merged.updatedCount,
@@ -1009,5 +1274,6 @@ const defaultRouter = createEmailRouter();
 defaultRouter.createEmailRouter = createEmailRouter;
 defaultRouter.hasCredentialTargetChanged = hasCredentialTargetChanged;
 defaultRouter.hasEmailAccess = hasEmailAccess;
+defaultRouter.MAX_USER_EMAIL_ACCOUNTS = MAX_USER_EMAIL_ACCOUNTS;
 
 module.exports = defaultRouter;

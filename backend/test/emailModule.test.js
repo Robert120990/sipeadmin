@@ -601,3 +601,303 @@ test('habilitación global de Mi Correo a todos los roles y onboarding post-actu
         assert.ok(!src.includes('react-hot-toast'), `${rel} no debe usar react-hot-toast`);
     }
 });
+
+test('multi-cuenta (hasta 2 correos): CRUD completo, límite de 2, anti-IDOR, envío por cuenta y promoción de principal', async () => {
+    const accountStore = [];
+    const sendHistory = [];
+    const usersEmailUpdates = [];
+
+    const mockDb = {
+        async query(sql, params = []) {
+            if (/SELECT \* FROM user_email_accounts WHERE userId = \?/i.test(sql)) {
+                const uid = Number(params[0]);
+                return [accountStore.filter((a) => Number(a.userId) === uid).map((a) => ({ ...a }))];
+            }
+            if (/FROM system_config/i.test(sql)) return [[]];
+            if (/SELECT email FROM users WHERE id = \?/i.test(sql)) {
+                return [[{ email: 'sandra@sipesv.com' }]];
+            }
+            if (/SELECT id, username FROM users WHERE LOWER\(email\)/i.test(sql)) return [[]];
+            if (/SELECT id, username FROM users WHERE LOWER\(username\)/i.test(sql)) return [[]];
+            if (/SELECT userId, email FROM user_email_accounts WHERE LOWER\(email\)/i.test(sql)) {
+                const targetEmail = String(params[0] || '').toLowerCase();
+                const actorId = Number(params[1]);
+                return [accountStore.filter((a) => a.email.toLowerCase() === targetEmail && Number(a.userId) !== actorId)];
+            }
+            if (/UPDATE user_email_accounts SET is_primary = 0 WHERE userId = \? AND id != \?/i.test(sql)) {
+                const [uid, keepId] = params;
+                for (const a of accountStore) {
+                    if (Number(a.userId) === Number(uid) && a.id !== keepId) a.is_primary = 0;
+                }
+                return [{ affectedRows: 1 }];
+            }
+            if (/UPDATE user_email_accounts SET is_primary = 0 WHERE userId = \?/i.test(sql)) {
+                const [uid] = params;
+                for (const a of accountStore) {
+                    if (Number(a.userId) === Number(uid)) a.is_primary = 0;
+                }
+                return [{ affectedRows: 1 }];
+            }
+            if (/UPDATE user_email_accounts SET is_primary = 1 WHERE id = \? AND userId = \?/i.test(sql)) {
+                const [id, uid] = params;
+                for (const a of accountStore) {
+                    if (a.id === id && Number(a.userId) === Number(uid)) a.is_primary = 1;
+                }
+                return [{ affectedRows: 1 }];
+            }
+            if (/INSERT INTO user_email_accounts/i.test(sql)) {
+                accountStore.push({
+                    id: params[0],
+                    userId: Number(params[1]),
+                    email: params[2],
+                    account_label: params[3],
+                    is_primary: Number(params[4]),
+                    display_name: params[5],
+                    auth_username: params[6],
+                    reply_to: params[7],
+                    password: params[8],
+                    imap_host: params[9],
+                    imap_port: params[10],
+                    imap_secure: params[11],
+                    imap_tls_reject_unauthorized: params[12],
+                    smtp_host: params[13],
+                    smtp_port: params[14],
+                    smtp_secure: params[15],
+                    smtp_tls_reject_unauthorized: params[16],
+                    default_to: params[17],
+                    default_cc: params[18],
+                    default_bcc: params[19],
+                    signature: params[20],
+                    signature_html: params[21],
+                    preferences_json: params[22],
+                    templates_json: params[23],
+                    contacts_json: params[24],
+                    created_at: new Date().toISOString()
+                });
+                return [{ affectedRows: 1 }];
+            }
+            if (/DELETE FROM user_email_accounts WHERE id = \? AND userId = \?/i.test(sql)) {
+                const [id, uid] = params;
+                const idx = accountStore.findIndex((a) => a.id === id && Number(a.userId) === Number(uid));
+                if (idx >= 0) accountStore.splice(idx, 1);
+                return [{ affectedRows: idx >= 0 ? 1 : 0 }];
+            }
+            if (/UPDATE users SET email = \? WHERE id = \?/i.test(sql)) {
+                usersEmailUpdates.push({ email: params[0], id: params[1] });
+                return [{ affectedRows: 1 }];
+            }
+            if (/INSERT INTO email_send_history/i.test(sql)) {
+                sendHistory.push({
+                    id: params[0],
+                    userId: params[1],
+                    username: params[2],
+                    from_email: params[3],
+                    to_emails: params[4],
+                    subject: params[6],
+                    attachments_meta: params[9],
+                    status: params[11],
+                    created_at: new Date().toISOString()
+                });
+                return [{ affectedRows: 1 }];
+            }
+            if (/FROM email_send_history WHERE userId = \? AND LOWER\(from_email\) = LOWER\(\?\)/i.test(sql)) {
+                const [uid, fromEmail] = params;
+                return [sendHistory.filter((h) => Number(h.userId) === Number(uid) && h.from_email.toLowerCase() === String(fromEmail).toLowerCase())];
+            }
+            if (/FROM email_send_history WHERE userId = \?/i.test(sql)) {
+                const [uid] = params;
+                return [sendHistory.filter((h) => Number(h.userId) === Number(uid))];
+            }
+            if (/UPDATE user_email_accounts SET contacts_json/i.test(sql)) {
+                return [{ affectedRows: 1 }];
+            }
+            return [[]];
+        }
+    };
+
+    const sentWithAccounts = [];
+    const mockEmailSvc = {
+        ...emailService,
+        async sendEmail(cfg, payload) {
+            sentWithAccounts.push({ id: cfg.id, email: cfg.email });
+            return {
+                success: true,
+                messageId: `<msg-${cfg.id}@sipesv.com>`,
+                savedToSent: true,
+                to: [payload.to],
+                cc: [],
+                subject: payload.subject,
+                attachmentsMeta: []
+            };
+        }
+    };
+
+    const router = createEmailRouter({
+        getDb: () => mockDb,
+        emailService: mockEmailSvc,
+        authenticateToken: (_req, _res, next) => next()
+    });
+    const srv = await startTestServer(router, {
+        id: 20,
+        username: 'sandra',
+        nombre: 'Sandra',
+        role_id: 4,
+        role: 'Contabilidad',
+        permissions: ['/dashboard/correo', 'view_email', 'create_email', 'edit_email', 'delete_email']
+    });
+
+    try {
+        // 1. Primera cuenta principal coincide con assignedEmail
+        const acc1Res = await requestJson(`${srv.baseUrl}/api/email/config`, {
+            method: 'POST',
+            body: {
+                email: 'sandra@sipesv.com',
+                account_label: 'SIPE',
+                password: 'Pass1!',
+                imap_host: 'box5644.bluehost.com',
+                smtp_host: 'box5644.bluehost.com',
+                imap_port: 993,
+                smtp_port: 465
+            }
+        });
+        assert.equal(acc1Res.status, 200);
+        assert.equal(acc1Res.json.accounts.length, 1);
+        assert.equal(acc1Res.json.canAddAccount, true);
+        assert.equal(acc1Res.json.accounts[0].is_primary, true);
+        const acc1Id = acc1Res.json.accounts[0].id;
+
+        // 2. Probar 2da cuenta en modo create SIN contraseña debe fallar 400 (no reutilizar contraseña de cuenta 1)
+        const testNoPass = await requestJson(`${srv.baseUrl}/api/email/test`, {
+            method: 'POST',
+            body: {
+                mode: 'create',
+                email: 'contabilidad@andelsa.com.sv',
+                imap_host: 'box5644.bluehost.com',
+                smtp_host: 'box5644.bluehost.com',
+                imap_port: 993,
+                smtp_port: 465
+            }
+        });
+        assert.equal(testNoPass.status, 400);
+
+        // 3. Usuario no-admin PUEDE agregar 2da cuenta con correo distinto sin sobrescribir users.email
+        const prevUserUpdates = usersEmailUpdates.length;
+        const acc2Res = await requestJson(`${srv.baseUrl}/api/email/config`, {
+            method: 'POST',
+            body: {
+                mode: 'create',
+                email: 'contabilidad@andelsa.com.sv',
+                account_label: 'Andelsa',
+                password: 'Pass2!',
+                imap_host: 'box5644.bluehost.com',
+                smtp_host: 'box5644.bluehost.com',
+                imap_port: 993,
+                smtp_port: 465
+            }
+        });
+        assert.equal(acc2Res.status, 200);
+        assert.equal(acc2Res.json.accounts.length, 2);
+        assert.equal(acc2Res.json.canAddAccount, false);
+        assert.equal(acc2Res.json.maxAccounts, 2);
+        assert.equal(usersEmailUpdates.length, prevUserUpdates, 'Agregar 2da cuenta no debe modificar users.email');
+        const acc2 = acc2Res.json.accounts.find((a) => a.email === 'contabilidad@andelsa.com.sv');
+        assert.ok(acc2);
+        assert.equal(acc2.is_primary, false);
+        assert.equal(acc2.account_label, 'Andelsa');
+
+        // 4. Intentar agregar una 3ra cuenta debe devolver 400
+        const acc3Res = await requestJson(`${srv.baseUrl}/api/email/config`, {
+            method: 'POST',
+            body: {
+                mode: 'create',
+                email: 'tercero@sipesv.com',
+                password: 'Pass3!',
+                imap_host: 'box5644.bluehost.com',
+                smtp_host: 'box5644.bluehost.com',
+                imap_port: 993,
+                smtp_port: 465
+            }
+        });
+        assert.equal(acc3Res.status, 400);
+        assert.match(acc3Res.json.message, /máximo de 2/i);
+
+        // 5. Anti-IDOR: consultar accountId ajeno o inexistente -> 404
+        const foreignRes = await requestJson(`${srv.baseUrl}/api/email/config?accountId=ajeno-999`);
+        assert.equal(foreignRes.status, 404);
+
+        // 6. Enviar correo desde Cuenta 2 registra from_email de Cuenta 2 y se filtra en /history
+        const send2 = await requestJson(`${srv.baseUrl}/api/email/send`, {
+            method: 'POST',
+            body: { accountId: acc2.id, to: 'destino@cliente.com', subject: 'Desde cuenta 2', html: '<p>Hola</p>' }
+        });
+        assert.equal(send2.status, 200);
+        assert.equal(send2.json.fromEmail, 'contabilidad@andelsa.com.sv');
+        assert.equal(sentWithAccounts[0].id, acc2.id);
+
+        const hist2 = await requestJson(`${srv.baseUrl}/api/email/history?accountId=${encodeURIComponent(acc2.id)}`);
+        assert.equal(hist2.status, 200);
+        assert.equal(hist2.json.history.length, 1);
+        assert.equal(hist2.json.history[0].from_email, 'contabilidad@andelsa.com.sv');
+
+        const hist1 = await requestJson(`${srv.baseUrl}/api/email/history?accountId=${encodeURIComponent(acc1Id)}`);
+        assert.equal(hist1.status, 200);
+        assert.equal(hist1.json.history.length, 0);
+
+        // 7. Establecer Cuenta 2 como principal
+        const promRes = await requestJson(`${srv.baseUrl}/api/email/accounts/${encodeURIComponent(acc2.id)}/primary`, {
+            method: 'PUT'
+        });
+        assert.equal(promRes.status, 200);
+        assert.equal(promRes.json.accounts[0].id, acc2.id);
+        assert.equal(promRes.json.accounts[0].is_primary, true);
+
+        // 8. Eliminar la principal (Cuenta 2) auto-promueve a Cuenta 1 como principal
+        const delRes = await requestJson(`${srv.baseUrl}/api/email/accounts/${encodeURIComponent(acc2.id)}`, {
+            method: 'DELETE'
+        });
+        assert.equal(delRes.status, 200);
+        assert.equal(delRes.json.remainingCount, 1);
+        assert.equal(delRes.json.config.accounts.length, 1);
+        assert.equal(delRes.json.config.accounts[0].id, acc1Id);
+        assert.equal(delRes.json.config.accounts[0].is_primary, true);
+    } finally {
+        srv.server.close();
+    }
+
+    // 9. Aislamiento de llave de caché de adjuntos entre 2 cuentas del mismo usuario
+    assert.equal(emailService.getAttachmentCacheOwnerKey({ userId: 20, id: 'acc-a' }), '20:acc-a');
+    assert.equal(emailService.getAttachmentCacheOwnerKey({ userId: 20, id: 'acc-b' }), '20:acc-b');
+    assert.notEqual(
+        emailService.getAttachmentCacheOwnerKey({ userId: 20, id: 'acc-a' }),
+        emailService.getAttachmentCacheOwnerKey({ userId: 20, id: 'acc-b' })
+    );
+
+    // 10. Helpers frontend y contratos de migración multi-cuenta
+    const {
+        extractEmailAccounts,
+        resolveActiveEmailAccount,
+        formatEmailAccountShortLabel,
+        MAX_USER_EMAIL_ACCOUNTS
+    } = await import('../../frontend/src/utils/emailSettingsUtils.js');
+
+    assert.equal(MAX_USER_EMAIL_ACCOUNTS, 2);
+    const sampleCfg = {
+        configured: true,
+        id: 'a1',
+        email: 'uno@sipesv.com',
+        accounts: [
+            { id: 'a1', email: 'uno@sipesv.com', account_label: 'SIPE', is_primary: true },
+            { id: 'a2', email: 'dos@andelsa.com.sv', account_label: 'Andelsa', is_primary: false }
+        ]
+    };
+    assert.equal(extractEmailAccounts(sampleCfg).length, 2);
+    assert.equal(resolveActiveEmailAccount(sampleCfg, 'a2').email, 'dos@andelsa.com.sv');
+    assert.equal(resolveActiveEmailAccount(sampleCfg, 'inexistente').email, 'uno@sipesv.com');
+    assert.equal(formatEmailAccountShortLabel(sampleCfg.accounts[1]), 'Andelsa · dos@andelsa.com.sv');
+
+    const root = path.resolve(__dirname, '..', '..');
+    const dbSrc = fs.readFileSync(path.join(root, 'backend/db.js'), 'utf8');
+    assert.ok(dbSrc.includes('idx_uea_user'), 'db.js debe crear índice no-único idx_uea_user antes de retirar UNIQUE(userId)');
+    assert.ok(dbSrc.includes('is_primary'), 'db.js debe incluir columna is_primary para multi-cuenta');
+    assert.ok(dbSrc.includes('account_label'), 'db.js debe incluir columna account_label');
+});

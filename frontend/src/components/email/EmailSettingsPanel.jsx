@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     Server, KeyRound, CheckCircle2, AlertCircle, Loader2, Save, Trash2,
-    Send, Users, RefreshCw, Plus, Shield, Bell, FileText, Edit3
+    Send, Users, RefreshCw, Plus, Shield, Bell, FileText, Edit3, Star, Mail, X
 } from 'lucide-react';
 import RichEmailEditor from './RichEmailEditor';
 import api from '../../services/api';
@@ -11,8 +11,11 @@ import {
     CONTACT_CATEGORIES,
     detectMailPreset,
     DOCUMENT_TEMPLATE_DEFS,
-    MAIL_PRESETS
+    extractEmailAccounts,
+    MAIL_PRESETS,
+    MAX_USER_EMAIL_ACCOUNTS
 } from '../../utils/emailSettingsUtils';
+import { detectPresetSuggestionByEmail } from '../../utils/emailOnboardingUtils';
 import {
     getNotificationPermission,
     notifyEmailConfigUpdated,
@@ -28,49 +31,72 @@ const isAdminOrGlobal = (user) => {
     return Array.isArray(user.permissions) && user.permissions.includes('manage_email_global');
 };
 
-export default function EmailSettingsPanel({ config, user, onSaved, onDeleted }) {
+const createEmptyAccountForm = (globalSettings = {}, user = null, defaultEmail = '') => ({
+    email: defaultEmail,
+    account_label: '',
+    display_name: user?.nombre || '',
+    auth_username: '',
+    reply_to: '',
+    password: '',
+    imap_host: globalSettings?.defaultImapHost || 'box5644.bluehost.com',
+    imap_port: Number(globalSettings?.defaultImapPort || 993),
+    imap_secure: globalSettings?.defaultImapSecure !== false,
+    imap_tls_reject_unauthorized: true,
+    smtp_host: globalSettings?.defaultSmtpHost || 'box5644.bluehost.com',
+    smtp_port: Number(globalSettings?.defaultSmtpPort || 465),
+    smtp_secure: globalSettings?.defaultSmtpSecure !== false,
+    smtp_tls_reject_unauthorized: true,
+    default_to: '',
+    default_cc: '',
+    default_bcc: '',
+    signature_html: globalSettings?.defaultSignatureHtml || ''
+});
+
+const createDefaultPreferences = (globalSettings = {}) => ({
+    saveToSent: globalSettings?.defaultSaveToSent !== false,
+    sentFolder: '',
+    trashFolder: '',
+    inboxLimit: 30,
+    autoRefreshMinutes: 0,
+    pushNotifyIncoming: true,
+    pushNotifyFailed: true,
+    pushSoundEnabled: true,
+    pushCheckIntervalMinutes: 1
+});
+
+export default function EmailSettingsPanel({
+    config,
+    user,
+    selectedAccountId = null,
+    initialAddAccount = false,
+    onCancelAddAccount,
+    onSelectAccount,
+    onSaved,
+    onDeleted
+}) {
     const { addToast } = useToast();
     const { confirm } = useConfirm();
     const canManageGlobal = isAdminOrGlobal(user);
 
+    const accounts = useMemo(() => extractEmailAccounts(config), [config]);
+    const maxAccounts = Number(config?.maxAccounts || MAX_USER_EMAIL_ACCOUNTS);
+    const canAddMore = accounts.length < maxAccounts;
+    const globalSettings = useMemo(() => config?.globalSettings || {}, [config?.globalSettings]);
+
+    const [editingAccountId, setEditingAccountId] = useState(null);
+    const [isAddingNew, setIsAddingNew] = useState(false);
+
     const [activeTab, setActiveTab] = useState('account');
     const [saving, setSaving] = useState(false);
+    const [settingPrimary, setSettingPrimary] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testSending, setTestSending] = useState(false);
     const [syncingContacts, setSyncingContacts] = useState(false);
     const [testResult, setTestResult] = useState(null);
 
     const [preset, setPreset] = useState('cpanel');
-    const [form, setForm] = useState({
-        email: '',
-        display_name: '',
-        auth_username: '',
-        reply_to: '',
-        password: '',
-        imap_host: 'box5644.bluehost.com',
-        imap_port: 993,
-        imap_secure: true,
-        imap_tls_reject_unauthorized: true,
-        smtp_host: 'box5644.bluehost.com',
-        smtp_port: 465,
-        smtp_secure: true,
-        smtp_tls_reject_unauthorized: true,
-        default_to: '',
-        default_cc: '',
-        default_bcc: '',
-        signature_html: ''
-    });
-    const [preferences, setPreferences] = useState({
-        saveToSent: true,
-        sentFolder: '',
-        trashFolder: '',
-        inboxLimit: 30,
-        autoRefreshMinutes: 0,
-        pushNotifyIncoming: true,
-        pushNotifyFailed: true,
-        pushSoundEnabled: true,
-        pushCheckIntervalMinutes: 1
-    });
+    const [form, setForm] = useState(() => createEmptyAccountForm(globalSettings, user, config?.assigned_email || ''));
+    const [preferences, setPreferences] = useState(() => createDefaultPreferences(globalSettings));
     const [templates, setTemplates] = useState({});
     const [contacts, setContacts] = useState([]);
     const [newContact, setNewContact] = useState({ name: '', email: '', category: 'SIPE', notes: '' });
@@ -100,43 +126,46 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
         };
     }, []);
 
+    // Abrir modo "Agregar 2da cuenta" cuando se solicita desde fuera
     useEffect(() => {
-        if (!config) return;
-        const nextForm = {
-            email: config.email || config.assigned_email || '',
-            display_name: config.display_name || user?.nombre || '',
-            auth_username: config.auth_username || '',
-            reply_to: config.reply_to || '',
-            password: '',
-            imap_host: config.imap_host || 'box5644.bluehost.com',
-            imap_port: Number(config.imap_port || 993),
-            imap_secure: config.imap_secure !== false,
-            imap_tls_reject_unauthorized: config.imap_tls_reject_unauthorized !== false,
-            smtp_host: config.smtp_host || 'box5644.bluehost.com',
-            smtp_port: Number(config.smtp_port || 465),
-            smtp_secure: config.smtp_secure !== false,
-            smtp_tls_reject_unauthorized: config.smtp_tls_reject_unauthorized !== false,
-            default_to: config.default_to || '',
-            default_cc: config.default_cc || '',
-            default_bcc: config.default_bcc || '',
-            signature_html: config.signature_html || ''
-        };
-        setForm(nextForm);
-        setPreset(detectMailPreset(nextForm.imap_host, nextForm.smtp_host));
-        setPreferences({
-            saveToSent: config.preferences?.saveToSent !== false,
-            sentFolder: config.preferences?.sentFolder || '',
-            trashFolder: config.preferences?.trashFolder || '',
-            inboxLimit: Number(config.preferences?.inboxLimit || 30),
-            autoRefreshMinutes: Number(config.preferences?.autoRefreshMinutes || 0),
-            pushNotifyIncoming: config.preferences?.pushNotifyIncoming !== false,
-            pushNotifyFailed: config.preferences?.pushNotifyFailed !== false,
-            pushSoundEnabled: config.preferences?.pushSoundEnabled !== false,
-            pushCheckIntervalMinutes: Number(config.preferences?.pushCheckIntervalMinutes ?? 1)
-        });
-        setTemplates(config.templates || {});
-        setContacts(Array.isArray(config.contacts) ? config.contacts : []);
-        if (config.globalSettings) {
+        if (initialAddAccount && accounts.length > 0 && accounts.length < maxAccounts) {
+            setIsAddingNew(true);
+            setActiveTab('account');
+            setTestResult(null);
+        }
+    }, [initialAddAccount, accounts.length, maxAccounts]);
+
+    // Sincronizar cuenta seleccionada cuando cambie config o props
+    useEffect(() => {
+        if (isAddingNew && accounts.length >= maxAccounts) {
+            setIsAddingNew(false);
+            onCancelAddAccount?.();
+        }
+        if (accounts.length === 0) {
+            setIsAddingNew(false);
+            setEditingAccountId(null);
+            return;
+        }
+        if (!isAddingNew) {
+            const preferredId = selectedAccountId || editingAccountId;
+            const exists = preferredId && accounts.some((a) => String(a.id) === String(preferredId));
+            if (exists) {
+                setEditingAccountId(preferredId);
+            } else {
+                const primary = accounts.find((a) => a.is_primary) || accounts[0];
+                setEditingAccountId(primary?.id || null);
+            }
+        }
+    }, [accounts, selectedAccountId, maxAccounts, isAddingNew, editingAccountId, onCancelAddAccount]);
+
+    const currentAccount = useMemo(() => {
+        if (isAddingNew) return null;
+        if (accounts.length === 0) return null;
+        return accounts.find((a) => String(a.id) === String(editingAccountId)) || accounts[0];
+    }, [isAddingNew, accounts, editingAccountId]);
+
+    useEffect(() => {
+        if (config?.globalSettings) {
             setGlobalForm({
                 defaultImapHost: config.globalSettings.defaultImapHost || 'box5644.bluehost.com',
                 defaultImapPort: Number(config.globalSettings.defaultImapPort || 993),
@@ -154,7 +183,69 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                 defaultSignatureHtml: config.globalSettings.defaultSignatureHtml || ''
             });
         }
-    }, [config, user?.nombre]);
+    }, [config?.globalSettings]);
+
+    useEffect(() => {
+        setTestResult(null);
+        if (isAddingNew) {
+            const blank = createEmptyAccountForm(globalSettings, user, '');
+            setForm(blank);
+            setPreset(detectMailPreset(blank.imap_host, blank.smtp_host));
+            setPreferences(createDefaultPreferences(globalSettings));
+            setTemplates({});
+            setContacts([]);
+            return;
+        }
+        const source = currentAccount || config;
+        if (!source) return;
+        const nextForm = {
+            email: source.email || source.assigned_email || '',
+            account_label: source.account_label || '',
+            display_name: source.display_name || user?.nombre || '',
+            auth_username: source.auth_username || '',
+            reply_to: source.reply_to || '',
+            password: '',
+            imap_host: source.imap_host || globalSettings?.defaultImapHost || 'box5644.bluehost.com',
+            imap_port: Number(source.imap_port || globalSettings?.defaultImapPort || 993),
+            imap_secure: source.imap_secure !== false,
+            imap_tls_reject_unauthorized: source.imap_tls_reject_unauthorized !== false,
+            smtp_host: source.smtp_host || globalSettings?.defaultSmtpHost || 'box5644.bluehost.com',
+            smtp_port: Number(source.smtp_port || globalSettings?.defaultSmtpPort || 465),
+            smtp_secure: source.smtp_secure !== false,
+            smtp_tls_reject_unauthorized: source.smtp_tls_reject_unauthorized !== false,
+            default_to: source.default_to || '',
+            default_cc: source.default_cc || '',
+            default_bcc: source.default_bcc || '',
+            signature_html: source.signature_html || ''
+        };
+        setForm(nextForm);
+        setPreset(detectMailPreset(nextForm.imap_host, nextForm.smtp_host));
+        setPreferences({
+            saveToSent: source.preferences?.saveToSent !== false,
+            sentFolder: source.preferences?.sentFolder || '',
+            trashFolder: source.preferences?.trashFolder || '',
+            inboxLimit: Number(source.preferences?.inboxLimit || 30),
+            autoRefreshMinutes: Number(source.preferences?.autoRefreshMinutes || 0),
+            pushNotifyIncoming: source.preferences?.pushNotifyIncoming !== false,
+            pushNotifyFailed: source.preferences?.pushNotifyFailed !== false,
+            pushSoundEnabled: source.preferences?.pushSoundEnabled !== false,
+            pushCheckIntervalMinutes: Number(source.preferences?.pushCheckIntervalMinutes ?? 1)
+        });
+        setTemplates(source.templates || {});
+        setContacts(Array.isArray(source.contacts) ? source.contacts : []);
+    }, [isAddingNew, currentAccount, config, globalSettings, user]);
+
+    const domainSuggestion = useMemo(() => {
+        const suggested = detectPresetSuggestionByEmail(form.email);
+        if (!suggested || !suggested.imap_host) return null;
+        if (
+            String(form.imap_host || '').toLowerCase() === suggested.imap_host.toLowerCase()
+            && String(form.smtp_host || '').toLowerCase() === suggested.smtp_host.toLowerCase()
+        ) {
+            return null;
+        }
+        return suggested;
+    }, [form.email, form.imap_host, form.smtp_host]);
 
     const applyPreset = (presetId) => {
         setPreset(presetId);
@@ -169,7 +260,25 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                 smtp_port: found.smtp_port,
                 smtp_secure: found.smtp_secure
             }));
+            setTestResult(null);
         }
+    };
+
+    const handleStartAddAccount = () => {
+        if (!canAddMore) {
+            addToast(`Ya tienes el máximo de ${maxAccounts} cuentas configuradas.`, 'warning');
+            return;
+        }
+        setIsAddingNew(true);
+        setActiveTab('account');
+        setTestResult(null);
+    };
+
+    const handleSelectExistingAccount = (accId) => {
+        setIsAddingNew(false);
+        setEditingAccountId(accId);
+        setTestResult(null);
+        onSelectAccount?.(accId);
     };
 
     const handleSave = async () => {
@@ -177,16 +286,31 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
             addToast('El correo electrónico es obligatorio.', 'warning');
             return;
         }
+        if ((isAddingNew || !currentAccount?.hasPassword) && !form.password.trim()) {
+            addToast('Ingresa la contraseña de esta cuenta de correo.', 'warning');
+            return;
+        }
         setSaving(true);
         try {
-            const { data } = await api.post('/email/config', {
+            const payload = {
                 ...form,
+                mode: isAddingNew ? 'create' : 'update',
+                accountId: isAddingNew ? undefined : currentAccount?.id,
                 preferences,
                 templates,
                 contacts
-            });
+            };
+            const { data } = await api.post('/email/config', payload);
             setForm((prev) => ({ ...prev, password: '' }));
-            addToast('Configuración de correo guardada correctamente.', 'success');
+            setIsAddingNew(false);
+            if (data?.config?.activeAccountId) {
+                setEditingAccountId(data.config.activeAccountId);
+                onSelectAccount?.(data.config.activeAccountId);
+            }
+            addToast(
+                isAddingNew ? 'Segunda cuenta de correo agregada correctamente.' : 'Configuración de correo guardada correctamente.',
+                'success'
+            );
             notifyEmailConfigUpdated();
             onSaved?.(data.config);
         } catch (err) {
@@ -196,11 +320,30 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
         }
     };
 
+    const handleSetPrimary = async () => {
+        if (!currentAccount?.id || currentAccount.is_primary) return;
+        setSettingPrimary(true);
+        try {
+            const { data } = await api.put(`/email/accounts/${encodeURIComponent(currentAccount.id)}/primary`);
+            addToast(`"${currentAccount.email}" establecida como cuenta principal.`, 'success');
+            notifyEmailConfigUpdated();
+            if (data?.config) onSaved?.(data.config, { stayInSettings: true });
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudo actualizar la cuenta principal.', 'error');
+        } finally {
+            setSettingPrimary(false);
+        }
+    };
+
     const handleTest = async () => {
         setTesting(true);
         setTestResult(null);
         try {
-            const { data } = await api.post('/email/test', form);
+            const { data } = await api.post('/email/test', {
+                ...form,
+                mode: isAddingNew ? 'create' : 'update',
+                accountId: isAddingNew ? undefined : currentAccount?.id
+            });
             setTestResult(data);
             addToast(data?.success ? 'Conexión IMAP y SMTP verificada.' : 'Una o ambas conexiones fallaron.', data?.success ? 'success' : 'warning');
         } catch (err) {
@@ -213,7 +356,12 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
     const handleTestSend = async () => {
         setTestSending(true);
         try {
-            await api.post('/email/test-send', { ...form, to: form.email });
+            await api.post('/email/test-send', {
+                ...form,
+                mode: isAddingNew ? 'create' : 'update',
+                accountId: isAddingNew ? undefined : currentAccount?.id,
+                to: form.email
+            });
             addToast(`Correo de prueba enviado a ${form.email}`, 'success');
         } catch (err) {
             addToast(err?.response?.data?.message || 'Error al enviar correo de prueba.', 'error');
@@ -223,24 +371,38 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
     };
 
     const handleDelete = async () => {
-        if (!await confirm('¿Deseas desconectar tu cuenta personal de correo? Esto no afecta el SMTP global de alertas.', { variant: 'danger' })) return;
+        if (!currentAccount?.id) return;
+        const msg = accounts.length > 1
+            ? `¿Deseas desconectar la cuenta "${currentAccount.email}"? Tu otra cuenta configurada seguirá funcionando normalmente.`
+            : `¿Deseas desconectar tu cuenta "${currentAccount.email}"? Esto no afecta el SMTP global de alertas.`;
+        if (!await confirm(msg, { variant: 'danger' })) return;
         try {
-            await api.delete('/email/config');
-            addToast('Cuenta de correo desconectada.', 'success');
+            const { data } = await api.delete(`/email/accounts/${encodeURIComponent(currentAccount.id)}`);
+            addToast(`Cuenta "${currentAccount.email}" desconectada.`, 'success');
             notifyEmailConfigUpdated();
-            onDeleted?.();
+            onDeleted?.(data?.config || null);
         } catch (err) {
             addToast(err?.response?.data?.message || 'Error al desconectar cuenta.', 'error');
         }
     };
 
     const handleSyncContacts = async () => {
+        if (!currentAccount?.id) return;
         setSyncingContacts(true);
         try {
-            const { data } = await api.post('/email/contacts/sync', {});
+            const { data } = await api.post('/email/contacts/sync', { accountId: currentAccount.id });
             const synced = data.contacts || [];
             setContacts(synced);
-            if (config) onSaved?.({ ...config, contacts: synced });
+            if (config) {
+                const updatedAccounts = accounts.map((acc) => (
+                    String(acc.id) === String(currentAccount.id) ? { ...acc, contacts: synced } : acc
+                ));
+                onSaved?.({
+                    ...config,
+                    ...(String(config.id) === String(currentAccount.id) ? { contacts: synced } : {}),
+                    accounts: updatedAccounts
+                }, { stayInSettings: true });
+            }
             notifyEmailConfigUpdated();
             addToast(`Contactos sincronizados: ${data.addedCount || 0} nuevos, ${data.totalCount || 0} totales.`, 'success');
         } catch (err) {
@@ -274,7 +436,7 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
             });
             addToast('Políticas globales de correo actualizadas.', 'success');
             if (data?.settings && config) {
-                onSaved?.({ ...config, globalSettings: data.settings });
+                onSaved?.({ ...config, globalSettings: data.settings }, { stayInSettings: true });
             }
         } catch (err) {
             addToast(err?.response?.data?.message || 'Error al guardar políticas globales.', 'error');
@@ -338,8 +500,107 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
         ...(canManageGlobal ? [{ id: 'global', label: 'Políticas Globales', icon: Shield }] : [])
     ];
 
+    const hasExistingPassword = Boolean(!isAddingNew && currentAccount?.hasPassword);
+
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {/* Barra de gestión de hasta 2 cuentas */}
+            <div
+                className="card glass"
+                style={{
+                    padding: '0.65rem 0.85rem',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.55rem'
+                }}
+            >
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
+                    <span style={{ fontSize: '0.76rem', fontWeight: 600, opacity: 0.8, display: 'inline-flex', alignItems: 'center', gap: '0.3rem', marginRight: '0.15rem' }}>
+                        <Mail size={14} /> Mis cuentas ({accounts.length}/{maxAccounts}):
+                    </span>
+
+                    {accounts.map((acc, idx) => {
+                        const isSelected = !isAddingNew && String(currentAccount?.id) === String(acc.id);
+                        return (
+                            <button
+                                key={acc.id || acc.email}
+                                type="button"
+                                className={isSelected ? 'btn-primary' : 'btn-secondary'}
+                                onClick={() => handleSelectExistingAccount(acc.id)}
+                                style={{
+                                    height: '32px',
+                                    fontSize: '0.76rem',
+                                    padding: '0 0.7rem',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.35rem'
+                                }}
+                                title={`${acc.email}${acc.is_primary ? ' (Principal)' : ''}`}
+                            >
+                                {acc.is_primary && <Star size={12} fill="currentColor" />}
+                                <span>{acc.account_label || acc.email || `Cuenta ${idx + 1}`}</span>
+                                {acc.account_label && (
+                                    <span style={{ opacity: 0.75, fontSize: '0.7rem' }}>({acc.email})</span>
+                                )}
+                            </button>
+                        );
+                    })}
+
+                    {accounts.length === 0 && (
+                        <span style={{ fontSize: '0.78rem', opacity: 0.75 }}>Configura tu primera cuenta de correo</span>
+                    )}
+
+                    {accounts.length > 0 && canAddMore && !isAddingNew && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={handleStartAddAccount}
+                            style={{
+                                height: '32px',
+                                fontSize: '0.76rem',
+                                padding: '0 0.75rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                borderStyle: 'dashed'
+                            }}
+                        >
+                            <Plus size={13} /> Agregar 2da cuenta
+                        </button>
+                    )}
+
+                    {isAddingNew && (
+                        <span className="badge badge-active" style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                            Nueva 2da cuenta
+                            <button
+                                type="button"
+                                onClick={() => { setIsAddingNew(false); setTestResult(null); onCancelAddAccount?.(); }}
+                                style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                                title="Cancelar nueva cuenta"
+                                aria-label="Cancelar nueva cuenta"
+                            >
+                                <X size={12} />
+                            </button>
+                        </span>
+                    )}
+                </div>
+
+                {!isAddingNew && currentAccount && accounts.length > 1 && !currentAccount.is_primary && (
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={handleSetPrimary}
+                        disabled={settingPrimary}
+                        style={{ height: '30px', fontSize: '0.74rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                    >
+                        {settingPrimary ? <Loader2 size={12} className="spin" /> : <Star size={12} />}
+                        Establecer como principal
+                    </button>
+                )}
+            </div>
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', borderBottom: '1px solid var(--border-color, rgba(255,255,255,0.1))', paddingBottom: '0.5rem' }}>
                 {tabs.map((t) => {
                     const Icon = t.icon;
@@ -360,6 +621,20 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
 
             {activeTab === 'account' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    {isAddingNew && (
+                        <div
+                            className="card glass"
+                            style={{
+                                padding: '0.55rem 0.8rem',
+                                fontSize: '0.78rem',
+                                borderLeft: '3px solid var(--primary)',
+                                background: 'rgba(37, 99, 235, 0.08)'
+                            }}
+                        >
+                            Estás agregando tu <strong>2da cuenta de correo</strong>. Tendrá su propia bandeja, firma, contactos y notificaciones independientes.
+                        </div>
+                    )}
+
                     <div>
                         <label style={labelStyle}>Proveedor / Preconfiguración</label>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
@@ -380,24 +655,77 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                     <div className="form-grid form-grid-2">
                         <div>
                             <label style={labelStyle}>Correo electrónico *</label>
-                            <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="usuario@sipesv.com" style={inputStyle} />
+                            <input
+                                type="email"
+                                value={form.email}
+                                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                                placeholder={isAddingNew ? 'segundo.correo@andelsa.com.sv' : 'usuario@sipesv.com'}
+                                style={inputStyle}
+                            />
+                        </div>
+                        <div>
+                            <label style={labelStyle}>Etiqueta corta (opcional)</label>
+                            <input
+                                type="text"
+                                value={form.account_label}
+                                onChange={(e) => setForm({ ...form, account_label: e.target.value })}
+                                placeholder={isAddingNew ? 'Ej: Andelsa / Contabilidad 2' : 'Ej: SIPE Principal'}
+                                maxLength={80}
+                                style={inputStyle}
+                            />
                         </div>
                         <div>
                             <label style={labelStyle}>Nombre visible (Remitente)</label>
                             <input type="text" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} placeholder="Ej: Raúl Sosa - SIPE" style={inputStyle} />
                         </div>
                         <div>
+                            <label style={labelStyle}>
+                                <KeyRound size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                                Contraseña {hasExistingPassword ? '(guardada cifrada)' : '*'}
+                            </label>
+                            <input
+                                type="password"
+                                value={form.password}
+                                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                                placeholder={hasExistingPassword ? 'Dejar en blanco para conservar' : 'Contraseña o App Password'}
+                                style={inputStyle}
+                            />
+                        </div>
+                        <div>
                             <label style={labelStyle}>Usuario de autenticación (opcional)</label>
                             <input type="text" value={form.auth_username} onChange={(e) => setForm({ ...form, auth_username: e.target.value })} placeholder="Igual al correo si queda vacío" style={inputStyle} />
                         </div>
                         <div>
-                            <label style={labelStyle}>
-                                <KeyRound size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-                                Contraseña {config?.hasPassword ? '(guardada cifrada)' : '*'}
-                            </label>
-                            <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={config?.hasPassword ? 'Dejar en blanco para conservar' : 'Contraseña o App Password'} style={inputStyle} />
+                            <label style={labelStyle}>Responder a (Reply-To, opcional)</label>
+                            <input type="email" value={form.reply_to} onChange={(e) => setForm({ ...form, reply_to: e.target.value })} style={inputStyle} />
                         </div>
                     </div>
+
+                    {domainSuggestion && (
+                        <div
+                            className="card glass"
+                            style={{
+                                padding: '0.5rem 0.75rem',
+                                fontSize: '0.78rem',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '0.5rem',
+                                border: '1px solid rgba(59, 130, 246, 0.35)'
+                            }}
+                        >
+                            <span>Detectamos un dominio de <strong>{domainSuggestion.label}</strong> ({domainSuggestion.imap_host}).</span>
+                            <button
+                                type="button"
+                                className="btn-secondary"
+                                onClick={() => applyPreset(domainSuggestion.id)}
+                                style={{ height: '30px', fontSize: '0.74rem', padding: '0 0.65rem' }}
+                            >
+                                Aplicar {domainSuggestion.label}
+                            </button>
+                        </div>
+                    )}
 
                     <div className="form-grid form-grid-3">
                         <div>
@@ -429,12 +757,12 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
 
                     <div className="form-grid form-grid-2">
                         <div>
-                            <label style={labelStyle}>Responder a (Reply-To, opcional)</label>
-                            <input type="email" value={form.reply_to} onChange={(e) => setForm({ ...form, reply_to: e.target.value })} style={inputStyle} />
-                        </div>
-                        <div>
                             <label style={labelStyle}>CC por defecto (opcional)</label>
                             <input type="text" value={form.default_cc} onChange={(e) => setForm({ ...form, default_cc: e.target.value })} placeholder="correo1@sipesv.com, correo2@..." style={inputStyle} />
+                        </div>
+                        <div>
+                            <label style={labelStyle}>CCO por defecto (opcional)</label>
+                            <input type="text" value={form.default_bcc} onChange={(e) => setForm({ ...form, default_bcc: e.target.value })} placeholder="archivo@sipesv.com" style={inputStyle} />
                         </div>
                     </div>
 
@@ -458,9 +786,9 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                         <button type="button" className="btn-secondary" onClick={handleTestSend} disabled={testSending} style={{ height: '36px', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                             {testSending ? <Loader2 size={14} className="spin" /> : <Send size={14} />} Enviar correo prueba
                         </button>
-                        {config?.configured && (
+                        {!isAddingNew && currentAccount?.id && (
                             <button type="button" className="btn-danger" onClick={handleDelete} style={{ height: '36px', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                                <Trash2 size={14} /> Desconectar cuenta
+                                <Trash2 size={14} /> Desconectar esta cuenta
                             </button>
                         )}
                     </div>
@@ -470,7 +798,7 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
             {activeTab === 'signature' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                     <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary, #94a3b8)' }}>
-                        Esta firma HTML se inserta automáticamente al redactar nuevos correos desde tu cuenta.
+                        Esta firma HTML se inserta automáticamente al redactar nuevos correos desde <strong>{form.email || 'esta cuenta'}</strong>.
                     </p>
                     <RichEmailEditor
                         value={form.signature_html}
@@ -609,7 +937,7 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
                         <button type="button" className="btn-primary" onClick={handleAddContact} style={{ height: '36px', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                             <Plus size={14} /> Agregar
                         </button>
-                        {config?.configured && (
+                        {!isAddingNew && currentAccount?.id && (
                             <button type="button" className="btn-secondary" onClick={handleSyncContacts} disabled={syncingContacts} style={{ height: '36px', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                                 {syncingContacts ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />} Sincronizar buzón
                             </button>
@@ -689,10 +1017,21 @@ export default function EmailSettingsPanel({ config, user, onSaved, onDeleted })
             )}
 
             {activeTab !== 'global' && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border-color, rgba(255,255,255,0.1))', paddingTop: '0.65rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '0.5rem', borderTop: '1px solid var(--border-color, rgba(255,255,255,0.1))', paddingTop: '0.65rem' }}>
+                    {isAddingNew && (
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => { setIsAddingNew(false); setTestResult(null); onCancelAddAccount?.(); }}
+                            disabled={saving}
+                            style={{ height: '36px', padding: '0 1rem', fontSize: '0.825rem' }}
+                        >
+                            Cancelar
+                        </button>
+                    )}
                     <button type="button" className="btn-primary" onClick={handleSave} disabled={saving} style={{ height: '36px', padding: '0 1.25rem', fontSize: '0.825rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
                         {saving ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
-                        {saving ? 'Guardando...' : 'Guardar configuración'}
+                        {saving ? 'Guardando...' : (isAddingNew ? 'Guardar 2da cuenta' : 'Guardar configuración')}
                     </button>
                 </div>
             )}

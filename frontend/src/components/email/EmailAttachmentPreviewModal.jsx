@@ -14,6 +14,7 @@ export default function EmailAttachmentPreviewModal({
     onClose,
     folder = 'INBOX',
     uid,
+    accountId = null,
     attachment,
     attachmentIndex = 0
 }) {
@@ -39,7 +40,7 @@ export default function EmailAttachmentPreviewModal({
         setObjectUrl('');
         setFileData(null);
 
-        fetchEmailAttachmentBytes({ folder, uid, attachment, attachmentIndex, signal: controller.signal })
+        fetchEmailAttachmentBytes({ folder, uid, attachment, attachmentIndex, accountId, signal: controller.signal })
             .then(async (data) => {
                 setFileData(data);
                 if (kind === 'spreadsheet') {
@@ -67,7 +68,7 @@ export default function EmailAttachmentPreviewModal({
             controller.abort();
             if (createdUrl) URL.revokeObjectURL(createdUrl);
         };
-    }, [open, attachment, folder, uid, attachmentIndex, kind]);
+    }, [open, attachment, folder, uid, accountId, attachmentIndex, kind]);
 
     const handleDownload = () => {
         if (fileData) {

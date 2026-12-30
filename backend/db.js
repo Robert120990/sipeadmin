@@ -2468,8 +2468,10 @@ const initDB = async () => {
             await pool.query(`
                 CREATE TABLE IF NOT EXISTS user_email_accounts (
                     id VARCHAR(36) PRIMARY KEY,
-                    userId INT NOT NULL UNIQUE,
+                    userId INT NOT NULL,
                     email VARCHAR(150) NOT NULL UNIQUE,
+                    account_label VARCHAR(80) NULL,
+                    is_primary TINYINT(1) NOT NULL DEFAULT 0,
                     display_name VARCHAR(150) NULL,
                     auth_username VARCHAR(150) NULL,
                     reply_to VARCHAR(150) NULL,
@@ -2493,9 +2495,61 @@ const initDB = async () => {
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                     CONSTRAINT fk_user_email_accounts_user FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
+                    INDEX idx_uea_user (userId),
                     INDEX idx_uea_email (email)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             `);
+
+            // Migración idempotente multi-cuenta (hasta 2 correos por usuario):
+            // 1. Agregar account_label e is_primary si la tabla ya existía.
+            // 2. Crear índice no-único idx_uea_user ANTES de eliminar cualquier índice UNIQUE sobre userId (requerido por FK InnoDB).
+            // 3. Marcar como principal (is_primary = 1) la cuenta existente de usuarios sin primaria definida.
+            try {
+                const [ueaCols] = await pool.query('SHOW COLUMNS FROM user_email_accounts');
+                const colNames = new Set((ueaCols || []).map((c) => String(c.Field || '').toLowerCase()));
+                if (!colNames.has('account_label')) {
+                    await pool.query('ALTER TABLE user_email_accounts ADD COLUMN account_label VARCHAR(80) NULL AFTER email');
+                }
+                if (!colNames.has('is_primary')) {
+                    await pool.query('ALTER TABLE user_email_accounts ADD COLUMN is_primary TINYINT(1) NOT NULL DEFAULT 0 AFTER account_label');
+                }
+
+                const [ueaIndexes] = await pool.query('SHOW INDEX FROM user_email_accounts');
+                const hasNonUniqueUserIdx = (ueaIndexes || []).some(
+                    (idx) => String(idx.Column_name || '').toLowerCase() === 'userid' && Number(idx.Non_unique) === 1
+                );
+                if (!hasNonUniqueUserIdx) {
+                    await pool.query('ALTER TABLE user_email_accounts ADD INDEX idx_uea_user (userId)');
+                }
+
+                const indexesByName = new Map();
+                for (const idx of (ueaIndexes || [])) {
+                    if (idx.Key_name === 'PRIMARY') continue;
+                    if (!indexesByName.has(idx.Key_name)) {
+                        indexesByName.set(idx.Key_name, { nonUnique: Number(idx.Non_unique), cols: [] });
+                    }
+                    indexesByName.get(idx.Key_name).cols.push(String(idx.Column_name || '').toLowerCase());
+                }
+                for (const [keyName, info] of indexesByName.entries()) {
+                    if (info.nonUnique === 0 && info.cols.length === 1 && info.cols[0] === 'userid') {
+                        const safeKey = String(keyName).replace(/`/g, '');
+                        await pool.query(`ALTER TABLE user_email_accounts DROP INDEX \`${safeKey}\``);
+                    }
+                }
+
+                await pool.query(`
+                    UPDATE user_email_accounts a
+                    INNER JOIN (
+                        SELECT userId, MIN(id) AS first_id
+                        FROM user_email_accounts
+                        GROUP BY userId
+                        HAVING MAX(is_primary) = 0
+                    ) p ON p.userId = a.userId AND p.first_id = a.id
+                    SET a.is_primary = 1
+                `);
+            } catch (multiAccMigErr) {
+                console.error('Migration user_email_accounts multi-account:', multiAccMigErr.message);
+            }
 
             await pool.query(`
                 CREATE TABLE IF NOT EXISTS email_send_history (

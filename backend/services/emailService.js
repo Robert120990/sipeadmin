@@ -1547,19 +1547,34 @@ const pruneAttachmentCache = () => {
     }
 };
 
+const getAttachmentCacheOwnerKey = (config) => {
+    if (!config) return 'anon';
+    const uidPart = config.userId !== undefined && config.userId !== null && String(config.userId) !== ''
+        ? String(config.userId)
+        : '';
+    const accPart = config.id
+        ? String(config.id)
+        : (config.email ? String(config.email).trim().toLowerCase() : '');
+    if (uidPart && accPart) return `${uidPart}:${accPart}`;
+    return uidPart || accPart || 'anon';
+};
+
 function clearAttachmentCache(ownerId = null, folder = null, uid = null) {
     if (ownerId === null && folder === null && uid === null) {
         const cleared = attachmentBufferCache.size;
         attachmentBufferCache.clear();
         return cleared;
     }
-    const ownerPrefix = ownerId !== null && ownerId !== undefined ? `${String(ownerId)}::` : null;
+    const cleanOwner = ownerId !== null && ownerId !== undefined ? String(ownerId) : null;
     const cleanFolder = folder !== null && folder !== undefined ? String(folder) : null;
     const cleanUid = uid !== null && uid !== undefined ? String(Number.parseInt(String(uid), 10)) : null;
     let cleared = 0;
     for (const key of Array.from(attachmentBufferCache.keys())) {
         const parts = key.split('::');
-        const matchOwner = ownerPrefix === null || key.startsWith(ownerPrefix);
+        const keyOwner = parts[0] || '';
+        const matchOwner = cleanOwner === null
+            || keyOwner === cleanOwner
+            || (!cleanOwner.includes(':') && keyOwner.startsWith(`${cleanOwner}:`));
         const matchFolder = cleanFolder === null || parts[1] === cleanFolder;
         const matchUid = cleanUid === null || parts[2] === cleanUid;
         if (matchOwner && matchFolder && matchUid) {
@@ -1682,7 +1697,7 @@ async function getMessageAttachment(config, folder = 'INBOX', uid, attachmentInd
         throw err;
     }
     const useCache = (!deps.ImapFlow || deps.enableCache === true) && !deps.disableCache;
-    const ownerId = String(config.userId || config.id || config.email || 'anon');
+    const ownerId = getAttachmentCacheOwnerKey(config);
     const cacheKey = `${ownerId}::${String(folder || 'INBOX')}::${cleanUid}::${cleanIdx}`;
     if (useCache) {
         pruneAttachmentCache();
@@ -1800,7 +1815,7 @@ async function deleteMessage(config, folder = 'INBOX', uid, deps = {}) {
         } finally {
             lock.release();
         }
-        clearAttachmentCache(config.userId || config.id || config.email || null, sourceFolder, cleanUid);
+        clearAttachmentCache(getAttachmentCacheOwnerKey(config), sourceFolder, cleanUid);
         return { success: true, movedToTrash: Boolean(trashPath) };
     } finally {
         try { await client.logout(); } catch { try { client.close?.(); } catch { /* noop */ } }
@@ -1854,7 +1869,7 @@ async function bulkUpdateMessages(config, folder = 'INBOX', rawUids = [], action
             lock.release();
         }
         if (cleanAction === 'delete') {
-            const ownerId = config.userId || config.id || config.email || null;
+            const ownerId = getAttachmentCacheOwnerKey(config);
             for (const uid of uids) clearAttachmentCache(ownerId, sourceFolder, uid);
         }
         return { success: true, action: cleanAction, count: uids.length, uids, movedToTrash: cleanAction === 'delete' ? Boolean(trashPath) : undefined };
@@ -2108,6 +2123,7 @@ module.exports = {
     parseRfc822Message,
     getMessageDetails,
     getMessageAttachment,
+    getAttachmentCacheOwnerKey,
     clearAttachmentCache,
     toggleMessageFlag,
     deleteMessage,

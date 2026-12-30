@@ -265,11 +265,45 @@ export const formatBytes = (bytes = 0) => {
     return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 };
 
+export const MAX_USER_EMAIL_ACCOUNTS = 2;
+
+export const extractEmailAccounts = (config) => {
+    if (!config || typeof config !== 'object') return [];
+    if (Array.isArray(config.accounts) && config.accounts.length > 0) {
+        return config.accounts;
+    }
+    return config.configured ? [config] : [];
+};
+
+export const resolveActiveEmailAccount = (config, selectedAccountId = null) => {
+    const accounts = extractEmailAccounts(config);
+    if (accounts.length === 0) return config || null;
+    if (selectedAccountId) {
+        const match = accounts.find((acc) => String(acc?.id) === String(selectedAccountId));
+        if (match) return match;
+    }
+    return accounts.find((acc) => acc?.is_primary) || accounts[0];
+};
+
+export const formatEmailAccountShortLabel = (account) => {
+    if (!account) return '';
+    const label = String(account.account_label || '').trim();
+    const email = String(account.email || '').trim();
+    if (label && email) return `${label} · ${email}`;
+    return email || label || 'Cuenta de correo';
+};
+
 const EMAIL_DRAFT_PREFIX = 'sipe_email_draft_v1_';
 
-export const loadEmailDraft = (userId) => {
+const draftStorageKey = (userId, accountId = '') => {
+    const uidPart = userId || 'anon';
+    const accPart = accountId ? `_${String(accountId).trim()}` : '';
+    return `${EMAIL_DRAFT_PREFIX}${uidPart}${accPart}`;
+};
+
+export const loadEmailDraft = (userId, accountId = '') => {
     try {
-        const raw = localStorage.getItem(`${EMAIL_DRAFT_PREFIX}${userId || 'anon'}`);
+        const raw = localStorage.getItem(draftStorageKey(userId, accountId));
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object') return null;
@@ -278,9 +312,9 @@ export const loadEmailDraft = (userId) => {
     } catch { return null; }
 };
 
-export const saveEmailDraft = (userId, draft) => {
+export const saveEmailDraft = (userId, draft, accountId = '') => {
     try {
-        const key = `${EMAIL_DRAFT_PREFIX}${userId || 'anon'}`;
+        const key = draftStorageKey(userId, accountId);
         const hasContent = Boolean(draft?.to?.trim() || draft?.cc?.trim() || draft?.subject?.trim() || String(draft?.bodyHtml || '').replace(/<[^>]+>/g, '').trim());
         if (!hasContent) { localStorage.removeItem(key); return false; }
         localStorage.setItem(key, JSON.stringify({
@@ -295,6 +329,6 @@ export const saveEmailDraft = (userId, draft) => {
     } catch { return false; }
 };
 
-export const clearEmailDraft = (userId) => {
-    try { localStorage.removeItem(`${EMAIL_DRAFT_PREFIX}${userId || 'anon'}`); } catch { /* noop */ }
+export const clearEmailDraft = (userId, accountId = '') => {
+    try { localStorage.removeItem(draftStorageKey(userId, accountId)); } catch { /* noop */ }
 };

@@ -116,6 +116,7 @@ export const fetchEmailAttachmentBytes = async ({
     uid,
     attachment,
     attachmentIndex = 0,
+    accountId = null,
     onProgress,
     signal
 } = {}) => {
@@ -137,8 +138,9 @@ export const fetchEmailAttachmentBytes = async ({
     let serverMime = resolvedMime;
 
     let hasMoreChunks = true;
+    const accountParam = accountId ? `&accountId=${encodeURIComponent(accountId)}` : '';
     while (hasMoreChunks) {
-        const url = `/api/email/messages/${encodeURIComponent(uid)}/attachments/${encodeURIComponent(idx)}?folder=${encodeURIComponent(folder)}&offset=${offset}&length=${ATTACHMENT_CHUNK_BYTES}`;
+        const url = `/api/email/messages/${encodeURIComponent(uid)}/attachments/${encodeURIComponent(idx)}?folder=${encodeURIComponent(folder)}&offset=${offset}&length=${ATTACHMENT_CHUNK_BYTES}${accountParam}`;
         const res = await fetch(url, {
             cache: 'no-store',
             headers: token ? { Authorization: `Bearer ${token}` } : {},

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Send, Sparkles, Wand2, Loader2, Save, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Send, Sparkles, Wand2, Loader2, Save, Trash2, Mail } from 'lucide-react';
 import Modal from '../Modal';
 import EmailRecipientsInput from './EmailRecipientsInput';
 import RichEmailEditor from './RichEmailEditor';
@@ -17,14 +17,23 @@ import {
 import {
     clearEmailDraft,
     DOCUMENT_TEMPLATE_DEFS,
+    extractEmailAccounts,
+    formatEmailAccountShortLabel,
     loadEmailDraft,
+    resolveActiveEmailAccount,
     saveEmailDraft
 } from '../../utils/emailSettingsUtils';
+
+const buildAccountSignatureHtml = (acc) => (
+    acc?.signature_html || (acc?.signature ? plainTextToHtml(`--\n${acc.signature}`) : '')
+);
 
 export default function ComposeEmailModal({
     open,
     onClose,
     config = null,
+    accounts = null,
+    activeAccountId = null,
     user = null,
     initialData = null,
     onSent
@@ -32,6 +41,12 @@ export default function ComposeEmailModal({
     const { addToast } = useToast();
     const { confirm } = useConfirm();
 
+    const accountList = useMemo(() => {
+        if (Array.isArray(accounts) && accounts.length > 0) return accounts;
+        return extractEmailAccounts(config);
+    }, [accounts, config]);
+
+    const [selectedAccountId, setSelectedAccountId] = useState('');
     const [to, setTo] = useState('');
     const [cc, setCc] = useState('');
     const [bcc, setBcc] = useState('');
@@ -48,18 +63,56 @@ export default function ComposeEmailModal({
     const [aiTone, setAiTone] = useState('ejecutivo');
     const [aiLoading, setAiLoading] = useState(false);
 
+    const activeAccount = useMemo(() => {
+        if (accountList.length > 0) {
+            return accountList.find((acc) => String(acc.id) === String(selectedAccountId))
+                || resolveActiveEmailAccount({ accounts: accountList }, activeAccountId)
+                || accountList[0];
+        }
+        return config;
+    }, [accountList, selectedAccountId, activeAccountId, config]);
+
+    // Combina contactos de la cuenta activa primero y luego los de la otra cuenta sin duplicados
+    const mergedContacts = useMemo(() => {
+        const seen = new Set();
+        const out = [];
+        const ordered = [
+            ...(Array.isArray(activeAccount?.contacts) ? activeAccount.contacts : []),
+            ...accountList.flatMap((acc) => (Array.isArray(acc?.contacts) ? acc.contacts : []))
+        ];
+        for (const c of ordered) {
+            const key = String(c?.email || '').trim().toLowerCase();
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            out.push(c);
+        }
+        return out;
+    }, [activeAccount, accountList]);
+
     const userId = user?.id || user?.username || 'anon';
-    const maxAttachments = Math.min(Number(config?.globalSettings?.maxAttachmentsCount || MAX_EMAIL_ATTACHMENTS), MAX_EMAIL_ATTACHMENTS);
-    const maxTotalBytes = Math.min(Number(config?.globalSettings?.maxAttachmentMb || 10) * 1024 * 1024, MAX_EMAIL_TOTAL_BYTES);
-    const allowInlineImages = config?.globalSettings?.allowInlineImages !== false;
+    const effectiveAccountId = activeAccount?.id || '';
+    const globalSettings = activeAccount?.globalSettings || config?.globalSettings || {};
+    const maxAttachments = Math.min(Number(globalSettings.maxAttachmentsCount || MAX_EMAIL_ATTACHMENTS), MAX_EMAIL_ATTACHMENTS);
+    const maxTotalBytes = Math.min(Number(globalSettings.maxAttachmentMb || 10) * 1024 * 1024, MAX_EMAIL_TOTAL_BYTES);
+    const allowInlineImages = globalSettings.allowInlineImages !== false;
     const inlineBytes = estimateInlineDataImagesBytes(bodyHtml);
 
     useEffect(() => {
         if (!open) return;
+        const targetId = initialData?.accountId
+            || activeAccountId
+            || (accountList.find((a) => a.is_primary)?.id)
+            || accountList[0]?.id
+            || config?.id
+            || '';
+        setSelectedAccountId(targetId);
+
+        const targetAcc = accountList.find((a) => String(a.id) === String(targetId)) || config;
+
         setShowAi(false);
         setAiPrompt('');
         setAttachments(Array.isArray(initialData?.attachments) ? initialData.attachments : []);
-        setSaveToSent(config?.preferences?.saveToSent !== false);
+        setSaveToSent(targetAcc?.preferences?.saveToSent !== false);
 
         if (initialData) {
             setTo(initialData.to || '');
@@ -71,7 +124,7 @@ export default function ComposeEmailModal({
             return;
         }
 
-        const draft = loadEmailDraft(userId);
+        const draft = loadEmailDraft(userId, targetId) || (!targetId ? loadEmailDraft(userId) : null);
         if (draft) {
             setTo(draft.to || '');
             setCc(draft.cc || '');
@@ -82,26 +135,47 @@ export default function ComposeEmailModal({
             return;
         }
 
-        setTo(config?.default_to || '');
-        setCc(config?.default_cc || '');
-        setBcc(config?.default_bcc || '');
-        setShowCcBcc(Boolean(config?.default_cc || config?.default_bcc));
+        setTo(targetAcc?.default_to || '');
+        setCc(targetAcc?.default_cc || '');
+        setBcc(targetAcc?.default_bcc || '');
+        setShowCcBcc(Boolean(targetAcc?.default_cc || targetAcc?.default_bcc));
         setSubject('');
-        const sigHtml = config?.signature_html || (config?.signature ? plainTextToHtml(`--\n${config.signature}`) : '');
+        const sigHtml = buildAccountSignatureHtml(targetAcc);
         setBodyHtml(sigHtml ? `<p><br></p><div>${sigHtml}</div>` : '');
-    }, [open, initialData, config, userId]);
+    }, [open, initialData, activeAccountId, accountList, config, userId]);
 
     useEffect(() => {
         if (!open || initialData) return undefined;
         const timer = setTimeout(() => {
-            saveEmailDraft(userId, { to, cc, bcc, subject, bodyHtml });
+            saveEmailDraft(userId, { to, cc, bcc, subject, bodyHtml }, effectiveAccountId);
         }, 600);
         return () => clearTimeout(timer);
-    }, [open, initialData, userId, to, cc, bcc, subject, bodyHtml]);
+    }, [open, initialData, userId, effectiveAccountId, to, cc, bcc, subject, bodyHtml]);
+
+    const handleSwitchSenderAccount = (nextId) => {
+        const prevAcc = activeAccount;
+        const nextAcc = accountList.find((acc) => String(acc.id) === String(nextId));
+        setSelectedAccountId(nextId);
+        if (!nextAcc) return;
+
+        setSaveToSent(nextAcc?.preferences?.saveToSent !== false);
+        const prevSig = buildAccountSignatureHtml(prevAcc);
+        const nextSig = buildAccountSignatureHtml(nextAcc);
+        setBodyHtml((prevHtml) => {
+            if (prevSig && prevHtml.includes(prevSig)) {
+                return prevHtml.replace(prevSig, nextSig || '');
+            }
+            const plain = String(prevHtml || '').replace(/<[^>]+>/g, '').trim();
+            if (!plain && nextSig) {
+                return `<p><br></p><div>${nextSig}</div>`;
+            }
+            return prevHtml;
+        });
+    };
 
     const handleApplyTemplate = (tplKey) => {
         if (!tplKey) return;
-        const userTpl = config?.templates?.[tplKey];
+        const userTpl = activeAccount?.templates?.[tplKey];
         const def = DOCUMENT_TEMPLATE_DEFS.find((d) => d.key === tplKey);
         const tplSubject = userTpl?.subject || def?.defaultSubject || '';
         const tplBody = userTpl?.body || def?.defaultBody || '';
@@ -112,7 +186,7 @@ export default function ComposeEmailModal({
             .split(/\n{2,}/)
             .map((b) => `<p style="margin:0 0 10px 0;">${b.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</p>`)
             .join('');
-        const sigHtml = config?.signature_html || '';
+        const sigHtml = buildAccountSignatureHtml(activeAccount);
         setBodyHtml(`${bodyParagraphs}${sigHtml ? `<div style="margin-top:12px;">${sigHtml}</div>` : ''}`);
         addToast(`Plantilla "${def?.label || tplKey}" aplicada.`, 'success');
     };
@@ -134,7 +208,7 @@ export default function ComposeEmailModal({
             });
             if (data?.subject) setSubject(data.subject);
             if (data?.bodyHtml) {
-                const sigHtml = config?.signature_html || (config?.signature ? plainTextToHtml(`--\n${config.signature}`) : '');
+                const sigHtml = buildAccountSignatureHtml(activeAccount);
                 setBodyHtml(sigHtml && !data.bodyHtml.includes(sigHtml.slice(0, 30))
                     ? `${data.bodyHtml}<div style="margin-top:12px;">${sigHtml}</div>`
                     : data.bodyHtml);
@@ -152,7 +226,7 @@ export default function ComposeEmailModal({
 
     const handleDiscardDraft = async () => {
         if (!await confirm('¿Descartar el borrador actual?', { variant: 'danger' })) return;
-        clearEmailDraft(userId);
+        clearEmailDraft(userId, effectiveAccountId);
         setTo('');
         setCc('');
         setBcc('');
@@ -175,6 +249,7 @@ export default function ComposeEmailModal({
         setSending(true);
         try {
             const { data } = await api.post('/email/send', {
+                accountId: effectiveAccountId || undefined,
                 to,
                 cc: cc || undefined,
                 bcc: bcc || undefined,
@@ -184,7 +259,7 @@ export default function ComposeEmailModal({
                 saveToSent,
                 entityType: initialData?.entityType || 'general'
             });
-            if (!initialData) clearEmailDraft(userId);
+            if (!initialData) clearEmailDraft(userId, effectiveAccountId);
             addToast(data?.savedToSent ? 'Correo enviado y guardado en Enviados.' : 'Correo enviado correctamente.', 'success');
             onSent?.(data);
             onClose();
@@ -216,7 +291,7 @@ export default function ComposeEmailModal({
                         <button type="button" className="btn-secondary" onClick={handleDiscardDraft} disabled={sending} style={{ height: '36px', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }}>
                             <Trash2 size={14} /> Descartar
                         </button>
-                        <button type="button" className="btn-secondary" onClick={() => { saveEmailDraft(userId, { to, cc, bcc, subject, bodyHtml }); addToast('Borrador guardado localmente.', 'success'); }} disabled={sending} style={{ height: '36px', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }}>
+                        <button type="button" className="btn-secondary" onClick={() => { saveEmailDraft(userId, { to, cc, bcc, subject, bodyHtml }, effectiveAccountId); addToast('Borrador guardado localmente.', 'success'); }} disabled={sending} style={{ height: '36px', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }}>
                             <Save size={14} /> Guardar borrador
                         </button>
                         <button type="button" className="btn-primary" onClick={handleSend} disabled={sending} style={{ height: '36px', display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.825rem', padding: '0 1.1rem' }}>
@@ -228,6 +303,27 @@ export default function ComposeEmailModal({
             )}
         >
             <form onSubmit={handleSend} style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                {accountList.length > 1 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+                        <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary, #94a3b8)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', whiteSpace: 'nowrap' }}>
+                            <Mail size={13} /> Enviar desde:
+                        </label>
+                        <select
+                            value={effectiveAccountId}
+                            onChange={(e) => handleSwitchSenderAccount(e.target.value)}
+                            disabled={sending}
+                            style={{ flex: '1 1 260px', height: '34px', fontSize: '0.8rem', padding: '0 2rem 0 0.55rem', backgroundSize: '1.1rem', backgroundPosition: 'right 0.45rem center' }}
+                            aria-label="Cuenta remitente"
+                        >
+                            {accountList.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                    {formatEmailAccountShortLabel(acc)}{acc.is_primary ? ' (Principal)' : ''}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                )}
+
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem' }}>
                         <select
@@ -308,12 +404,12 @@ export default function ComposeEmailModal({
                     </div>
                 )}
 
-                <EmailRecipientsInput label="Para" value={to} onChange={setTo} contacts={config?.contacts || []} required disabled={sending} />
+                <EmailRecipientsInput label="Para" value={to} onChange={setTo} contacts={mergedContacts} required disabled={sending} />
 
                 {showCcBcc && (
                     <div className="form-grid form-grid-2">
-                        <EmailRecipientsInput label="CC" value={cc} onChange={setCc} contacts={config?.contacts || []} disabled={sending} />
-                        <EmailRecipientsInput label="CCO" value={bcc} onChange={setBcc} contacts={config?.contacts || []} disabled={sending} />
+                        <EmailRecipientsInput label="CC" value={cc} onChange={setCc} contacts={mergedContacts} disabled={sending} />
+                        <EmailRecipientsInput label="CCO" value={bcc} onChange={setBcc} contacts={mergedContacts} disabled={sending} />
                     </div>
                 )}
 
