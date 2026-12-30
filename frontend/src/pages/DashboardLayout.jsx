@@ -1067,12 +1067,10 @@ export default function DashboardLayout() {
                 icon: (p) => <ColorIcon icon="fluent-color:home-24" size={p.size || 20} />
             };
             const TutorialesIcon = tutorialesNavItem.icon || BookOpen;
-            const ExploradorIcon = exploradorWebNavItem.icon || Globe;
             const CorreoIcon = miCorreoNavItem.icon || Mail;
             const isDashboardActive = activeTabPath === '/dashboard';
             const isCorreoActive = activeTabPath === miCorreoNavItem.path;
             const isTutorialesActive = activeTabPath === tutorialesNavItem.path;
-            const isExploradorActive = activeTabPath === exploradorWebNavItem.path;
 
             return (
                 <nav
@@ -1108,15 +1106,6 @@ export default function DashboardLayout() {
                     >
                         <TutorialesIcon size={20} />
                         <span className="sidebar-rail-label">Guías</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { closeFlyoutNow(); openTab(exploradorWebNavItem); }}
-                        className={`sidebar-rail-item ${isExploradorActive ? 'active' : ''}`}
-                        title={exploradorWebNavItem.name}
-                    >
-                        <ExploradorIcon size={20} />
-                        <span className="sidebar-rail-label">Web</span>
                     </button>
 
                     <div className="sidebar-rail-divider" />
@@ -1156,7 +1145,6 @@ export default function DashboardLayout() {
                 {renderNavItem({ name: 'Dashboard', path: '/dashboard', icon: (p) => <ColorIcon icon="fluent-color:home-24" size={p.size || 20} /> })}
                 {hasPermission(miCorreoNavItem.path) && renderNavItem(miCorreoNavItem)}
                 {renderNavItem(tutorialesNavItem)}
-                {renderNavItem(exploradorWebNavItem)}
 
                 {filteredEstrategia.length > 0 && (
                     <div>

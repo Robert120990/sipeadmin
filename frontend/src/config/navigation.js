@@ -25,7 +25,6 @@ export const mainNavItems = [
     { name: 'Dashboard', path: '/dashboard', icon: createColorIcon('fluent-color:home-24') },
     miCorreoNavItem,
     tutorialesNavItem,
-    exploradorWebNavItem,
 ];
 
 export const estrategiaMenu = [
