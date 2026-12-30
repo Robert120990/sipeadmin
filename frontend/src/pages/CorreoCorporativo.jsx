@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     Mail, MailOpen, Send, Inbox, Star, Trash2, RefreshCw, Paperclip, Settings,
     Sparkles, Search, Reply, ReplyAll, Forward, Plus, Loader2, Download, Eye,
-    Folder, History, CheckCircle2, AlertCircle, X, Bell, BellOff, CalendarClock
+    Folder, History, CheckCircle2, AlertCircle, X, Bell, BellOff, CalendarClock, Flag
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -42,6 +42,10 @@ import {
     pairDteFiles,
     uint8BytesToDataUrl
 } from '../utils/dteHandoff';
+import {
+    EMAIL_WORKFLOW_TAGS,
+    getEmailWorkflowTag
+} from '../utils/emailWorkflowTags';
 import {
     getNotificationPermission,
     requestPushNotificationPermission,
@@ -107,6 +111,11 @@ export default function CorreoCorporativo() {
     const [searchQuery, setSearchQuery] = useState('');
     const [unreadOnly, setUnreadOnly] = useState(false);
     const [flaggedOnly, setFlaggedOnly] = useState(false);
+    const [tagFilter, setTagFilter] = useState('all'); // 'all' | 'any' | tag_key
+    const [folderTags, setFolderTags] = useState({ counts: {}, totalTagged: 0, items: [] });
+    const [quickTagPickerUid, setQuickTagPickerUid] = useState(null);
+    const [detailTagNote, setDetailTagNote] = useState('');
+    const [savingTag, setSavingTag] = useState(false);
 
     const [selectedUids, setSelectedUids] = useState([]);
     const [activeUid, setActiveUid] = useState(null);
@@ -165,6 +174,9 @@ export default function CorreoCorporativo() {
         setActiveDetail(null);
         setAiSummary(null);
         setAiReplies(null);
+        setTagFilter('all');
+        setFolderTags({ counts: {}, totalTagged: 0, items: [] });
+        setQuickTagPickerUid(null);
         setSettingsAddMode(false);
     }, [currentAccountId, persistActiveAccount]);
 
@@ -294,6 +306,22 @@ export default function CorreoCorporativo() {
         }
     }, [addToast, historyScope, isAdmin, currentAccountId]);
 
+    const loadFolderTags = useCallback(async (folder = activeFolder, accId = currentAccountId) => {
+        if (!isConfigured || !accId) return;
+        try {
+            const { data } = await api.get('/email/tags', {
+                params: { accountId: accId, folder }
+            });
+            setFolderTags({
+                counts: data?.counts || {},
+                totalTagged: Number(data?.totalTagged || 0),
+                items: Array.isArray(data?.items) ? data.items : []
+            });
+        } catch {
+            // Best-effort
+        }
+    }, [isConfigured, activeFolder, currentAccountId]);
+
     useEffect(() => {
         loadConfig();
     }, [loadConfig]);
@@ -311,6 +339,12 @@ export default function CorreoCorporativo() {
             loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
         }
     }, [isConfigured, currentAccountId, activeFolder, searchQuery, unreadOnly, flaggedOnly, loadMessages]);
+
+    useEffect(() => {
+        if (isConfigured && currentAccountId) {
+            loadFolderTags(activeFolder, currentAccountId);
+        }
+    }, [isConfigured, currentAccountId, activeFolder, loadFolderTags]);
 
     useEffect(() => {
         if (viewMode === 'history' && isConfigured) loadHistory(historyScope);
@@ -424,8 +458,9 @@ export default function CorreoCorporativo() {
             });
             if (reqId !== detailReqSeqRef.current) return;
             setActiveDetail(data);
+            setDetailTagNote(data?.workflowTag?.note || '');
             const wasUnread = !msg.isSeen;
-            setMessages((prev) => prev.map((m) => (m.uid === msg.uid ? { ...m, isSeen: true } : m)));
+            setMessages((prev) => prev.map((m) => (m.uid === msg.uid ? { ...m, isSeen: true, workflowTag: data?.workflowTag ?? m.workflowTag ?? null } : m)));
             if (wasUnread) adjustMailboxUnseen(folderAtClick, -1);
         } catch (err) {
             if (reqId === detailReqSeqRef.current) {
@@ -460,6 +495,96 @@ export default function CorreoCorporativo() {
         }
     };
 
+    const handleSetWorkflowTag = useCallback(async (msgObj, nextTagKey, nextNote = undefined, { silent = false } = {}) => {
+        if (!canEditEmail || !msgObj?.uid) return;
+        const uidStr = String(msgObj.uid);
+        const currentTag = msgObj.workflowTag?.tag_key || null;
+        const resolvedTagKey = nextTagKey === null || nextTagKey === '' || nextTagKey === 'none'
+            ? ''
+            : String(nextTagKey);
+        const effectiveNote = nextNote !== undefined
+            ? String(nextNote || '')
+            : (resolvedTagKey === currentTag ? (msgObj.workflowTag?.note || '') : (msgObj.workflowTag?.note || ''));
+        const summary = formatMessageListSummary(msgObj, { isOutgoing: isOutgoingMailbox(activeFolder, mailboxes, activeAccount?.preferences?.sentFolder), ownEmail: activeAccount?.email });
+        const fromPreview = summary?.primaryLabel
+            || (Array.isArray(msgObj.from) && msgObj.from[0] ? (msgObj.from[0].name || msgObj.from[0].address || '') : '');
+
+        setSavingTag(true);
+        try {
+            const { data } = await api.put(`/email/messages/${encodeURIComponent(uidStr)}/tag`, {
+                accountId: currentAccountId || undefined,
+                folder: activeFolder,
+                tag_key: resolvedTagKey || null,
+                note: effectiveNote,
+                message_id: msgObj.messageId || null,
+                subject_preview: msgObj.subject || '',
+                from_preview: fromPreview
+            });
+            const nextTagObj = data?.workflowTag || null;
+            setMessages((prev) => prev.map((m) => (String(m.uid) === uidStr ? { ...m, workflowTag: nextTagObj } : m)));
+            setActiveDetail((prev) => (prev && String(prev.uid) === uidStr ? { ...prev, workflowTag: nextTagObj } : prev));
+            if (activeUid && String(activeUid) === uidStr) {
+                setDetailTagNote(nextTagObj?.note || '');
+            }
+            setQuickTagPickerUid(null);
+            loadFolderTags(activeFolder, currentAccountId);
+            if (!silent) {
+                const meta = getEmailWorkflowTag(nextTagObj?.tag_key);
+                addToast(
+                    meta ? `Correo marcado como ${meta.emoji} ${meta.label}` : 'Identificador quitado del correo.',
+                    'success'
+                );
+            }
+        } catch (err) {
+            if (!silent) {
+                addToast(err?.response?.data?.message || 'No se pudo actualizar el identificador.', 'error');
+            }
+        } finally {
+            setSavingTag(false);
+        }
+    }, [canEditEmail, activeFolder, mailboxes, activeAccount?.preferences?.sentFolder, activeAccount?.email, currentAccountId, activeUid, loadFolderTags, addToast]);
+
+    const handleBulkTag = async (tagKey) => {
+        if (!canEditEmail || selectedUids.length === 0) return;
+        const previews = {};
+        const outgoingNow = isOutgoingMailbox(activeFolder, mailboxes, activeAccount?.preferences?.sentFolder);
+        for (const uid of selectedUids) {
+            const m = messages.find((x) => String(x.uid) === String(uid));
+            if (m) {
+                const sum = formatMessageListSummary(m, { isOutgoing: outgoingNow, ownEmail: activeAccount?.email });
+                previews[String(uid)] = {
+                    subject: m.subject || '',
+                    from: sum?.primaryLabel || '',
+                    messageId: m.messageId || null
+                };
+            }
+        }
+        try {
+            const isClear = !tagKey || tagKey === 'none';
+            await api.post('/email/messages/bulk-tag', {
+                accountId: currentAccountId || undefined,
+                folder: activeFolder,
+                uids: selectedUids,
+                tag_key: isClear ? null : tagKey,
+                previews
+            });
+            const selSet = new Set(selectedUids.map((u) => String(u)));
+            const nextTagObj = isClear ? null : { tag_key: tagKey, note: '', updated_at: new Date().toISOString() };
+            setMessages((prev) => prev.map((m) => (selSet.has(String(m.uid)) ? { ...m, workflowTag: nextTagObj } : m)));
+            if (activeDetail && selSet.has(String(activeDetail.uid))) {
+                setActiveDetail((prev) => (prev ? { ...prev, workflowTag: nextTagObj } : prev));
+            }
+            loadFolderTags(activeFolder, currentAccountId);
+            const meta = getEmailWorkflowTag(tagKey);
+            addToast(
+                meta ? `${selectedUids.length} correo(s) marcados como ${meta.emoji} ${meta.label}` : `Identificador quitado de ${selectedUids.length} correo(s).`,
+                'success'
+            );
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudieron actualizar los identificadores.', 'error');
+        }
+    };
+
     const handleDeleteMessage = async (uid) => {
         if (!canDeleteEmail) return;
         if (!await confirm('¿Mover este correo a la papelera?', { variant: 'danger' })) return;
@@ -476,6 +601,7 @@ export default function CorreoCorporativo() {
                 setActiveUid(null);
                 setActiveDetail(null);
             }
+            loadFolderTags(activeFolder, currentAccountId);
             addToast('Correo eliminado.', 'success');
         } catch (err) {
             addToast(err?.response?.data?.message || 'Error al eliminar correo.', 'error');
@@ -497,6 +623,7 @@ export default function CorreoCorporativo() {
             addToast('Acción masiva aplicada.', 'success');
             loadMailboxes(currentAccountId);
             loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
+            if (action === 'delete') loadFolderTags(activeFolder, currentAccountId);
             if (action === 'delete' && selectedUids.includes(activeUid)) {
                 detailReqSeqRef.current += 1;
                 setActiveUid(null);
@@ -697,6 +824,18 @@ export default function CorreoCorporativo() {
                 subject: activeDetail.subject || '',
                 pairs
             });
+            // Marcar automáticamente el correo como "En Programación" para trazabilidad en la bandeja
+            if (canEditEmail && activeDetail?.uid) {
+                const curKey = activeDetail.workflowTag?.tag_key || '';
+                if (!curKey || curKey === 'pendiente_pago' || curKey === 'alerta') {
+                    handleSetWorkflowTag(
+                        activeDetail,
+                        'en_programacion',
+                        activeDetail.workflowTag?.note || 'Enviado a Control de Pagos',
+                        { silent: true }
+                    );
+                }
+            }
             addToast(`Enviando ${pairs.length} documento(s) a Control de Pagos...`, 'success');
             navigate('/dashboard/operaciones/recordatorios');
         } catch (err) {
@@ -718,6 +857,62 @@ export default function CorreoCorporativo() {
         const inboxBox = mailboxes.find((mb) => mb?.specialUse === '\\Inbox' || /^inbox$/i.test(String(mb?.path || '')));
         return Number(inboxBox?.unseen || 0);
     }, [mailboxes]);
+
+    const folderTagByUid = useMemo(() => {
+        const map = new Map();
+        for (const it of (folderTags.items || [])) {
+            map.set(String(it.uid), it);
+        }
+        return map;
+    }, [folderTags.items]);
+
+    // Lista visible de correos aplicando el filtro de identificadores (incluye correos antiguos etiquetados fuera de la 1a página)
+    const visibleMessages = useMemo(() => {
+        const hydrated = messages.map((m) => {
+            if (m.workflowTag) return m;
+            const hit = folderTagByUid.get(String(m.uid));
+            return hit ? { ...m, workflowTag: { tag_key: hit.tag_key, note: hit.note || '', updated_at: hit.updated_at } } : m;
+        });
+
+        if (tagFilter === 'all') return hydrated;
+
+        const matchTag = (tk) => Boolean(tk && (tagFilter === 'any' || tk === tagFilter));
+        const byUid = new Map(hydrated.map((m) => [String(m.uid), m]));
+        const result = [];
+        const added = new Set();
+
+        for (const m of hydrated) {
+            if (matchTag(m.workflowTag?.tag_key)) {
+                result.push(m);
+                added.add(String(m.uid));
+            }
+        }
+
+        // Agregar también correos etiquetados que están más allá de la página actual de IMAP/Graph
+        for (const it of (folderTags.items || [])) {
+            const uidStr = String(it.uid);
+            if (!matchTag(it.tag_key) || added.has(uidStr)) continue;
+            if (byUid.has(uidStr)) {
+                result.push(byUid.get(uidStr));
+            } else {
+                result.push({
+                    uid: it.uid,
+                    subject: it.subject_preview || '(Correo etiquetado)',
+                    from: [{ name: it.from_preview || '', address: '' }],
+                    to: [],
+                    date: it.updated_at,
+                    isSeen: true,
+                    isFlagged: false,
+                    hasAttachments: false,
+                    fromTagIndex: true,
+                    workflowTag: { tag_key: it.tag_key, note: it.note || '', updated_at: it.updated_at }
+                });
+            }
+            added.add(uidStr);
+        }
+
+        return result;
+    }, [messages, folderTagByUid, folderTags.items, tagFilter]);
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -1050,7 +1245,7 @@ export default function CorreoCorporativo() {
                     <div className="card glass" style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
                         <select
                             value={activeFolder}
-                            onChange={(e) => { setActiveFolder(e.target.value); setActiveUid(null); setActiveDetail(null); }}
+                            onChange={(e) => { setActiveFolder(e.target.value); setActiveUid(null); setActiveDetail(null); setTagFilter('all'); setQuickTagPickerUid(null); }}
                             style={{ width: 'auto', height: '36px', fontSize: '0.82rem', minWidth: '175px', padding: '0 2.1rem 0 0.55rem', backgroundSize: '1.15rem', backgroundPosition: 'right 0.5rem center' }}
                             aria-label="Carpeta IMAP"
                         >
@@ -1094,12 +1289,100 @@ export default function CorreoCorporativo() {
                         <button
                             type="button"
                             className="btn-secondary"
-                            onClick={() => { loadMailboxes(currentAccountId); loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId }); }}
+                            onClick={() => {
+                                loadMailboxes(currentAccountId);
+                                loadMessages({ folder: activeFolder, offset: 0, append: false, accountId: currentAccountId });
+                                loadFolderTags(activeFolder, currentAccountId);
+                            }}
                             disabled={loadingMessages}
                             style={{ height: '36px', padding: '0 0.75rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                         >
                             <RefreshCw size={14} className={loadingMessages ? 'spin' : ''} /> Actualizar
                         </button>
+                    </div>
+
+                    {/* Barra compacta de filtros por Identificador / Flag de seguimiento */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                        <button
+                            type="button"
+                            onClick={() => setTagFilter('all')}
+                            style={{
+                                height: '28px',
+                                padding: '0 0.65rem',
+                                borderRadius: '14px',
+                                fontSize: '0.73rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                border: tagFilter === 'all' ? '1px solid var(--primary)' : '1px solid rgba(255,255,255,0.12)',
+                                backgroundColor: tagFilter === 'all' ? 'rgba(99, 102, 241, 0.22)' : 'rgba(255,255,255,0.04)',
+                                color: tagFilter === 'all' ? '#e0e7ff' : 'var(--text-muted)'
+                            }}
+                        >
+                            Todos
+                        </button>
+                        {folderTags.totalTagged > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setTagFilter((prev) => (prev === 'any' ? 'all' : 'any'))}
+                                style={{
+                                    height: '28px',
+                                    padding: '0 0.65rem',
+                                    borderRadius: '14px',
+                                    fontSize: '0.73rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.28rem',
+                                    border: tagFilter === 'any' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.12)',
+                                    backgroundColor: tagFilter === 'any' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.04)',
+                                    color: tagFilter === 'any' ? '#e0f2fe' : 'var(--text-muted)'
+                                }}
+                            >
+                                <Flag size={11} /> Con flag ({folderTags.totalTagged})
+                            </button>
+                        )}
+                        {EMAIL_WORKFLOW_TAGS.map((tag) => {
+                            const cnt = Number(folderTags.counts?.[tag.key] || 0);
+                            const active = tagFilter === tag.key;
+                            return (
+                                <button
+                                    key={tag.key}
+                                    type="button"
+                                    onClick={() => setTagFilter((prev) => (prev === tag.key ? 'all' : tag.key))}
+                                    title={tag.description}
+                                    style={{
+                                        height: '28px',
+                                        padding: '0 0.62rem',
+                                        borderRadius: '14px',
+                                        fontSize: '0.73rem',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.28rem',
+                                        border: active ? `1px solid ${tag.color}` : `1px solid ${cnt > 0 ? tag.border : 'rgba(255,255,255,0.1)'}`,
+                                        backgroundColor: active ? tag.bg : (cnt > 0 ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.02)'),
+                                        color: active || cnt > 0 ? tag.textColor : 'var(--text-muted)',
+                                        opacity: active || cnt > 0 ? 1 : 0.72
+                                    }}
+                                >
+                                    <span>{tag.emoji}</span>
+                                    <span>{tag.shortLabel}</span>
+                                    {cnt > 0 && (
+                                        <span style={{
+                                            padding: '0 0.32rem',
+                                            borderRadius: '10px',
+                                            fontSize: '0.66rem',
+                                            backgroundColor: tag.bg,
+                                            color: tag.textColor
+                                        }}>
+                                            {cnt}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
                     </div>
 
                     {selectedUids.length > 0 && (canEditEmail || canDeleteEmail) && (
@@ -1110,6 +1393,21 @@ export default function CorreoCorporativo() {
                                     <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_read')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar leído</button>
                                     <button type="button" className="btn-secondary" onClick={() => handleBulk('mark_unread')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Marcar no leído</button>
                                     <button type="button" className="btn-secondary" onClick={() => handleBulk('flag')} style={{ height: '30px', fontSize: '0.76rem', padding: '0 0.65rem' }}>Destacar</button>
+                                    <select
+                                        value=""
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            if (val) handleBulkTag(val);
+                                        }}
+                                        style={{ height: '30px', fontSize: '0.76rem', padding: '0 1.8rem 0 0.55rem', width: 'auto', minWidth: '155px' }}
+                                        aria-label="Asignar identificador en bloque"
+                                    >
+                                        <option value="">🏷️ Asignar flag...</option>
+                                        {EMAIL_WORKFLOW_TAGS.map((t) => (
+                                            <option key={t.key} value={t.key}>{t.emoji} {t.label}</option>
+                                        ))}
+                                        <option value="none">✕ Quitar flag</option>
+                                    </select>
                                 </>
                             )}
                             {canDeleteEmail && (
@@ -1126,35 +1424,41 @@ export default function CorreoCorporativo() {
                                         <th style={{ padding: '0.45rem 0.5rem', width: '32px' }}>
                                             <input
                                                 type="checkbox"
-                                                checked={messages.length > 0 && selectedUids.length === messages.length}
-                                                onChange={(e) => setSelectedUids(e.target.checked ? messages.map((m) => m.uid) : [])}
+                                                checked={visibleMessages.length > 0 && selectedUids.length === visibleMessages.length}
+                                                onChange={(e) => setSelectedUids(e.target.checked ? visibleMessages.map((m) => m.uid) : [])}
                                                 style={{ width: '16px', height: '16px' }}
                                                 aria-label="Seleccionar todos"
                                             />
                                         </th>
                                         <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'left', textTransform: 'uppercase' }}>
                                             <Folder size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-                                            {activeFolder} ({totalMessages})
+                                            {activeFolder} ({tagFilter === 'all' ? totalMessages : visibleMessages.length})
                                         </th>
                                         <th style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'right', textTransform: 'uppercase' }}>Fecha</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {loadingMessages && messages.length === 0 && (
+                                    {loadingMessages && visibleMessages.length === 0 && (
                                         <tr><td colSpan={3} style={{ padding: '2rem', textAlign: 'center' }}><Loader2 size={18} className="spin" /> Cargando correos...</td></tr>
                                     )}
-                                    {!loadingMessages && messages.length === 0 && (
-                                        <tr><td colSpan={3} style={{ padding: '2rem', textAlign: 'center', fontSize: '0.82rem', opacity: 0.7 }}>No hay correos en esta carpeta con los filtros actuales.</td></tr>
+                                    {!loadingMessages && visibleMessages.length === 0 && (
+                                        <tr><td colSpan={3} style={{ padding: '2rem', textAlign: 'center', fontSize: '0.82rem', opacity: 0.7 }}>
+                                            {tagFilter !== 'all' ? 'No hay correos marcados con este identificador en esta carpeta.' : 'No hay correos en esta carpeta con los filtros actuales.'}
+                                        </td></tr>
                                     )}
-                                    {messages.map((msg) => {
+                                    {visibleMessages.map((msg) => {
                                         const summary = formatMessageListSummary(msg, { isOutgoing, ownEmail: activeAccount?.email });
                                         const isActive = activeUid === msg.uid;
+                                        const tagMeta = getEmailWorkflowTag(msg.workflowTag?.tag_key);
+                                        const tagNote = msg.workflowTag?.note || '';
+                                        const pickerOpen = String(quickTagPickerUid) === String(msg.uid);
                                         return (
                                             <tr
                                                 key={`${currentAccountId}-${msg.uid}`}
                                                 onClick={() => handleOpenMessage(msg)}
                                                 style={{
                                                     borderTop: '1px solid var(--border-color, rgba(255,255,255,0.08))',
+                                                    borderLeft: tagMeta ? `3px solid ${tagMeta.color}` : '3px solid transparent',
                                                     cursor: 'pointer',
                                                     background: isActive ? 'rgba(99, 102, 241, 0.16)' : (!msg.isSeen ? 'rgba(56, 189, 248, 0.06)' : 'transparent'),
                                                     fontWeight: msg.isSeen ? 400 : 600
@@ -1169,7 +1473,7 @@ export default function CorreoCorporativo() {
                                                     />
                                                 </td>
                                                 <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.8rem' }}>
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                                                         <button
                                                             type="button"
                                                             onClick={(e) => { e.stopPropagation(); handleToggleFlag(msg, '\\Flagged', !msg.isFlagged); }}
@@ -1178,12 +1482,118 @@ export default function CorreoCorporativo() {
                                                         >
                                                             <Star size={14} fill={msg.isFlagged ? '#facc15' : 'none'} />
                                                         </button>
-                                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '280px' }}>{summary.primaryLabel}</span>
+                                                        {canEditEmail && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setQuickTagPickerUid((prev) => (String(prev) === String(msg.uid) ? null : String(msg.uid)));
+                                                                }}
+                                                                style={{
+                                                                    background: 'transparent',
+                                                                    border: 'none',
+                                                                    padding: 0,
+                                                                    cursor: 'pointer',
+                                                                    color: tagMeta ? tagMeta.color : 'inherit',
+                                                                    opacity: tagMeta ? 1 : 0.38,
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center'
+                                                                }}
+                                                                title={tagMeta ? `Identificador: ${tagMeta.label}${tagNote ? ` — ${tagNote}` : ''} (clic para cambiar)` : 'Asignar identificador (Alerta, En Programación, etc.)'}
+                                                                aria-label="Asignar identificador"
+                                                            >
+                                                                <Flag size={13} fill={tagMeta ? tagMeta.color : 'none'} />
+                                                            </button>
+                                                        )}
+                                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '220px' }}>{summary.primaryLabel}</span>
                                                         {msg.hasAttachments && <Paperclip size={12} style={{ opacity: 0.7 }} />}
+                                                        {tagMeta && (
+                                                            <span
+                                                                title={tagNote ? `${tagMeta.label}: ${tagNote}` : tagMeta.label}
+                                                                style={{
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    gap: '0.2rem',
+                                                                    padding: '0.06rem 0.4rem',
+                                                                    borderRadius: '10px',
+                                                                    fontSize: '0.65rem',
+                                                                    fontWeight: 700,
+                                                                    backgroundColor: tagMeta.bg,
+                                                                    border: `1px solid ${tagMeta.border}`,
+                                                                    color: tagMeta.textColor,
+                                                                    whiteSpace: 'nowrap'
+                                                                }}
+                                                            >
+                                                                {tagMeta.emoji} {tagMeta.shortLabel}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     <div style={{ fontSize: '0.78rem', opacity: msg.isSeen ? 0.8 : 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '320px' }}>
                                                         {msg.subject}
                                                     </div>
+                                                    {tagNote && (
+                                                        <div style={{ fontSize: '0.68rem', color: tagMeta?.textColor || 'var(--text-muted)', opacity: 0.9, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '320px', marginTop: '0.1rem' }}>
+                                                            📝 {tagNote}
+                                                        </div>
+                                                    )}
+                                                    {pickerOpen && canEditEmail && (
+                                                        <div
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            style={{
+                                                                display: 'flex',
+                                                                flexWrap: 'wrap',
+                                                                gap: '0.25rem',
+                                                                marginTop: '0.35rem',
+                                                                padding: '0.3rem 0.35rem',
+                                                                borderRadius: '8px',
+                                                                backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                                                                border: '1px solid rgba(255,255,255,0.14)'
+                                                            }}
+                                                        >
+                                                            {EMAIL_WORKFLOW_TAGS.map((t) => {
+                                                                const isCur = tagMeta?.key === t.key;
+                                                                return (
+                                                                    <button
+                                                                        key={t.key}
+                                                                        type="button"
+                                                                        disabled={savingTag}
+                                                                        onClick={() => handleSetWorkflowTag(msg, isCur ? null : t.key)}
+                                                                        style={{
+                                                                            padding: '0.14rem 0.42rem',
+                                                                            borderRadius: '10px',
+                                                                            fontSize: '0.66rem',
+                                                                            fontWeight: 700,
+                                                                            cursor: 'pointer',
+                                                                            border: isCur ? `1px solid ${t.color}` : `1px solid ${t.border}`,
+                                                                            backgroundColor: isCur ? t.bg : 'rgba(255,255,255,0.04)',
+                                                                            color: t.textColor
+                                                                        }}
+                                                                    >
+                                                                        {t.emoji} {t.shortLabel}
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                            {tagMeta && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={savingTag}
+                                                                    onClick={() => handleSetWorkflowTag(msg, null)}
+                                                                    style={{
+                                                                        padding: '0.14rem 0.42rem',
+                                                                        borderRadius: '10px',
+                                                                        fontSize: '0.66rem',
+                                                                        fontWeight: 700,
+                                                                        cursor: 'pointer',
+                                                                        border: '1px solid rgba(255,255,255,0.2)',
+                                                                        backgroundColor: 'rgba(255,255,255,0.06)',
+                                                                        color: '#cbd5e1'
+                                                                    }}
+                                                                >
+                                                                    ✕ Quitar
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td style={{ padding: '0.45rem 0.5rem', fontSize: '0.74rem', textAlign: 'right', whiteSpace: 'nowrap', opacity: 0.8 }}>
                                                     {formatShortDate(msg.date)}
@@ -1193,7 +1603,7 @@ export default function CorreoCorporativo() {
                                     })}
                                 </tbody>
                             </table>
-                            {hasMore && (
+                            {hasMore && tagFilter === 'all' && (
                                 <div style={{ padding: '0.6rem', textAlign: 'center' }}>
                                     <button type="button" className="btn-secondary" disabled={loadingMessages} onClick={() => loadMessages({ folder: activeFolder, offset: messages.length, append: true, accountId: currentAccountId })} style={{ height: '32px', fontSize: '0.78rem', padding: '0 1rem' }}>
                                         Cargar más correos
@@ -1249,6 +1659,97 @@ export default function CorreoCorporativo() {
                                             <button type="button" className="btn-danger" onClick={() => handleDeleteMessage(activeDetail.uid)} style={{ height: '32px', fontSize: '0.76rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', marginLeft: 'auto' }}><Trash2 size={13} /></button>
                                         )}
                                     </div>
+
+                                    {/* Barra de Identificador / Flag de seguimiento y nota rápida */}
+                                    {canEditEmail && (() => {
+                                        const activeTagMeta = getEmailWorkflowTag(activeDetail.workflowTag?.tag_key);
+                                        return (
+                                            <div style={{
+                                                padding: '0.45rem 0.6rem',
+                                                borderRadius: '8px',
+                                                backgroundColor: activeTagMeta ? activeTagMeta.bg : 'rgba(255,255,255,0.03)',
+                                                border: activeTagMeta ? `1px solid ${activeTagMeta.border}` : '1px solid rgba(255,255,255,0.09)',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '0.4rem'
+                                            }}>
+                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', alignItems: 'center' }}>
+                                                    <span style={{ fontSize: '0.7rem', fontWeight: 700, opacity: 0.8, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', marginRight: '0.2rem' }}>
+                                                        <Flag size={11} /> Flag:
+                                                    </span>
+                                                    {EMAIL_WORKFLOW_TAGS.map((t) => {
+                                                        const isSel = activeTagMeta?.key === t.key;
+                                                        return (
+                                                            <button
+                                                                key={t.key}
+                                                                type="button"
+                                                                disabled={savingTag}
+                                                                onClick={() => handleSetWorkflowTag(activeDetail, isSel ? null : t.key, detailTagNote)}
+                                                                title={t.description}
+                                                                style={{
+                                                                    padding: '0.16rem 0.5rem',
+                                                                    borderRadius: '12px',
+                                                                    fontSize: '0.7rem',
+                                                                    fontWeight: 700,
+                                                                    cursor: 'pointer',
+                                                                    border: isSel ? `1px solid ${t.color}` : '1px solid rgba(255,255,255,0.14)',
+                                                                    backgroundColor: isSel ? t.bg : 'rgba(15, 23, 42, 0.35)',
+                                                                    color: isSel ? t.textColor : 'var(--text-muted)'
+                                                                }}
+                                                            >
+                                                                {t.emoji} {t.label}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                    {activeTagMeta && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={savingTag}
+                                                            onClick={() => handleSetWorkflowTag(activeDetail, null, '')}
+                                                            style={{
+                                                                padding: '0.14rem 0.45rem',
+                                                                borderRadius: '10px',
+                                                                fontSize: '0.68rem',
+                                                                cursor: 'pointer',
+                                                                border: '1px solid rgba(255,255,255,0.18)',
+                                                                backgroundColor: 'transparent',
+                                                                color: 'var(--text-muted)'
+                                                            }}
+                                                            title="Quitar identificador"
+                                                        >
+                                                            ✕ Quitar
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {activeTagMeta && (
+                                                    <form
+                                                        onSubmit={(e) => {
+                                                            e.preventDefault();
+                                                            handleSetWorkflowTag(activeDetail, activeTagMeta.key, detailTagNote);
+                                                        }}
+                                                        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}
+                                                    >
+                                                        <input
+                                                            type="text"
+                                                            maxLength={160}
+                                                            value={detailTagNote}
+                                                            onChange={(e) => setDetailTagNote(e.target.value)}
+                                                            placeholder="Nota breve (ej. Vence 04/01, enviado a Wendy, DTE#74520)..."
+                                                            style={{ flex: '1 1 200px', height: '28px', fontSize: '0.74rem', padding: '0 0.5rem' }}
+                                                        />
+                                                        <button
+                                                            type="submit"
+                                                            disabled={savingTag}
+                                                            className="btn-secondary"
+                                                            style={{ height: '28px', fontSize: '0.72rem', padding: '0 0.65rem' }}
+                                                        >
+                                                            Guardar nota
+                                                        </button>
+                                                    </form>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
 
                                     <div>
                                         <h2 style={{ margin: '0 0 0.3rem 0', fontSize: '1.05rem' }}>{activeDetail.subject}</h2>

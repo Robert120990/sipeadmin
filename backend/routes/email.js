@@ -14,6 +14,17 @@ const { sendSafeError } = require('../utils/errorHandler');
 const MAX_SIGNATURE_HTML_BYTES = 100 * 1024; // 100 KB
 const MAX_USER_EMAIL_ACCOUNTS = 2;
 
+const EMAIL_WORKFLOW_TAGS = [
+    { key: 'alerta', label: 'En Alerta', color: '#ef4444' },
+    { key: 'en_programacion', label: 'En Programación', color: '#a855f7' },
+    { key: 'pendiente_pago', label: 'Pendiente Pago', color: '#f97316' },
+    { key: 'en_revision', label: 'En Revisión', color: '#eab308' },
+    { key: 'completado', label: 'Gestionado', color: '#10b981' },
+    { key: 'informativo', label: 'Informativo', color: '#38bdf8' }
+];
+const VALID_EMAIL_TAG_KEYS = new Set(EMAIL_WORKFLOW_TAGS.map((t) => t.key));
+const emailTagsTableReadyPools = new WeakSet();
+
 const isMicrosoftOAuthAccount = (account) => (
     String(account?.auth_type || '').trim().toLowerCase() === 'microsoft_oauth'
 );
@@ -266,6 +277,64 @@ function createEmailRouter(deps = {}) {
                 );
             }
         };
+    };
+
+    const ensureEmailTagsTable = async (db) => {
+        if (!db || typeof db.query !== 'function') return;
+        if (emailTagsTableReadyPools.has(db)) return;
+        try {
+            await db.query(`
+                CREATE TABLE IF NOT EXISTS email_message_tags (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    userId INT NOT NULL,
+                    account_id VARCHAR(36) NOT NULL,
+                    folder VARCHAR(80) NOT NULL DEFAULT 'INBOX',
+                    message_uid VARCHAR(180) NOT NULL,
+                    message_id VARCHAR(255) NULL,
+                    tag_key VARCHAR(40) NOT NULL,
+                    note VARCHAR(160) NULL,
+                    subject_preview VARCHAR(200) NULL,
+                    from_preview VARCHAR(150) NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uq_emt_user_acc_folder_uid (userId, account_id, folder, message_uid),
+                    INDEX idx_emt_user_acc_tag (userId, account_id, tag_key),
+                    INDEX idx_emt_user_acc_folder (userId, account_id, folder)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            `);
+            emailTagsTableReadyPools.add(db);
+        } catch {
+            // Best-effort en entornos con mocks reducidos
+        }
+    };
+
+    const loadWorkflowTagsForUids = async (db, { userId, accountId, folder, uids = [] }) => {
+        const map = new Map();
+        if (!db || typeof db.query !== 'function' || !userId || !accountId) return map;
+        const cleanUids = [...new Set((uids || []).map((u) => String(u ?? '').trim()).filter(Boolean))].slice(0, 150);
+        if (cleanUids.length === 0) return map;
+        try {
+            await ensureEmailTagsTable(db);
+            const placeholders = cleanUids.map(() => '?').join(',');
+            const [rows] = await db.query(
+                `SELECT message_uid, tag_key, note, updated_at
+                 FROM email_message_tags
+                 WHERE userId = ? AND account_id = ? AND folder = ? AND message_uid IN (${placeholders})`,
+                [userId, String(accountId), String(folder || 'INBOX').slice(0, 80), ...cleanUids]
+            );
+            for (const row of (rows || [])) {
+                if (row?.message_uid && VALID_EMAIL_TAG_KEYS.has(String(row.tag_key))) {
+                    map.set(String(row.message_uid), {
+                        tag_key: String(row.tag_key),
+                        note: row.note ? String(row.note) : '',
+                        updated_at: row.updated_at || null
+                    });
+                }
+            }
+        } catch {
+            // Best-effort para no interrumpir lectura del buzón
+        }
+        return map;
     };
 
     const loadUserEmailAccounts = async (userId) => {
@@ -1408,7 +1477,7 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
         }
     });
 
-    // 8. Listar mensajes paginados de una carpeta
+    // 8. Listar mensajes paginados de una carpeta (enriquecidos con identificadores/flags de flujo)
     router.get('/messages', requireEmailPermission('view'), async (req, res) => {
         try {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
@@ -1424,9 +1493,128 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
             const page = isMicrosoftOAuthAccount(account)
                 ? await msSvc.fetchFolderMessagesPage(account, folder, listOpts, await buildMicrosoftCtx(req))
                 : await svc.fetchFolderMessagesPage(withUserPrefs(account), folder, listOpts);
-            return res.json({ ...page, accountId: account.id, email: account.email });
+            const rawMessages = Array.isArray(page?.messages) ? page.messages : [];
+            const tagsMap = await loadWorkflowTagsForUids(resolveDb(), {
+                userId: req.user.id,
+                accountId: account.id,
+                folder,
+                uids: rawMessages.map((m) => m?.uid)
+            });
+            const enrichedMessages = rawMessages.map((m) => ({
+                ...m,
+                workflowTag: tagsMap.get(String(m?.uid ?? '')) || null
+            }));
+            return res.json({ ...page, messages: enrichedMessages, accountId: account.id, email: account.email });
         } catch (error) {
             return handleRouteError(res, error, 'Error al consultar correos');
+        }
+    });
+
+    // 8b. Listar identificadores/flags de flujo del buzón y conteos por categoría
+    router.get('/tags', requireEmailPermission('view'), async (req, res) => {
+        const db = resolveDb();
+        try {
+            const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
+            if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
+            const folder = String(req.query.folder || 'INBOX').trim().slice(0, 80) || 'INBOX';
+            await ensureEmailTagsTable(db);
+
+            const [rows] = await db.query(
+                `SELECT message_uid, message_id, tag_key, note, subject_preview, from_preview, updated_at
+                 FROM email_message_tags
+                 WHERE userId = ? AND account_id = ? AND folder = ?
+                 ORDER BY updated_at DESC
+                 LIMIT 300`,
+                [req.user.id, String(account.id), folder]
+            );
+
+            const counts = {};
+            for (const t of EMAIL_WORKFLOW_TAGS) counts[t.key] = 0;
+            const items = [];
+            for (const r of (rows || [])) {
+                const key = String(r.tag_key || '');
+                if (!VALID_EMAIL_TAG_KEYS.has(key)) continue;
+                counts[key] = (counts[key] || 0) + 1;
+                items.push({
+                    uid: String(r.message_uid),
+                    message_id: r.message_id || null,
+                    tag_key: key,
+                    note: r.note ? String(r.note) : '',
+                    subject_preview: r.subject_preview ? String(r.subject_preview) : '',
+                    from_preview: r.from_preview ? String(r.from_preview) : '',
+                    updated_at: r.updated_at || null
+                });
+            }
+
+            return res.json({
+                accountId: account.id,
+                folder,
+                catalog: EMAIL_WORKFLOW_TAGS,
+                counts,
+                totalTagged: items.length,
+                items
+            });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al consultar identificadores de correo');
+        }
+    });
+
+    // 8c. Asignar o quitar identificador/flag en bloque a múltiples correos seleccionados
+    router.post('/messages/bulk-tag', requireEmailPermission('edit'), async (req, res) => {
+        const db = resolveDb();
+        try {
+            const account = await loadUserEmailAccount(req.user.id, req.body?.accountId || req.query.accountId);
+            if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
+            const folder = String(req.body?.folder || 'INBOX').trim().slice(0, 80) || 'INBOX';
+            const rawUids = Array.isArray(req.body?.uids) ? req.body.uids : [];
+            const uids = [...new Set(rawUids.map((u) => String(u ?? '').trim()).filter((u) => u && u.length <= 180))].slice(0, 100);
+            if (uids.length === 0) {
+                return res.status(400).json({ message: 'Selecciona al menos un correo para actualizar su identificador.' });
+            }
+
+            const rawTag = String(req.body?.tag_key ?? '').trim().toLowerCase();
+            const isClear = !rawTag || rawTag === 'none' || rawTag === 'clear';
+            if (!isClear && !VALID_EMAIL_TAG_KEYS.has(rawTag)) {
+                return res.status(400).json({ message: 'Identificador de correo no válido.' });
+            }
+
+            await ensureEmailTagsTable(db);
+            if (isClear) {
+                const placeholders = uids.map(() => '?').join(',');
+                await db.query(
+                    `DELETE FROM email_message_tags
+                     WHERE userId = ? AND account_id = ? AND folder = ? AND message_uid IN (${placeholders})`,
+                    [req.user.id, String(account.id), folder, ...uids]
+                );
+                emitUserEmailUpdate(req, req.user.id, { type: 'tags_updated', accountId: account.id, folder });
+                return res.json({ success: true, updatedCount: uids.length, tag_key: null, folder });
+            }
+
+            const safeNote = String(req.body?.note || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 160) || null;
+            const previews = (req.body?.previews && typeof req.body.previews === 'object') ? req.body.previews : {};
+            for (const uid of uids) {
+                const p = previews[uid] || {};
+                const subj = String(p.subject || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200) || null;
+                const from = String(p.from || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 150) || null;
+                const msgId = p.messageId ? String(p.messageId).trim().slice(0, 255) : null;
+                await db.query(
+                    `INSERT INTO email_message_tags (userId, account_id, folder, message_uid, message_id, tag_key, note, subject_preview, from_preview)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE
+                        tag_key = VALUES(tag_key),
+                        note = COALESCE(VALUES(note), note),
+                        message_id = COALESCE(VALUES(message_id), message_id),
+                        subject_preview = COALESCE(VALUES(subject_preview), subject_preview),
+                        from_preview = COALESCE(VALUES(from_preview), from_preview),
+                        updated_at = CURRENT_TIMESTAMP`,
+                    [req.user.id, String(account.id), folder, uid, msgId, rawTag, safeNote, subj, from]
+                );
+            }
+
+            emitUserEmailUpdate(req, req.user.id, { type: 'tags_updated', accountId: account.id, folder });
+            return res.json({ success: true, updatedCount: uids.length, tag_key: rawTag, note: safeNote || '', folder });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al actualizar identificadores en bloque');
         }
     });
 
@@ -1446,6 +1634,20 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
             const result = isMicrosoftOAuthAccount(account)
                 ? await msSvc.bulkUpdateMessages(account, folder, uids, action, await buildMicrosoftCtx(req))
                 : await svc.bulkUpdateMessages(withUserPrefs(account), folder, uids, action);
+            if (action === 'delete' && Array.isArray(uids) && uids.length > 0) {
+                try {
+                    const db = resolveDb();
+                    const cleanDel = uids.map((u) => String(u ?? '').trim()).filter(Boolean).slice(0, 100);
+                    if (db && cleanDel.length > 0) {
+                        await db.query(
+                            `DELETE FROM email_message_tags WHERE userId = ? AND account_id = ? AND folder = ? AND message_uid IN (${cleanDel.map(() => '?').join(',')})`,
+                            [req.user.id, String(account.id), String(folder).slice(0, 80), ...cleanDel]
+                        );
+                    }
+                } catch {
+                    // Best-effort
+                }
+            }
             emitUserEmailUpdate(req, req.user.id, { type: 'bulk_updated', accountId: account.id, action });
             return res.json(result);
         } catch (error) {
@@ -1453,7 +1655,7 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
         }
     });
 
-    // 10. Leer detalle de un correo
+    // 10. Leer detalle de un correo (con identificador/flag de flujo)
     router.get('/messages/:uid', requireEmailPermission('view'), async (req, res) => {
         try {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
@@ -1464,9 +1666,70 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
                 ? await msSvc.getMessageDetails(account, folder, req.params.uid, detailOpts, await buildMicrosoftCtx(req))
                 : await svc.getMessageDetails(withUserPrefs(account), folder, req.params.uid, detailOpts);
             if (!detail) return res.status(404).json({ message: 'Correo no encontrado.' });
-            return res.json({ ...detail, accountId: account.id, accountEmail: account.email });
+            const tagsMap = await loadWorkflowTagsForUids(resolveDb(), {
+                userId: req.user.id,
+                accountId: account.id,
+                folder,
+                uids: [detail.uid || req.params.uid]
+            });
+            const workflowTag = tagsMap.get(String(detail.uid || req.params.uid)) || null;
+            return res.json({ ...detail, workflowTag, accountId: account.id, accountEmail: account.email });
         } catch (error) {
             return handleRouteError(res, error, 'Error al abrir correo');
+        }
+    });
+
+    // 10b. Asignar, actualizar o quitar identificador/flag de flujo en un correo individual
+    router.put('/messages/:uid/tag', requireEmailPermission('edit'), async (req, res) => {
+        const db = resolveDb();
+        try {
+            const account = await loadUserEmailAccount(req.user.id, req.body?.accountId || req.query.accountId);
+            if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
+            const uid = String(req.params.uid || '').trim();
+            if (!uid || uid.length > 180) {
+                return res.status(400).json({ message: 'Identificador de mensaje inválido.' });
+            }
+            const folder = String(req.body?.folder || req.query.folder || 'INBOX').trim().slice(0, 80) || 'INBOX';
+            const rawTag = String(req.body?.tag_key ?? '').trim().toLowerCase();
+            const isClear = !rawTag || rawTag === 'none' || rawTag === 'clear';
+
+            await ensureEmailTagsTable(db);
+            if (isClear) {
+                await db.query(
+                    'DELETE FROM email_message_tags WHERE userId = ? AND account_id = ? AND folder = ? AND message_uid = ?',
+                    [req.user.id, String(account.id), folder, uid]
+                );
+                emitUserEmailUpdate(req, req.user.id, { type: 'tags_updated', accountId: account.id, folder, uid });
+                return res.json({ success: true, uid, folder, workflowTag: null });
+            }
+
+            if (!VALID_EMAIL_TAG_KEYS.has(rawTag)) {
+                return res.status(400).json({ message: 'Identificador de correo no válido.' });
+            }
+
+            const safeNote = String(req.body?.note ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 160);
+            const safeSubject = String(req.body?.subject_preview || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200) || null;
+            const safeFrom = String(req.body?.from_preview || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 150) || null;
+            const safeMsgId = req.body?.message_id ? String(req.body.message_id).trim().slice(0, 255) : null;
+
+            await db.query(
+                `INSERT INTO email_message_tags (userId, account_id, folder, message_uid, message_id, tag_key, note, subject_preview, from_preview)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    tag_key = VALUES(tag_key),
+                    note = VALUES(note),
+                    message_id = COALESCE(VALUES(message_id), message_id),
+                    subject_preview = COALESCE(VALUES(subject_preview), subject_preview),
+                    from_preview = COALESCE(VALUES(from_preview), from_preview),
+                    updated_at = CURRENT_TIMESTAMP`,
+                [req.user.id, String(account.id), folder, uid, safeMsgId, rawTag, safeNote || null, safeSubject, safeFrom]
+            );
+
+            const workflowTag = { tag_key: rawTag, note: safeNote, updated_at: new Date().toISOString() };
+            emitUserEmailUpdate(req, req.user.id, { type: 'tags_updated', accountId: account.id, folder, uid, workflowTag });
+            return res.json({ success: true, uid, folder, workflowTag });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al guardar identificador del correo');
         }
     });
 
@@ -1529,6 +1792,17 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
             const result = isMicrosoftOAuthAccount(account)
                 ? await msSvc.deleteMessage(account, folder, req.params.uid, await buildMicrosoftCtx(req))
                 : await svc.deleteMessage(withUserPrefs(account), folder, req.params.uid);
+            try {
+                const db = resolveDb();
+                if (db) {
+                    await db.query(
+                        'DELETE FROM email_message_tags WHERE userId = ? AND account_id = ? AND folder = ? AND message_uid = ?',
+                        [req.user.id, String(account.id), String(folder).slice(0, 80), String(req.params.uid).trim()]
+                    );
+                }
+            } catch {
+                // Best-effort
+            }
             emitUserEmailUpdate(req, req.user.id, { type: 'message_deleted', accountId: account.id, uid: req.params.uid });
             return res.json(result);
         } catch (error) {
@@ -1781,5 +2055,7 @@ defaultRouter.createEmailRouter = createEmailRouter;
 defaultRouter.hasCredentialTargetChanged = hasCredentialTargetChanged;
 defaultRouter.hasEmailAccess = hasEmailAccess;
 defaultRouter.MAX_USER_EMAIL_ACCOUNTS = MAX_USER_EMAIL_ACCOUNTS;
+defaultRouter.EMAIL_WORKFLOW_TAGS = EMAIL_WORKFLOW_TAGS;
+defaultRouter.VALID_EMAIL_TAG_KEYS = VALID_EMAIL_TAG_KEYS;
 
 module.exports = defaultRouter;

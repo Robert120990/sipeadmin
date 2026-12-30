@@ -2588,6 +2588,27 @@ const initDB = async () => {
             `);
 
             await pool.query(`
+                CREATE TABLE IF NOT EXISTS email_message_tags (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    userId INT NOT NULL,
+                    account_id VARCHAR(36) NOT NULL,
+                    folder VARCHAR(80) NOT NULL DEFAULT 'INBOX',
+                    message_uid VARCHAR(180) NOT NULL,
+                    message_id VARCHAR(255) NULL,
+                    tag_key VARCHAR(40) NOT NULL,
+                    note VARCHAR(160) NULL,
+                    subject_preview VARCHAR(200) NULL,
+                    from_preview VARCHAR(150) NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uq_emt_user_acc_folder_uid (userId, account_id, folder, message_uid),
+                    INDEX idx_emt_user_acc_tag (userId, account_id, tag_key),
+                    INDEX idx_emt_user_acc_folder (userId, account_id, folder),
+                    CONSTRAINT fk_emt_user FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            `);
+
+            await pool.query(`
                 CREATE TABLE IF NOT EXISTS system_config (
                     config_key VARCHAR(100) PRIMARY KEY,
                     config_value LONGTEXT NULL,

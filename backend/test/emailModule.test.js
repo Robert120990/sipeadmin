@@ -1176,3 +1176,198 @@ test('microsoftMailService + routes/email: soporte completo Outlook / Hotmail / 
     assert.ok(popupSrc.includes('sipe-email-oauth-result'));
     assert.ok(!popupSrc.includes('window.confirm'));
 });
+
+test('identificadores / flags de seguimiento en Mi Correo Corporativo (CRUD individual, bloque, hidratación y UI)', async () => {
+    const accountsStore = [{
+        id: 'acc-flags-1',
+        userId: 5,
+        email: 'raul.sosa@sipesv.com',
+        account_label: 'SIPE',
+        is_primary: 1,
+        auth_type: 'password',
+        password: encryptConfigSecret('secret'),
+        imap_host: 'box5644.bluehost.com',
+        imap_port: 993,
+        imap_secure: 1,
+        smtp_host: 'box5644.bluehost.com',
+        smtp_port: 465,
+        smtp_secure: 1,
+        preferences_json: '{}'
+    }];
+    const tagsStore = new Map(); // key = `${userId}|${account_id}|${folder}|${uid}`
+
+    const mockDb = {
+        async query(sql, params = []) {
+            const q = String(sql || '').replace(/\s+/g, ' ').trim();
+            if (/^CREATE TABLE IF NOT EXISTS email_message_tags/i.test(q)) {
+                return [{ affectedRows: 0 }];
+            }
+            if (/^SELECT \* FROM user_email_accounts WHERE userId = \?/i.test(q)) {
+                return [accountsStore.filter((a) => Number(a.userId) === Number(params[0]))];
+            }
+            if (/^INSERT INTO email_message_tags\b/i.test(q)) {
+                const [userId, accountId, folder, uid, msgId, tagKey, note, subj, from] = params;
+                const k = `${userId}|${accountId}|${folder}|${uid}`;
+                tagsStore.set(k, {
+                    userId: Number(userId),
+                    account_id: String(accountId),
+                    folder: String(folder),
+                    message_uid: String(uid),
+                    message_id: msgId || null,
+                    tag_key: String(tagKey),
+                    note: note || null,
+                    subject_preview: subj || null,
+                    from_preview: from || null,
+                    updated_at: new Date().toISOString()
+                });
+                return [{ affectedRows: 1 }];
+            }
+            if (/^DELETE FROM email_message_tags WHERE userId = \? AND account_id = \? AND folder = \? AND message_uid = \?/i.test(q)) {
+                const [userId, accountId, folder, uid] = params;
+                tagsStore.delete(`${userId}|${accountId}|${folder}|${uid}`);
+                return [{ affectedRows: 1 }];
+            }
+            if (/^DELETE FROM email_message_tags WHERE userId = \? AND account_id = \? AND folder = \? AND message_uid IN/i.test(q)) {
+                const [userId, accountId, folder, ...uids] = params;
+                for (const u of uids) tagsStore.delete(`${userId}|${accountId}|${folder}|${u}`);
+                return [{ affectedRows: uids.length }];
+            }
+            if (/FROM email_message_tags WHERE userId = \? AND account_id = \? AND folder = \? AND message_uid IN/i.test(q)) {
+                const [userId, accountId, folder, ...uids] = params;
+                const uSet = new Set(uids.map((u) => String(u)));
+                const rows = Array.from(tagsStore.values()).filter(
+                    (r) => r.userId === Number(userId) && r.account_id === String(accountId) && r.folder === String(folder) && uSet.has(r.message_uid)
+                );
+                return [rows];
+            }
+            if (/FROM email_message_tags WHERE userId = \? AND account_id = \? AND folder = \? ORDER BY/i.test(q)) {
+                const [userId, accountId, folder] = params;
+                const rows = Array.from(tagsStore.values()).filter(
+                    (r) => r.userId === Number(userId) && r.account_id === String(accountId) && r.folder === String(folder)
+                );
+                return [rows];
+            }
+            return [[]];
+        }
+    };
+
+    const mockEmailSvc = {
+        ...emailService,
+        async fetchFolderMessagesPage() {
+            return {
+                folder: 'INBOX',
+                total: 2,
+                hasMore: false,
+                messages: [
+                    { uid: 101, subject: 'DTE Puma La Loma', from: [{ name: 'Puma', address: 'dte@puma.com' }], isSeen: false, isFlagged: false },
+                    { uid: 102, subject: 'Corte del día', from: [{ name: 'Manuel', address: 'm@sipesv.com' }], isSeen: true, isFlagged: false }
+                ]
+            };
+        },
+        async getMessageDetails(_acc, _folder, uid) {
+            return {
+                uid: Number(uid),
+                subject: Number(uid) === 101 ? 'DTE Puma La Loma' : 'Corte del día',
+                from: [{ name: 'Puma', address: 'dte@puma.com' }],
+                to: [{ address: 'raul.sosa@sipesv.com' }],
+                html: '<p>Detalle</p>',
+                attachments: []
+            };
+        }
+    };
+
+    const router = createEmailRouter({
+        getDb: () => mockDb,
+        emailService: mockEmailSvc,
+        authenticateToken: (_req, _res, next) => next()
+    });
+    const srv = await startTestServer(router, {
+        id: 5,
+        username: 'raul',
+        nombre: 'Raúl',
+        role_id: 2,
+        role: 'Gerente',
+        permissions: ['/dashboard/correo', 'view_email', 'edit_email']
+    });
+
+    try {
+        // 1. Marcar correo #101 como "alerta" con nota
+        const set1 = await requestJson(`${srv.baseUrl}/api/email/messages/101/tag`, {
+            method: 'PUT',
+            body: {
+                accountId: 'acc-flags-1',
+                folder: 'INBOX',
+                tag_key: 'alerta',
+                note: 'Revisar vencimiento urgente',
+                subject_preview: 'DTE Puma La Loma',
+                from_preview: 'Puma'
+            }
+        });
+        assert.equal(set1.status, 200);
+        assert.equal(set1.json.workflowTag.tag_key, 'alerta');
+        assert.equal(set1.json.workflowTag.note, 'Revisar vencimiento urgente');
+
+        // 2. Rechazar tag_key inválido con 400
+        const badTag = await requestJson(`${srv.baseUrl}/api/email/messages/101/tag`, {
+            method: 'PUT',
+            body: { accountId: 'acc-flags-1', folder: 'INBOX', tag_key: 'inexistente' }
+        });
+        assert.equal(badTag.status, 400);
+
+        // 3. Asignación en bloque ("en_programacion") a correos #101 y #102
+        const bulkRes = await requestJson(`${srv.baseUrl}/api/email/messages/bulk-tag`, {
+            method: 'POST',
+            body: {
+                accountId: 'acc-flags-1',
+                folder: 'INBOX',
+                uids: [101, 102],
+                tag_key: 'en_programacion',
+                note: 'Programado en Control de Pagos'
+            }
+        });
+        assert.equal(bulkRes.status, 200);
+        assert.equal(bulkRes.json.updatedCount, 2);
+
+        // 4. GET /messages y GET /messages/:uid hidratan workflowTag automáticamente
+        const listRes = await requestJson(`${srv.baseUrl}/api/email/messages?accountId=acc-flags-1&folder=INBOX`);
+        assert.equal(listRes.status, 200);
+        assert.equal(listRes.json.messages[0].workflowTag.tag_key, 'en_programacion');
+        assert.equal(listRes.json.messages[1].workflowTag.tag_key, 'en_programacion');
+
+        const detRes = await requestJson(`${srv.baseUrl}/api/email/messages/101?accountId=acc-flags-1&folder=INBOX`);
+        assert.equal(detRes.status, 200);
+        assert.equal(detRes.json.workflowTag.tag_key, 'en_programacion');
+
+        // 5. GET /tags devuelve conteos exactos por categoría
+        const tagsRes = await requestJson(`${srv.baseUrl}/api/email/tags?accountId=acc-flags-1&folder=INBOX`);
+        assert.equal(tagsRes.status, 200);
+        assert.equal(tagsRes.json.totalTagged, 2);
+        assert.equal(tagsRes.json.counts.en_programacion, 2);
+        assert.equal(tagsRes.json.counts.alerta, 0);
+
+        // 6. Quitar flag del correo #102
+        const clrRes = await requestJson(`${srv.baseUrl}/api/email/messages/102/tag`, {
+            method: 'PUT',
+            body: { accountId: 'acc-flags-1', folder: 'INBOX', tag_key: null }
+        });
+        assert.equal(clrRes.status, 200);
+        assert.equal(clrRes.json.workflowTag, null);
+
+        const tagsAfter = await requestJson(`${srv.baseUrl}/api/email/tags?accountId=acc-flags-1&folder=INBOX`);
+        assert.equal(tagsAfter.json.totalTagged, 1);
+    } finally {
+        srv.server.close();
+    }
+
+    // 7. Contratos frontend (catálogo + UI CorreoCorporativo)
+    const { EMAIL_WORKFLOW_TAGS, getEmailWorkflowTag } = await import('../../frontend/src/utils/emailWorkflowTags.js');
+    assert.equal(EMAIL_WORKFLOW_TAGS.length, 6);
+    assert.equal(getEmailWorkflowTag('alerta').label, 'En Alerta');
+    assert.equal(getEmailWorkflowTag('en_programacion').label, 'En Programación');
+
+    const root = path.resolve(__dirname, '..', '..');
+    const mailUiSrc = fs.readFileSync(path.join(root, 'frontend/src/pages/CorreoCorporativo.jsx'), 'utf8');
+    for (const token of ['EMAIL_WORKFLOW_TAGS', 'handleSetWorkflowTag', 'handleBulkTag', '/email/tags', 'en_programacion']) {
+        assert.ok(mailUiSrc.includes(token), `Falta soporte UI para ${token} en CorreoCorporativo.jsx`);
+    }
+});
