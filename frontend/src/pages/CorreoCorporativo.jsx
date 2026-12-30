@@ -26,6 +26,7 @@ import {
     extractEmailAccounts,
     formatBytes,
     formatMessageListSummary,
+    isOutlookEmailDomain,
     isOutgoingMailbox,
     MAX_USER_EMAIL_ACCOUNTS,
     resolveActiveEmailAccount,
@@ -157,6 +158,14 @@ export default function CorreoCorporativo() {
     );
     const currentAccountId = activeAccount?.id || '';
     const isConfigured = accounts.length > 0 || Boolean(config?.configured);
+    const needsMicrosoftOAuth = Boolean(
+        activeAccount
+        && activeAccount.auth_type !== 'microsoft_oauth'
+        && (
+            isOutlookEmailDomain(activeAccount.email)
+            || /(outlook\.office365\.com|smtp\.office365\.com|imap-mail\.outlook\.com)/i.test(String(activeAccount.imap_host || ''))
+        )
+    );
 
     const persistActiveAccount = useCallback((nextId) => {
         setActiveAccountId(nextId || '');
@@ -1439,6 +1448,42 @@ export default function CorreoCorporativo() {
 
             {!loadingConfig && viewMode === 'mailbox' && isConfigured && (
                 <>
+                    {needsMicrosoftOAuth && (
+                        <div
+                            className="card glass"
+                            style={{
+                                padding: '0.7rem 0.95rem',
+                                border: '1px solid rgba(251, 191, 36, 0.5)',
+                                background: 'rgba(245, 158, 11, 0.12)',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '0.6rem',
+                                fontSize: '0.8rem'
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', flex: '1 1 320px', lineHeight: 1.45 }}>
+                                <AlertCircle size={17} color="#fbbf24" style={{ flexShrink: 0, marginTop: '2px' }} />
+                                <div>
+                                    <strong>Microsoft / Outlook deshabilitó el inicio de sesión con contraseña normal (<code>Login is disabled</code>).</strong>{' '}
+                                    La cuenta <strong>{activeAccount?.email}</strong> fue guardada por IMAP/SMTP tradicional; para consultar y enviar correos, reconéctala con{' '}
+                                    <strong>Microsoft / Outlook (OAuth2)</strong> en Configuración.
+                                </div>
+                            </div>
+                            {canEditEmail && (
+                                <button
+                                    type="button"
+                                    className="btn-primary"
+                                    onClick={() => { setSettingsAddMode(false); setSettingsInitialTab('account'); setViewMode('settings'); }}
+                                    style={{ height: '34px', fontSize: '0.78rem', padding: '0 0.85rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                                >
+                                    <Settings size={14} /> Reconectar con Outlook (OAuth2)
+                                </button>
+                            )}
+                        </div>
+                    )}
+
                     <div className="card glass" style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
                         <select
                             value={activeFolder}

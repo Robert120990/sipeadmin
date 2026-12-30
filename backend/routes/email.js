@@ -167,8 +167,9 @@ const requireEmailPermission = (action = 'view') => (req, res, next) => {
 };
 
 const handleRouteError = (res, error, defaultMessage) => {
-    if (Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500) {
-        return res.status(error.statusCode).json({
+    if ((Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500) || error?.exposeToClient === true) {
+        const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 502;
+        return res.status(statusCode).json({
             message: error.message || defaultMessage,
             error: error.message || defaultMessage
         });

@@ -1232,9 +1232,12 @@ const sanitizeMailConnectionError = (error, protocol = 'IMAP', hostHint = '') =>
     const isOutlookHost = /(outlook\.office365\.com|smtp\.office365\.com|smtp-mail\.outlook\.com|imap-mail\.outlook\.com)/i.test(String(hostHint || ''));
     if (
         isOutlookHost
-        && (/5\.7\.139|basic authentication|authentication unsuccessful|eauth|535|auth|login failed|command failed/i.test(raw))
+        && (/5\.7\.139|basic authentication|authentication unsuccessful|login is disabled|logindisabled|authenticate failed|invalid login|eauth|535|auth|login failed|command failed/i.test(raw))
     ) {
-        return 'Microsoft / Outlook deshabilitó el acceso con contraseña normal por IMAP/SMTP. Usa el botón "Conectar con Microsoft / Outlook (OAuth2)" en Configuración.';
+        return 'Microsoft / Outlook deshabilitó el acceso con contraseña normal por IMAP/SMTP ("Login is disabled"). Conecta esta cuenta con Microsoft / Outlook (OAuth2) en Configuración.';
+    }
+    if (/login is disabled|logindisabled/i.test(raw)) {
+        return `El servidor ${protocol} rechazó el inicio de sesión con contraseña normal ("Login is disabled"). Usa OAuth2 o habilita el acceso IMAP/SMTP en tu proveedor.`;
     }
     if (process.env.NODE_ENV !== 'production') {
         return error?.message || `No se pudo conectar al servidor ${protocol}.`;
@@ -1255,6 +1258,18 @@ const sanitizeMailConnectionError = (error, protocol = 'IMAP', hostHint = '') =>
         return `Error de certificado TLS/SSL al conectar con ${protocol}. Verifica el cifrado SSL/TLS.`;
     }
     return `No se pudo establecer conexión con el servidor ${protocol}. Verifica host, puerto, cifrado y credenciales.`;
+};
+
+const createExposedMailError = (error, protocol = 'IMAP', hostHint = '', { preserveFailureStatus = false } = {}) => {
+    if (Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 500) {
+        return error;
+    }
+    const raw = `${error?.code || ''} ${error?.responseCode || ''} ${error?.response || ''} ${error?.message || ''}`.toLowerCase();
+    const isAuthOrConfig = /5\.7\.139|basic authentication|authentication unsuccessful|login is disabled|logindisabled|authenticate failed|invalid login|eauth|535|auth|credential|password|login failed|command failed/i.test(raw);
+    const wrapped = new Error(sanitizeMailConnectionError(error, protocol, hostHint));
+    wrapped.statusCode = (!preserveFailureStatus && isAuthOrConfig) ? 400 : 502;
+    wrapped.exposeToClient = true;
+    return wrapped;
 };
 
 function createImapClient(config, deps = {}) {
@@ -1383,6 +1398,8 @@ async function fetchMailboxes(config, deps = {}) {
             total: Number(m.status?.messages || 0),
             unseen: Number(m.status?.unseen || 0)
         }));
+    } catch (error) {
+        throw createExposedMailError(error, 'IMAP', config?.imap_host);
     } finally {
         try { await client.logout(); } catch { try { client.close?.(); } catch { /* noop */ } }
     }
@@ -1493,6 +1510,8 @@ async function fetchFolderMessagesPage(config, folder = 'INBOX', options = {}, d
             lock.release();
         }
         return { messages, total, hasMore, nextOffset, serverFiltered: useServerFilter };
+    } catch (error) {
+        throw createExposedMailError(error, 'IMAP', config?.imap_host);
     } finally {
         try { await client.logout(); } catch { try { client.close?.(); } catch { /* noop */ } }
     }
@@ -1854,6 +1873,8 @@ async function getMessageDetails(config, folder = 'INBOX', uid, deps = {}) {
             lock.release();
         }
         return parsedEmail;
+    } catch (error) {
+        throw createExposedMailError(error, 'IMAP', config?.imap_host);
     } finally {
         try { await client.logout(); } catch { try { client.close?.(); } catch { /* noop */ } }
     }
@@ -2223,6 +2244,8 @@ async function sendEmail(config, payload = {}, deps = {}) {
     let info;
     try {
         info = await transporter.sendMail(mailOptions);
+    } catch (error) {
+        throw createExposedMailError(error, 'SMTP', config?.smtp_host, { preserveFailureStatus: true });
     } finally {
         if (typeof transporter.close === 'function') {
             try { transporter.close(); } catch { /* noop */ }
@@ -2292,6 +2315,8 @@ module.exports = {
     validateMailHost,
     resolveSafeMailHostTarget,
     validatePort,
+    sanitizeMailConnectionError,
+    createExposedMailError,
     parseEmailList,
     validateAttachments,
     extractInlineDataImages,

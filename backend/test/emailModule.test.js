@@ -1645,4 +1645,15 @@ test('seguridad de correo: bloqueo de imágenes y archivos para remitentes no se
     for (const marker of ['blockUntrustedImages', 'blockUntrustedAttachments', 'trustInternalDomains', 'trustSavedContacts', 'trustedSenders', 'trustedDomains']) {
         assert.ok(settingsSrc.includes(marker), `EmailSettingsPanel.jsx debe incluir ${marker}`);
     }
+
+    // 7. Diagnóstico claro de "Login is disabled" en Outlook/Hotmail por IMAP/SMTP tradicional
+    const outlookDisabledErr = emailService.createExposedMailError(
+        new Error('Login is disabled'),
+        'IMAP',
+        'outlook.office365.com'
+    );
+    assert.equal(outlookDisabledErr.statusCode, 400);
+    assert.equal(outlookDisabledErr.exposeToClient, true);
+    assert.match(outlookDisabledErr.message, /OAuth2/i);
+    assert.ok(correoSrc.includes('needsMicrosoftOAuth'), 'CorreoCorporativo.jsx debe alertar si una cuenta Outlook está por IMAP/SMTP tradicional');
 });
