@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1798578832.438502,
-    "seen": 1798580345.5013149,
-    "ast_hash": "3a68fee7ecd0b3e258de819d968e541f",
+    "mtime": 1798580424.9238584,
+    "seen": 1798590764.5495002,
+    "ast_hash": "438f112329646de0e2232247bfa900f5",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -534,9 +534,9 @@
     "semantic_hash": "0247c08dcb575d8cf94859c79a8a3e3e"
   },
   "frontend/src/config/navigation.js": {
-    "mtime": 1798578400.1044927,
-    "seen": 1798578443.2200017,
-    "ast_hash": "7336054984a07bb688e2b85ef34c0a80",
+    "mtime": 1798590734.096408,
+    "seen": 1798590764.5495002,
+    "ast_hash": "8bf244fe94f4861fa69abe7a9d22f4f9",
     "semantic_hash": ""
   },
   "frontend/src/context/NotificationContext.jsx": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/DashboardLayout.jsx": {
-    "mtime": 1798578400.109131,
-    "seen": 1798578443.2214177,
-    "ast_hash": "ffb7466807d6901060ab9f938e6dbd1d",
+    "mtime": 1798590733.8055549,
+    "seen": 1798590764.5495002,
+    "ast_hash": "7b83e878a505ebb0200e2386dea77107",
     "semantic_hash": ""
   },
   "frontend/src/pages/DiferenciasCombustible.jsx": {
