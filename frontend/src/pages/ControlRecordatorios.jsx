@@ -544,7 +544,7 @@ export default function ControlRecordatorios() {
         fields.forEach(f => formDirtyRef.current.add(f));
     }, []);
 
-    const applyFormOcrAnalysis = useCallback((an, { force = false } = {}) => {
+    const applyFormOcrAnalysis = useCallback((an, { force = false, allowOcrOverwrite = false } = {}) => {
         if (!an) return { filledFields: [], skippedFields: [] };
         const cur = formDataRef.current || {};
         const filledFields = [];
@@ -554,7 +554,7 @@ export default function ControlRecordatorios() {
         const canFill = (field, isEmpty, allowDefaultOverwrite = false) => {
             if (force) return true;
             if (formDirtyRef.current.has(field)) return false;
-            if (formOcrAppliedRef.current.has(field)) return false;
+            if (formOcrAppliedRef.current.has(field)) return Boolean(allowOcrOverwrite);
             if (isEmpty) return true;
             return allowDefaultOverwrite;
         };
@@ -671,17 +671,22 @@ export default function ControlRecordatorios() {
         setFormOcrMeta(prev => {
             const curMeta = prev || {};
             const pickMeta = (key, nextVal, fieldWasFilled) => {
-                if (force) return nextVal;
+                if (force || allowOcrOverwrite) return nextVal;
                 const hasPrior = curMeta[key] !== null && curMeta[key] !== undefined && String(curMeta[key]).trim() !== '';
                 if (fieldWasFilled || !hasPrior) return nextVal;
                 return curMeta[key];
             };
+            const isUnpaidDte = Boolean(an.es_factura_dte && !an.es_nota_credito);
+            const metaMetodo = isUnpaidDte ? null : (an.metodo_pago || null);
+            const metaCuentaId = isUnpaidDte ? null : (an.cuenta_bancaria_id || null);
+            const metaCuentaLabel = isUnpaidDte ? null : resolvedCuentaLabel;
+            const metaTarjeta = isUnpaidDte ? null : (an.tarjeta_ref || null);
             return {
                 tipo_operacion: curMeta.tipo_operacion && !force ? curMeta.tipo_operacion : 'CXP',
-                metodo_pago: pickMeta('metodo_pago', an.metodo_pago || null, filledForma),
-                cuenta_bancaria_id: pickMeta('cuenta_bancaria_id', an.cuenta_bancaria_id || null, filledForma),
-                cuenta_label: pickMeta('cuenta_label', resolvedCuentaLabel, filledForma),
-                tarjeta_ref: pickMeta('tarjeta_ref', an.tarjeta_ref || null, filledForma),
+                metodo_pago: pickMeta('metodo_pago', metaMetodo, filledForma),
+                cuenta_bancaria_id: pickMeta('cuenta_bancaria_id', metaCuentaId, filledForma),
+                cuenta_label: pickMeta('cuenta_label', metaCuentaLabel, filledForma),
+                tarjeta_ref: pickMeta('tarjeta_ref', metaTarjeta, filledForma),
                 beneficiario: pickMeta('beneficiario', an.beneficiario || null, filledDesc),
                 referencia_doc: pickMeta('referencia_doc', an.referencia_doc || null, filledForma || filledDesc),
                 notas: pickMeta('notas', resolvedNotas, filledDesc || filledAny)
@@ -694,7 +699,7 @@ export default function ControlRecordatorios() {
         return { filledFields, skippedFields };
     }, [cuentasBancarias, ubicaciones]);
 
-    const runFormReceiptOcr = useCallback(async ({ dataUrl, nombreOriginal = '', tempId = null }) => {
+    const runFormReceiptOcr = useCallback(async ({ dataUrl, nombreOriginal = '', tempId = null, manual = false }) => {
         if (!dataUrl) return;
         setFormAnalyzingOcr(true);
         try {
@@ -718,7 +723,7 @@ export default function ControlRecordatorios() {
                             : item
                     )));
                 }
-                const { filledFields, skippedFields } = applyFormOcrAnalysis(an);
+                const { filledFields, skippedFields } = applyFormOcrAnalysis(an, { allowOcrOverwrite: manual });
                 if (Array.isArray(an.posibles_duplicados) && an.posibles_duplicados.length > 0) {
                     addToast(`⚠️ Posible duplicado detectado (${an.posibles_duplicados[0].descripcion || an.dte_corto || 'mismo documento'}). Revisa el aviso antes de guardar.`, 'warning');
                 } else if (filledFields.length > 0) {
@@ -824,6 +829,8 @@ export default function ControlRecordatorios() {
         const trimmed = String(rawValue || '').trim();
         if (!trimmed) return '';
         if (trimmed.startsWith('[')) return trimmed.slice(0, 50);
+        // Preservar referencias DTE / RAS / PUM / SAL intactas (nunca reescribirlas como preset bancario)
+        if (/^(?:DTE[#:\-\s0-9]|(?:RAS|PUM|SAL)-)/i.test(trimmed)) return trimmed.slice(0, 50);
 
         // If the user typed shorthand like "bac de andelsa" or "bac andelsa", resolve to the exact preset account automatically
         const norm = normalizeText(trimmed);
@@ -2355,8 +2362,8 @@ export default function ControlRecordatorios() {
                                             {(formLastOcr.observacion_sugerida || formLastOcr.referencia_doc) && (
                                                 <span>Ref: <strong>{formLastOcr.observacion_sugerida || formLastOcr.referencia_doc}</strong></span>
                                             )}
-                                            {formLastOcr.ubicacion_sugerida && (
-                                                <span>Estación: <strong style={{ color: '#7dd3fc' }}>{formLastOcr.ubicacion_sugerida}</strong></span>
+                                            {(selectedFormUbicacionName || formLastOcr.ubicacion_sugerida) && (
+                                                <span>Estación: <strong style={{ color: '#7dd3fc' }}>{selectedFormUbicacionName || formLastOcr.ubicacion_sugerida}</strong></span>
                                             )}
                                         </div>
 
@@ -2547,7 +2554,7 @@ export default function ControlRecordatorios() {
                                                 <button
                                                     type="button"
                                                     disabled={formAnalyzingOcr}
-                                                    onClick={() => runFormReceiptOcr({ dataUrl: r.data_url, nombreOriginal: r.nombre_original, tempId: r.tempId })}
+                                                    onClick={() => runFormReceiptOcr({ dataUrl: r.data_url, nombreOriginal: r.nombre_original, tempId: r.tempId, manual: true })}
                                                     style={{ background: 'rgba(99, 102, 241, 0.2)', border: '1px solid rgba(99, 102, 241, 0.45)', color: '#c7d2fe', borderRadius: '5px', cursor: 'pointer', padding: '0.15rem 0.32rem', fontSize: '0.63rem', display: 'inline-flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}
                                                     title="Leer este comprobante con IA"
                                                 >
@@ -2555,7 +2562,15 @@ export default function ControlRecordatorios() {
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={() => setPendingFormReceipts(prev => prev.filter(x => x.tempId !== r.tempId))}
+                                                    onClick={() => setPendingFormReceipts(prev => {
+                                                        const next = prev.filter(x => x.tempId !== r.tempId);
+                                                        if (next.length === 0) {
+                                                            setFormLastOcr(null);
+                                                            setFormOcrMeta(null);
+                                                            formOcrAppliedRef.current.clear();
+                                                        }
+                                                        return next;
+                                                    })}
                                                     style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: '0.1rem', flexShrink: 0 }}
                                                     title="Quitar"
                                                 >
@@ -2846,7 +2861,10 @@ export default function ControlRecordatorios() {
                                     checked={formData.pagado}
                                     onChange={e => {
                                         const chk = e.target.checked;
-                                        setFormData({ ...formData, pagado: chk, fecPago: chk ? todayStr() : '', formaPago2: chk ? (formData.formaPago2 || formData.forma_pago) : '' });
+                                        const defaultPaidDate = formLastOcr && !formLastOcr.es_factura_dte && formLastOcr.fecha_pago
+                                            ? formLastOcr.fecha_pago
+                                            : todayStr();
+                                        setFormData({ ...formData, pagado: chk, fecPago: chk ? defaultPaidDate : '', formaPago2: chk ? (formData.formaPago2 || formData.forma_pago) : '' });
                                     }}
                                     style={{ width: '16px', height: '16px' }}
                                 />

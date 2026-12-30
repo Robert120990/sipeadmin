@@ -624,6 +624,110 @@ describe('Control de Pagos Avanzado: Abonos Parciales, Sugerencias Inteligentes 
             assert.equal(dups[0].id_recordatorio, 14820);
         });
 
+        it('debe mitigar casos borde reales: emisor en otra ciudad, fecha_vencimiento duplicada de emisión, Saldo a Favor NC y duplicados legacy vs correlativos cortos', async () => {
+            // 1. DTE facturado a ANDELSA por proveedor ubicado en Lourdes -> NO debe confundir dirección del emisor con ESTACION DESVIO
+            const rawAndelsa = {
+                es_factura_dte: true,
+                tipo_documento: 'Comprobante de Crédito Fiscal',
+                emisor_nombre: 'INFILE, SOCIEDAD ANONIMA DE CAPITAL VARIABLE',
+                receptor_nombre: 'ANDELSA, S.A. DE C.V.',
+                receptor_nit: '0614-070513-102-1',
+                banco_origen: 'Banco Agrícola',
+                cuenta_origen: '005030484213',
+                fecha_emision: '2026-12-28',
+                numero_control_dte: 'DTE-03-M001P001-000000000004106',
+                concepto: 'COMPROBANTE DE CREDITO FISCAL'
+            };
+            const resAndelsa = enrichDteAnalysis({
+                rawAnalysis: rawAndelsa,
+                baseMatched: matchExtractedReceiptToCatalog(rawAndelsa, [
+                    { raw_id: 99, banco_nombre: 'AGRICOLA', nombre: 'ANDELSA AGRICOLA', numero: '005030484213', empresa_nombre: 'ANDELSA' }
+                ], {}),
+                pdfHints: { textSample: 'EMISOR UBICADO EN LOURDES COLON KM 22.5 ... RECEPTOR ANDELSA' },
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resAndelsa.id_ubicacion_sugerida, 10, 'ANDELSA no debe ser secuestrado por la ciudad del emisor (Lourdes)');
+            assert.equal(resAndelsa.descripcion_sugerida, 'INFILE', 'Debe limpiar sufijo legal sin truncar ni usar texto genérico CCF');
+            assert.equal(resAndelsa.cuenta_bancaria_id, null, 'DTE impago no debe arrastrar cuenta bancaria del pie del PDF');
+
+            // 2. DTE Puma donde Gemini copió fecha_emision en fecha_vencimiento -> debe aplicar regla +5d
+            const rawSameDay = {
+                es_factura_dte: true,
+                emisor_nombre: 'PUMA EL SALVADOR, S.A. DE C.V.',
+                receptor_nombre: 'INVERSIONES LIL, S.A. DE C.V.',
+                estacion_entrega: 'PUMA LA LOMA',
+                fecha_emision: '2026-12-30',
+                fecha_vencimiento: '2026-12-30',
+                numero_control_dte: 'DTE-03-M001P001-000000000074520',
+                referencia_interna: 'RAS-R7218230',
+                productos_resumen: 'Diesel'
+            };
+            const resSameDay = enrichDteAnalysis({
+                rawAnalysis: rawSameDay,
+                baseMatched: matchExtractedReceiptToCatalog(rawSameDay, [], {}),
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resSameDay.fecha_vencimiento, '2027-01-04');
+            assert.equal(resSameDay.vencimiento_fuente, 'regla_puma_5d');
+
+            // 3. Saldo a Favor / Otros ajustes a clientes (nombre de archivo indica CDS = Costa del Sol) -> fuerza metodo_pago NOTA_CREDITO
+            const rawSaldo = {
+                es_factura_dte: true,
+                tipo_documento: 'Factura / DTE',
+                metodo_pago: 'TRANSFERENCIA',
+                emisor_nombre: 'PUMA EL SALVADOR, S.A. DE C.V.',
+                receptor_nombre: 'CORINA MARGARITA MENDEZ DE SOSA',
+                receptor_nit: '0614-250667-002-8',
+                fecha_emision: '2026-12-24',
+                referencia_interna: 'SAL-755343',
+                productos_resumen: 'Otros ajustes a clientes'
+            };
+            const resSaldo = enrichDteAnalysis({
+                rawAnalysis: rawSaldo,
+                baseMatched: matchExtractedReceiptToCatalog(rawSaldo, [], {}),
+                nombreOriginal: 'SALDO A FAVOR DICIEMBRE 2026 - 3409084 - CDS.pdf',
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resSaldo.es_nota_credito, true);
+            assert.equal(resSaldo.metodo_pago, 'NOTA_CREDITO');
+            assert.equal(resSaldo.cuenta_bancaria_id, null);
+            assert.equal(resSaldo.fecha_pago, '2026-12-24');
+            assert.equal(resSaldo.id_ubicacion_sugerida, 8, 'Debe detectar ENERGY GAS COSTA DEL SOL por pista CDS en nombre del archivo');
+            assert.equal(resSaldo.ubicacion_ambigua, false);
+            assert.equal(resSaldo.referencia_interna, 'SAL-755343');
+
+            // 4. Duplicados: detectar formato legacy de 31 chars (DTE-03-...0000056) y evitar falso positivo en correlativo corto DTE#161 de distinto proveedor/monto
+            const mockExtDbEdge = {
+                query: async (sql) => {
+                    if (sql.includes('LIKE')) {
+                        return [[
+                            { id_recordatorio: 14498, descripcion: 'GESTION DE IMPORTACION', ubicacion: 'ANDELSA', iniciar: '2026-12-30', monto: 188.59, forma_pago: 'DTE-03-M001P001-000000000000056', estado: 'P' },
+                            { id_recordatorio: 14480, descripcion: 'GORRAS -OSCAR ORTIZ', ubicacion: 'ESTACION MIRAFLORES', iniciar: '2026-12-29', monto: 83.90, forma_pago: 'DTE#161', estado: 'P' }
+                        ]];
+                    }
+                    return [[]];
+                }
+            };
+            const legacyDup = await findPossibleDuplicateRecordatorios(mockExtDbEdge, {
+                dteCorto: 'DTE#56',
+                dteControlCompleto: 'DTE-03-M001P001-000000000000056',
+                descripcion: 'GESTION DE IMPORTACION',
+                monto: 188.59
+            });
+            assert.equal(legacyDup.length, 1);
+            assert.equal(legacyDup[0].id_recordatorio, 14498);
+
+            const noFalsePos = await findPossibleDuplicateRecordatorios(mockExtDbEdge, {
+                dteCorto: 'DTE#161',
+                descripcion: 'MANTENIMIENTO DE AIRES',
+                monto: 268.80
+            });
+            assert.equal(noFalsePos.length, 0, 'DTE#161 de distinto proveedor y monto no debe marcar falso duplicado');
+        });
+
         it('debe reflejar en ControlRecordatorios.jsx los campos y alertas de ADM-0045', () => {
             const uiSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'pages', 'ControlRecordatorios.jsx'), 'utf8');
             for (const token of [

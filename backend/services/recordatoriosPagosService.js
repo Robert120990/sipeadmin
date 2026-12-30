@@ -1536,7 +1536,9 @@ async function findPortalPedidoForDte(db, { referenciaInterna = null, numeroOrde
  */
 async function findPossibleDuplicateRecordatorios(externalDb, {
     dteCorto = null,
+    dteControlCompleto = null,
     referenciaInterna = null,
+    descripcion = null,
     monto = null,
     idUbicacion = null,
     fechaReferencia = null
@@ -1554,10 +1556,25 @@ async function findPossibleDuplicateRecordatorios(externalDb, {
         if (!text) return false;
         if (dteShort && hasExactToken(text, dteShort)) return true;
         if (dteNum) {
+            const parsedInRow = extractCompactDteRef(text);
+            if (parsedInRow && String(parsedInRow.correlativo) === String(dteNum)) return true;
             const re = new RegExp(`(?:DTE\\s*[#:\\-]?\\s*|[^A-Z0-9]|^)${escapeRe(dteNum)}(?:$|[^A-Z0-9])`, 'i');
             return re.test(String(text));
         }
         return false;
+    };
+    const isAmountCompatible = (rowMonto, targetMonto) => {
+        const rm = Number(rowMonto || 0);
+        const tm = Number(targetMonto || 0);
+        if (!(tm > 0) || !(rm > 0)) return true;
+        return Math.abs(rm - tm) <= Math.max(0.5, tm * 0.02);
+    };
+    const hasDescriptionOverlap = (rowDesc, targetDesc) => {
+        const kwA = extractDescriptionKeywords(rowDesc || '');
+        const kwB = extractDescriptionKeywords(targetDesc || '');
+        if (kwA.length === 0 || kwB.length === 0) return false;
+        const setB = new Set(kwB);
+        return kwA.some((k) => setB.has(k));
     };
 
     const addCandidate = (row, motivo) => {
@@ -1592,13 +1609,24 @@ async function findPossibleDuplicateRecordatorios(externalDb, {
                  WHERE r.activo = 1
                    AND (UPPER(r.forma_pago) LIKE UPPER(?) OR UPPER(r.forma_pago) LIKE UPPER(?))
                  ORDER BY r.id DESC
-                 LIMIT 8`,
+                 LIMIT 12`,
                 [`%${dteCorto}%`, dteNum ? `%DTE%${dteNum}%` : `%${dteCorto}%`]
             );
+            const isSmallCorrelative = dteNum.length > 0 && dteNum.length <= 4;
             for (const row of (rows || [])) {
-                if (hasDteTokenMatch(row.forma_pago, dteCorto, dteNum)) {
-                    addCandidate(row, `Mismo ${dteCorto}`);
+                if (!hasDteTokenMatch(row.forma_pago, dteCorto, dteNum)) continue;
+                // Para correlativos pequeños (<=4 dígitos, ej. DTE#161 o DTE#56 compartidos por varios proveedores),
+                // exigir coincidencia de control completo, monto cercano o palabras clave de descripción para 0 falsos positivos.
+                if (isSmallCorrelative) {
+                    const exactFullCtrl = Boolean(
+                        dteControlCompleto
+                        && String(row.forma_pago || '').toUpperCase().includes(String(dteControlCompleto).toUpperCase())
+                    );
+                    if (!exactFullCtrl && !isAmountCompatible(row.monto, monto) && !hasDescriptionOverlap(row.descripcion, descripcion)) {
+                        continue;
+                    }
                 }
+                addCandidate(row, `Mismo ${dteCorto}`);
             }
         }
 
@@ -1707,7 +1735,7 @@ async function analyzePaymentReceiptWithAI({
         '  "monto_usd": 0.00,',
         '  "fecha": "YYYY-MM-DD (en comprobantes bancarios la fecha del pago; en facturas la fecha de emisión)",',
         '  "fecha_emision": "YYYY-MM-DD (si es factura/DTE, fecha de emisión/generación)",',
-        '  "fecha_vencimiento": "YYYY-MM-DD (si es factura/DTE, fecha de vencimiento/pago límite; vacío si no aparece explícita)",',
+        '  "fecha_vencimiento": "YYYY-MM-DD (SOLO si aparece explícitamente impresa una fecha de vencimiento/Due Date; si NO aparece impresa, déjala vacía y NO copies fecha_emision)",',
         '  "plazo_dias": null,',
         '  "emisor_nombre": "Empresa o persona que EMITE la factura/DTE o recibe el pago",',
         '  "receptor_nombre": "Nombre del contribuyente RECEPTOR/CLIENTE al que se facturó (vacío si no aplica)",',
@@ -1831,6 +1859,7 @@ async function analyzePaymentReceiptWithAI({
         rawAnalysis: parsedObj,
         baseMatched,
         pdfHints,
+        nombreOriginal,
         ubicaciones: ubicacionesList,
         portalPedidoMatch,
         catalogoConceptos,
@@ -1841,7 +1870,9 @@ async function analyzePaymentReceiptWithAI({
     const posiblesDuplicados = (prelim.es_factura_dte && externalDb)
         ? await findPossibleDuplicateRecordatorios(externalDb, {
             dteCorto: prelim.dte_corto || extractCompactDteRef(prelim.referencia_doc || '')?.shortRef || null,
+            dteControlCompleto: prelim.numero_control_dte || null,
             referenciaInterna: prelim.referencia_interna,
+            descripcion: prelim.descripcion_sugerida || prelim.emisor_nombre || null,
             monto: prelim.monto,
             idUbicacion: prelim.id_ubicacion_sugerida,
             fechaReferencia: prelim.fecha_vencimiento || prelim.fecha_emision

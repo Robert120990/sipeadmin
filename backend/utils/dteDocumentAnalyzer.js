@@ -24,7 +24,7 @@ const PUMA_SUPPLIER_RE = /\b(PUMA\s+EL\s+SALVADOR|PUMA\s+ENERGY|PUMA\s+S\.?\s*A)
 // Indicadores de combustible / pedido / flete vs franquicia / nota de crédito
 const FUEL_PRODUCT_RE = /\b(DIESEL|GASOLINA|SUPER|REGULAR|ION\s*DIESEL|COMBUSTIBLE|GALON(?:ES)?|PIPA|CISTERNA|FLETE\s+DE?\s*COMBUSTIBLE|TRANSPORTE\s+DE\s+COMBUSTIBLE|CARGA\s+DE\s+COMBUSTIBLE)\b/i;
 const FRANCHISE_RE = /\b(FRANQUICIA|REGALIA(?:S)?|ROYALTY|ROYALTIES|CANON\s+DE\s+MARCA|DERECHO\s+DE\s+MARCA|FEE\s+MENSUAL|ARRENDAMIENTO\s+DE\s+ESTACION|USO\s+DE\s+MARCA|RENTA\s+DE\s+ESTACION)\b/i;
-const CREDIT_NOTE_RE = /\b(NOTA\s+DE\s+CREDITO|SALDO\s+A\s+FAVOR|DESCUENTO\s+COMERCIAL|AJUSTE\s+A\s+CLIENTES|DTE-05-)\b/i;
+const CREDIT_NOTE_RE = /\b(NOTA\s+DE\s+CREDITO|SALDO\s+A\s+FAVOR|DESCUENTO\s+COMERCIAL|AJUSTES?\s+A\s+CLIENTES|OTROS\s+AJUSTES|CREDIT\s+MEMO|DTE-05-)\b/i;
 
 // Catálogo maestro de reglas para resolver la estación/ubicación en web_rc_ubicaciones
 const STATION_RESOLUTION_RULES = [
@@ -226,10 +226,13 @@ function isOwnTaxpayerName(raw = '') {
 function cleanCompanyLegalSuffix(raw = '') {
     return String(raw || '')
         .replace(/,?\s*SOCIEDAD\s+ANONIMA\s+DE\s+CAPITAL\s+VARIABLE\.?/gi, '')
-        .replace(/,?\s*SOCIEDAD\s+ANONIMA\.?/gi, '')
+        .replace(/,?\s*SOCIEDAD\s+ANONIMA(?:\s+DE\s+CA[A-Z]*)?\.?/gi, '')
+        .replace(/,?\s*S\.?\s*EN\s*C\.?\s*(?:DE\s*C\.?\s*V\.?)?/gi, '')
         .replace(/,?\s*S\.?\s*A\.?\s*DE\s*C\.?\s*V\.?/gi, '')
+        .replace(/,?\s*DE\s*R\.?\s*L\.?(?:\s*DE\s*C\.?\s*V\.?)?/gi, '')
+        .replace(/,?\s*LTDA\.?\s*(?:DE\s*C\.?\s*V\.?)?/gi, '')
         .replace(/,?\s*S\.?\s*A\.?\b/gi, '')
-        .replace(/,?\s*LTDA\.?\s*DE\s*C\.?\s*V\.?/gi, '')
+        .replace(/,?\s*DE\s*C\.?\s*V\.?\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim()
         .replace(/[,-]+$/, '')
@@ -270,12 +273,12 @@ function extractCompactDteRef(raw = '') {
 }
 
 /**
- * Extrae el código de factura interna de Puma Energy (RAS-R7218230, PUM-C70006429, etc.).
+ * Extrae el código de factura/crédito interno de Puma Energy (RAS-R7218230, PUM-C70006429, SAL-755343, etc.).
  */
 function extractPumaInternalRef(raw = '') {
     const text = String(raw || '').trim();
     if (!text) return null;
-    const m = text.match(/\b((?:RAS|PUM)-[A-Z0-9]{4,18})\b/i);
+    const m = text.match(/\b((?:RAS|PUM|SAL)-[A-Z0-9]{4,18})\b/i);
     return m ? m[1].toUpperCase() : null;
 }
 
@@ -313,7 +316,7 @@ function extractPdfTextHints(buffer, nombreOriginal = '') {
     const latin = buffer.toString('latin1');
 
     // Extraer fragmentos ASCII legibles en el PDF sin comprimir (metadatos / objetos planos)
-    const rawMatches = latin.match(/(?:DTE-\d{2}-[A-Z0-9]{4,12}-\d{6,15}|(?:RAS|PUM)-[A-Z0-9]{4,18}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/gi) || [];
+    const rawMatches = latin.match(/(?:DTE-\d{2}-[A-Z0-9]{4,12}-\d{6,15}|(?:RAS|PUM|SAL)-[A-Z0-9]{4,18}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/gi) || [];
     if (rawMatches.length > 0) collected.push(rawMatches.join(' '));
 
     // Descomprimir streams FlateDecode de forma acotada para leer texto real del DTE
@@ -407,8 +410,10 @@ function extractPdfTextHints(buffer, nombreOriginal = '') {
 /**
  * Resuelve el registro exacto de web_rc_ubicaciones a partir de:
  * 1) Coincidencia en portal_pedidos (máxima precisión para Puma/Shell)
- * 2) Estación / Ship-To / Dirección de entrega / Texto del DTE
- * 3) NIT / NRC / Razón social del contribuyente receptor (con alternativas si es ambiguo)
+ * 2) Identidad del contribuyente receptor (evitando que direcciones del emisor secuestren otra empresa)
+ *    - Si el contribuyente opera 1 sola empresa/estación (ej. ANDELSA), se asigna de forma unívoca
+ *    - Si opera varias estaciones (ej. Inversiones Lil, Corina Mendez de Sosa), se busca Ship-To/dirección/concepto/PDF/archivo SOLO dentro de sus estaciones
+ * 3) Estación / Ship-To / Dirección / Concepto / PDF / nombre de archivo (cuando no se identificó contribuyente)
  */
 function resolveUbicacionFromDte({
     ubicaciones = [],
@@ -421,6 +426,7 @@ function resolveUbicacionFromDte({
     concepto = '',
     observaciones = '',
     pdfTextSample = '',
+    nombreOriginal = '',
     pdfNits = [],
     pdfNrcs = []
 } = {}) {
@@ -434,6 +440,28 @@ function resolveUbicacionFromDte({
             return rule ? rule.matchUbicacion(descNorm) : descNorm.includes(keyNorm);
         });
         return match ? { id: Number(match.id), descripcion: String(match.descripcion) } : null;
+    };
+
+    const searchRulesInBlobs = (blobs, allowedKeys = null) => {
+        const allowedSet = Array.isArray(allowedKeys) && allowedKeys.length > 0
+            ? new Set(allowedKeys.map((k) => normalizeText(k)))
+            : null;
+        const candidateRules = allowedSet
+            ? STATION_RESOLUTION_RULES.filter((r) => allowedSet.has(normalizeText(r.ubicacionKey)))
+            : STATION_RESOLUTION_RULES;
+
+        for (const blob of blobs) {
+            if (!blob.text) continue;
+            for (const rule of candidateRules) {
+                if (rule.directPatterns.some((re) => re.test(blob.text))) {
+                    const matched = findUbic(rule.ubicacionKey);
+                    if (matched) {
+                        return { matched, label: blob.label };
+                    }
+                }
+            }
+        }
+        return null;
     };
 
     // 1. Prioridad máxima: coincidencia exacta en portal_pedidos
@@ -457,56 +485,122 @@ function resolveUbicacionFromDte({
         }
     }
 
-    // 2. Estación / dirección de entrega / Ship-To / concepto / texto PDF
-    const directSearchBlobs = [
-        { label: 'estación/entrega en DTE', text: normalizeText(`${estacionEntrega} ${receptorDireccion}`) },
+    const explicitDeliveryBlobs = [
+        { label: 'estación/entrega en DTE', text: normalizeText(`${estacionEntrega} ${receptorDireccion}`) }
+    ].filter((b) => Boolean(b.text));
+
+    const allSearchBlobs = [
+        ...explicitDeliveryBlobs,
         { label: 'detalle/concepto del DTE', text: normalizeText(`${concepto} ${observaciones}`) },
+        { label: 'nombre del archivo', text: normalizeText(nombreOriginal) },
         { label: 'texto del PDF', text: normalizeText(pdfTextSample) }
     ].filter((b) => Boolean(b.text));
 
-    for (const blob of directSearchBlobs) {
-        for (const rule of STATION_RESOLUTION_RULES) {
-            if (rule.directPatterns.some((re) => re.test(blob.text))) {
-                const matched = findUbic(rule.ubicacionKey);
-                if (matched) {
-                    return {
-                        id_ubicacion: matched.id,
-                        ubicacion: matched.descripcion,
-                        reason: `Detectado por ${blob.label} (${matched.descripcion})`,
-                        ambiguous: false,
-                        alternatives: []
-                    };
-                }
-            }
+    // 2. Identificar contribuyente receptor (priorizando datos explícitos del receptor sobre NITs/NRCs crudos del PDF)
+    const cleanRecName = normalizeText(receptorNombre);
+    const recNit = digitsOnly(receptorNit);
+    const recNrc = digitsOnly(receptorNrc);
+
+    const findTaxpayer = (nitsSet, nrcsSet, nameStr) => {
+        for (const tp of TAXPAYER_FALLBACK_RULES) {
+            const hitNit = tp.nits.some((n) => nitsSet.has(n));
+            const hitNrc = tp.nrcs.some((n) => nrcsSet.has(n));
+            const hitName = Boolean(nameStr && tp.nameRe.test(nameStr));
+            if (hitNit || hitNrc || hitName) return tp;
         }
+        return null;
+    };
+
+    let matchedTaxpayer = findTaxpayer(
+        new Set(recNit ? [recNit] : []),
+        new Set(recNrc ? [recNrc] : []),
+        cleanRecName
+    );
+    if (!matchedTaxpayer) {
+        matchedTaxpayer = findTaxpayer(
+            new Set((Array.isArray(pdfNits) ? pdfNits.map(digitsOnly) : []).filter(Boolean)),
+            new Set((Array.isArray(pdfNrcs) ? pdfNrcs.map(digitsOnly) : []).filter(Boolean)),
+            ''
+        );
     }
 
-    // 3. Fallback por NIT / NRC / Razón social del contribuyente receptor
-    const cleanRecName = normalizeText(receptorNombre);
-    const allNits = new Set([digitsOnly(receptorNit), ...(Array.isArray(pdfNits) ? pdfNits.map(digitsOnly) : [])].filter(Boolean));
-    const allNrcs = new Set([digitsOnly(receptorNrc), ...(Array.isArray(pdfNrcs) ? pdfNrcs.map(digitsOnly) : [])].filter(Boolean));
-
-    for (const tp of TAXPAYER_FALLBACK_RULES) {
-        const hitNit = tp.nits.some((n) => allNits.has(n));
-        const hitNrc = tp.nrcs.some((n) => allNrcs.has(n));
-        const hitName = Boolean(cleanRecName && tp.nameRe.test(cleanRecName));
-        if (hitNit || hitNrc || hitName) {
-            const primary = findUbic(tp.primaryUbicacion);
-            const alternatives = tp.alternatives
-                .map(findUbic)
-                .filter(Boolean);
+    if (matchedTaxpayer) {
+        // Si el contribuyente tiene una sola empresa/ubicación (ej. ANDELSA, Corina Sosa de Hernandez),
+        // solo permitir override si estacionEntrega explícita nombra otra estación (nunca por dirección del emisor en pdfTextSample).
+        if (!matchedTaxpayer.ambiguous) {
+            const explicitOnly = searchRulesInBlobs(
+                [{ label: 'estación/entrega en DTE', text: normalizeText(estacionEntrega) }].filter((b) => Boolean(b.text))
+            );
+            if (explicitOnly) {
+                return {
+                    id_ubicacion: explicitOnly.matched.id,
+                    ubicacion: explicitOnly.matched.descripcion,
+                    reason: `Detectado por ${explicitOnly.label} (${explicitOnly.matched.descripcion})`,
+                    ambiguous: false,
+                    alternatives: []
+                };
+            }
+            const primary = findUbic(matchedTaxpayer.primaryUbicacion);
             if (primary) {
                 return {
                     id_ubicacion: primary.id,
                     ubicacion: primary.descripcion,
-                    reason: tp.ambiguous
-                        ? `Contribuyente ${tp.label} (opera varias estaciones; verifica si corresponde a ${primary.descripcion})`
-                        : `Detectado por contribuyente ${tp.label}`,
-                    ambiguous: Boolean(tp.ambiguous && alternatives.length > 1),
-                    alternatives: tp.ambiguous ? alternatives : []
+                    reason: `Detectado por contribuyente ${matchedTaxpayer.label}`,
+                    ambiguous: false,
+                    alternatives: []
+                };
+            }
+        } else {
+            // Contribuyente con varias estaciones: desambiguar buscando SOLO entre sus estaciones propias
+            const scopedHit = searchRulesInBlobs(allSearchBlobs, matchedTaxpayer.alternatives);
+            if (scopedHit) {
+                return {
+                    id_ubicacion: scopedHit.matched.id,
+                    ubicacion: scopedHit.matched.descripcion,
+                    reason: `Detectado por ${scopedHit.label} (${scopedHit.matched.descripcion} · ${matchedTaxpayer.label})`,
+                    ambiguous: false,
+                    alternatives: []
+                };
+            }
+
+            // Si estacionEntrega explícita menciona una estación específica no listada en el fallback, respetarla
+            const explicitDeliveryHit = searchRulesInBlobs(
+                [{ label: 'estación/entrega en DTE', text: normalizeText(estacionEntrega) }].filter((b) => Boolean(b.text))
+            );
+            if (explicitDeliveryHit) {
+                return {
+                    id_ubicacion: explicitDeliveryHit.matched.id,
+                    ubicacion: explicitDeliveryHit.matched.descripcion,
+                    reason: `Detectado por ${explicitDeliveryHit.label} (${explicitDeliveryHit.matched.descripcion})`,
+                    ambiguous: false,
+                    alternatives: []
+                };
+            }
+
+            const primary = findUbic(matchedTaxpayer.primaryUbicacion);
+            const alternatives = matchedTaxpayer.alternatives.map(findUbic).filter(Boolean);
+            if (primary) {
+                return {
+                    id_ubicacion: primary.id,
+                    ubicacion: primary.descripcion,
+                    reason: `Contribuyente ${matchedTaxpayer.label} (opera varias estaciones; verifica si corresponde a ${primary.descripcion})`,
+                    ambiguous: alternatives.length > 1,
+                    alternatives
                 };
             }
         }
+    }
+
+    // 3. Sin contribuyente identificado: buscar en todos los blobs disponibles
+    const openHit = searchRulesInBlobs(allSearchBlobs);
+    if (openHit) {
+        return {
+            id_ubicacion: openHit.matched.id,
+            ubicacion: openHit.matched.descripcion,
+            reason: `Detectado por ${openHit.label} (${openHit.matched.descripcion})`,
+            ambiguous: false,
+            alternatives: []
+        };
     }
 
     return {
@@ -526,6 +620,7 @@ function enrichDteAnalysis({
     rawAnalysis = {},
     baseMatched = {},
     pdfHints = null,
+    nombreOriginal = '',
     ubicaciones = [],
     portalPedidoMatch = null,
     catalogoConceptos = [],
@@ -551,20 +646,21 @@ function enrichDteAnalysis({
     const numeroOrden = cleanStr(rawAnalysis.numero_orden || portalPedidoMatch?.numero_orden, 40);
     const tipoDteCodigo = cleanStr(rawAnalysis.tipo_dte_codigo, 10);
 
-    // Extraer y consolidar Número de Control DTE + Referencia interna (RAS/PUM)
+    // Extraer y consolidar Número de Control DTE + Referencia interna (RAS/PUM/SAL)
     const refSources = [
         rawAnalysis.numero_control_dte,
         rawAnalysis.referencia,
         rawAnalysis.numero_documento,
         baseMatched.referencia_doc,
         pdfHints?.dteControl,
-        pdfHints?.dteShort
+        pdfHints?.dteShort,
+        nombreOriginal
     ].filter(Boolean).join(' ');
 
     const dteParsed = extractCompactDteRef(refSources);
     const dteControlCompleto = dteParsed?.fullControl || pdfHints?.dteControl || cleanStr(rawAnalysis.numero_control_dte, 60) || null;
     const dteCorto = dteParsed?.shortRef || pdfHints?.dteShort || null;
-    const codigoGeneracion = extractDteUuid(rawAnalysis.codigo_generacion_dte || '') || pdfHints?.dteUuid || null;
+    const codigoGeneracion = extractDteUuid(rawAnalysis.codigo_generacion_dte || '') || pdfHints?.dteUuid || extractDteUuid(nombreOriginal) || null;
 
     const internalRefSources = [
         rawAnalysis.referencia_interna,
@@ -572,7 +668,8 @@ function enrichDteAnalysis({
         rawAnalysis.numero_documento,
         baseMatched.referencia_doc,
         portalPedidoMatch?.factura_numero,
-        pdfHints?.pumaRef
+        pdfHints?.pumaRef,
+        nombreOriginal
     ].filter(Boolean).join(' ');
     const referenciaInterna = extractPumaInternalRef(internalRefSources)
         || (cleanStr(rawAnalysis.referencia_interna, 40) || null);
@@ -602,6 +699,7 @@ function enrichDteAnalysis({
         rawAnalysis.concepto,
         rawAnalysis.observaciones,
         referenciaInterna,
+        nombreOriginal,
         pdfHints?.textSample
     ].filter(Boolean).join(' '));
 
@@ -609,6 +707,7 @@ function enrichDteAnalysis({
         tipoDteCodigo === '05'
         || dteParsed?.tipoDte === '05'
         || baseMatched.metodo_pago === 'NOTA_CREDITO'
+        || /^SAL-/i.test(String(referenciaInterna || ''))
         || CREDIT_NOTE_RE.test(combinedSignalText)
     );
 
@@ -651,6 +750,25 @@ function enrichDteAnalysis({
 
     // Validar que fecha_vencimiento del documento no sea anterior a fecha_emision (error OCR)
     if (fechaVencimiento && fechaEmision && fechaVencimiento < fechaEmision) {
+        fechaVencimiento = null;
+        vencimientoFuente = null;
+    }
+
+    // Si Gemini copió fecha_emision en fecha_vencimiento en un documento a crédito (Puma/franquicia/plazo>0/portal)
+    // y el documento no dice explícitamente CONTADO, descartar la copia para resolver el vencimiento real.
+    const isExplicitCashTerm = /\b(CONTADO|PAGO\s+INMEDIATO|AL\s+CONTADO|CASH)\b/i.test(combinedSignalText) || plazoDias === 0;
+    if (
+        fechaVencimiento
+        && fechaEmision
+        && fechaVencimiento === fechaEmision
+        && !isExplicitCashTerm
+        && (
+            (isFuelOrderDte && isPumaSupplier)
+            || (isFranchiseDte && isPumaSupplier)
+            || (Number.isInteger(plazoDias) && plazoDias > 0)
+            || Boolean(portalPedidoMatch?.factura_fecha_vencimiento && String(portalPedidoMatch.factura_fecha_vencimiento).slice(0, 10) > fechaEmision)
+        )
+    ) {
         fechaVencimiento = null;
         vencimientoFuente = null;
     }
@@ -707,11 +825,18 @@ function enrichDteAnalysis({
     } else if (esNotaCredito && isFuelSupplier) {
         descripcionSugerida = emisionDMY ? `NC PUMA ${emisionDMY}` : 'NC PUMA SALDO A FAVOR';
         pushDescOpt(descripcionSugerida);
+    } else if (esNotaCredito) {
+        const cleanVendorNc = cleanCompanyLegalSuffix(emisorNombre).toUpperCase().slice(0, 26);
+        descripcionSugerida = cleanVendorNc && !isOwnTaxpayerName(cleanVendorNc)
+            ? `NC ${cleanVendorNc}`.slice(0, 30)
+            : (emisionDMY ? `NOTA CREDITO ${emisionDMY}` : 'NOTA DE CREDITO');
+        pushDescOpt(descripcionSugerida);
     } else if (esFacturaDte) {
         // DTE general (no combustible): evitar poner el nombre de nuestro contribuyente; usar proveedor o concepto limpio
         const cleanVendor = cleanCompanyLegalSuffix(emisorNombre);
         const cleanConcept = cleanStr(rawAnalysis.concepto || productosResumen, 30).toUpperCase();
         const vendorUpper = cleanVendor ? cleanVendor.toUpperCase().slice(0, 30) : '';
+        const isGenericDteConcept = /^(FACTURA|DTE\b|CCF\b|COMPROBANTE\s+DE\s+CREDITO|CREDITO\s+FISCAL|VENTA\s+DE\s+BIENES|PAGO\s+DE\s+FACTURA|CONSUMO\s+GENERAL)/i.test(cleanConcept);
 
         // Buscar coincidencia en catalogo_conceptos por palabras clave
         const catalogMatches = [];
@@ -727,7 +852,7 @@ function enrichDteAnalysis({
             }
         }
 
-        if (cleanConcept && !isOwnTaxpayerName(cleanConcept) && cleanConcept.length >= 4 && !/^FACTURA|^DTE\b|^CCF\b/i.test(cleanConcept)) {
+        if (cleanConcept && !isOwnTaxpayerName(cleanConcept) && cleanConcept.length >= 4 && !isGenericDteConcept) {
             descripcionSugerida = cleanConcept;
         } else if (vendorUpper && !isOwnTaxpayerName(vendorUpper)) {
             descripcionSugerida = vendorUpper;
@@ -737,7 +862,7 @@ function enrichDteAnalysis({
 
         pushDescOpt(descripcionSugerida);
         pushDescOpt(vendorUpper);
-        pushDescOpt(cleanConcept);
+        if (!isGenericDteConcept) pushDescOpt(cleanConcept);
         catalogMatches.slice(0, 2).forEach(pushDescOpt);
     } else {
         // Comprobante de pago (transferencia / cheque / recibo)
@@ -804,6 +929,7 @@ function enrichDteAnalysis({
         concepto: `${rawAnalysis.concepto || ''} ${productosResumen}`,
         observaciones: rawAnalysis.observaciones || '',
         pdfTextSample: pdfHints?.textSample || '',
+        nombreOriginal,
         pdfNits: pdfHints?.nits || [],
         pdfNrcs: pdfHints?.nrcs || []
     });
@@ -834,8 +960,25 @@ function enrichDteAnalysis({
         ? (dteCorto || referenciaInterna || baseMatched.referencia_doc || null)
         : (baseMatched.referencia_doc || dteCorto || referenciaInterna || null);
 
+    // Congruencia de método de pago y cuentas bancarias:
+    // - En Notas de Crédito / Saldo a Favor siempre forzar NOTA_CREDITO sin cuenta bancaria ni tarjeta.
+    // - En Facturas/DTE pendientes de pago no heredar falsos matches de cuenta bancaria (ej. cuenta destino del proveedor impresa en el pie).
+    const finalMetodoPago = esNotaCredito ? 'NOTA_CREDITO' : baseMatched.metodo_pago;
+    const clearBankFields = esFacturaDte || esNotaCredito;
+    const finalFechaPago = baseMatched.fecha_pago || (esNotaCredito || esFacturaDte ? fechaEmision : null) || null;
+    const finalNotasSugeridas = esFacturaDte && !esNotaCredito
+        ? (notaComprobanteSugerida || (cleanBeneficiario ? `Factura de ${cleanBeneficiario}` : baseMatched.notas_sugeridas))
+        : baseMatched.notas_sugeridas;
+
     return {
         ...baseMatched,
+        metodo_pago: finalMetodoPago,
+        fecha_pago: finalFechaPago,
+        cuenta_bancaria_id: clearBankFields ? null : baseMatched.cuenta_bancaria_id,
+        cuenta_label: clearBankFields ? null : baseMatched.cuenta_label,
+        cuenta_match_reason: clearBankFields ? null : baseMatched.cuenta_match_reason,
+        tarjeta_ref: clearBankFields ? null : baseMatched.tarjeta_ref,
+        notas_sugeridas: finalNotasSugeridas || null,
         beneficiario: cleanBeneficiario,
         referencia_doc: cleanRefDoc,
         es_factura_dte: esFacturaDte,
