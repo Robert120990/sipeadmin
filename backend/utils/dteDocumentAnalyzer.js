@@ -613,8 +613,206 @@ function resolveUbicacionFromDte({
 }
 
 /**
+ * Convierte un JSON oficial DTE del Ministerio de Hacienda de El Salvador (01, 03, 05, 06, 14, etc.)
+ * en el objeto estructurado rawAnalysis de forma 100% determinista (<5 ms, $0 en IA, 0 errores OCR).
+ */
+function parseElSalvadorDteJson(jsonInput, nombreOriginal = '') {
+    let doc = null;
+    if (jsonInput && typeof jsonInput === 'object' && !Buffer.isBuffer(jsonInput)) {
+        doc = jsonInput;
+    } else {
+        const rawText = Buffer.isBuffer(jsonInput)
+            ? jsonInput.toString('utf8')
+            : String(jsonInput || '');
+        const cleanText = rawText.replace(/^\uFEFF/, '').trim();
+        if (!cleanText || cleanText.length > 5 * 1024 * 1024) {
+            throw new Error('El archivo JSON DTE está vacío o supera el tamaño permitido (5 MB).');
+        }
+        try {
+            doc = JSON.parse(cleanText);
+        } catch {
+            throw new Error('El archivo JSON no tiene un formato válido.');
+        }
+    }
+
+    if (!doc || typeof doc !== 'object') {
+        throw new Error('Estructura JSON DTE inválida.');
+    }
+
+    // Soportar wrappers comunes (ej. { dteJson: {...} } o { documento: {...} } o JSON raíz MH)
+    const root = (doc.identificacion && typeof doc.identificacion === 'object')
+        ? doc
+        : (doc.dteJson && typeof doc.dteJson === 'object' && doc.dteJson.identificacion)
+            ? doc.dteJson
+            : (doc.documento && typeof doc.documento === 'object' && doc.documento.identificacion)
+                ? doc.documento
+                : doc;
+
+    const ident = root.identificacion || {};
+    const emisor = root.emisor || {};
+    const receptor = root.receptor || root.sujetoExcluido || {};
+    const resumen = root.resumen || {};
+    const extension = root.extension || {};
+    const apendice = Array.isArray(root.apendice) ? root.apendice : [];
+    const cuerpo = Array.isArray(root.cuerpoDocumento) ? root.cuerpoDocumento : [];
+
+    if (!ident.numeroControl && !ident.codigoGeneracion && !emisor.nombre && !resumen.totalPagar && !resumen.montoTotalOperacion) {
+        throw new Error('El JSON proporcionado no corresponde a un Documento Tributario Electrónico (DTE) de Hacienda El Salvador.');
+    }
+
+    const tipoDte = String(ident.tipoDte || '').padStart(2, '0').slice(-2);
+    const tipoDocLabels = {
+        '01': 'Factura / DTE',
+        '03': 'Comprobante de Crédito Fiscal',
+        '04': 'Nota de Remisión',
+        '05': 'Nota de Crédito',
+        '06': 'Nota de Débito',
+        '07': 'Comprobante de Retención',
+        '11': 'Factura de Exportación',
+        '14': 'Factura de Sujeto Excluido'
+    };
+
+    const pickNum = (...vals) => {
+        for (const v of vals) {
+            const n = Number(v);
+            if (Number.isFinite(n) && n > 0) return Math.round(n * 100) / 100;
+        }
+        return null;
+    };
+
+    const montoUsd = pickNum(
+        resumen.totalPagar,
+        resumen.montoTotalOperacion,
+        resumen.totalGravada,
+        resumen.subTotalVentas,
+        resumen.totalCompra
+    );
+
+    const emisorNombre = String(emisor.nombre || emisor.nombreComercial || '').trim();
+    const receptorNombre = String(receptor.nombre || receptor.nombreComercial || '').trim();
+    const receptorNit = String(receptor.nit || receptor.numDocumento || '').trim();
+    const receptorNrc = String(receptor.nrc || '').trim();
+    const receptorDir = typeof receptor.direccion === 'string'
+        ? receptor.direccion.trim()
+        : String(receptor.direccion?.complemento || '').trim();
+
+    // Extraer plazo en días desde resumen.pagos (estándar MH: 01=Días, 02=Meses, 03=Años)
+    let plazoDias = null;
+    const condOp = Number(resumen.condicionOperacion || 0);
+    const pagosArr = Array.isArray(resumen.pagos) ? resumen.pagos : [];
+    for (const p of pagosArr) {
+        const periodo = Number.parseInt(String(p?.periodo ?? ''), 10);
+        const plazoCode = String(p?.plazo || '').trim();
+        if (Number.isInteger(periodo) && periodo > 0) {
+            if (plazoCode === '01') plazoDias = periodo;
+            else if (plazoCode === '02') plazoDias = periodo * 30;
+            else if (plazoCode === '03') plazoDias = periodo * 365;
+            else if (!plazoCode && condOp === 2) plazoDias = periodo;
+            if (plazoDias) break;
+        }
+    }
+    if (plazoDias === null && condOp === 1) {
+        plazoDias = 0; // Contado explícito
+    }
+
+    // Extraer pistas valiosas de apendice, extension y documentosRelacionados (RAS/PUM/SAL, estación entrega, vencimiento, orden)
+    let referenciaInterna = null;
+    let numeroOrden = null;
+    let estacionEntrega = '';
+    let fechaVencimiento = '';
+    const extraNotes = [];
+
+    const scanKv = (campo, etiqueta, valor) => {
+        const val = String(valor ?? '').trim();
+        if (!val) return;
+        const keyNorm = normalizeText(`${campo || ''} ${etiqueta || ''}`);
+        const pumaRefHit = extractPumaInternalRef(val);
+        if (pumaRefHit && !referenciaInterna) referenciaInterna = pumaRefHit;
+
+        if (!fechaVencimiento && /VENCIM|DUE\s*DATE|FECHA\s*LIMITE|PAGO\s*LIMITE|EXPI/.test(keyNorm)) {
+            fechaVencimiento = val;
+        }
+        if (!numeroOrden && /\b(ORDEN|PEDIDO|ORDER|PO\b|OC\b)/.test(keyNorm)) {
+            const ordMatch = val.match(/\b(\d{5,12})\b/);
+            if (ordMatch) numeroOrden = ordMatch[1];
+        }
+        if (/(ESTACION|SUCURSAL|ENTREGA|SHIP|DESTINO|PUNTO|PLANTA|DIRECCION\s*DE\s*ENTREGA|CLIENTE\s*ENTREGA)/.test(keyNorm)) {
+            estacionEntrega = `${estacionEntrega} ${val}`.trim();
+        }
+        if (/(REFERENCIA|FACTURA\s*INTERNA|DOC\s*INTERNO|OBSERVA|COMENT)/.test(keyNorm)) {
+            extraNotes.push(val);
+        }
+    };
+
+    for (const item of apendice) {
+        if (item && typeof item === 'object') {
+            scanKv(item.campo, item.etiqueta, item.valor);
+        }
+    }
+    if (extension && typeof extension === 'object') {
+        scanKv('extension_obs', 'observaciones', extension.observaciones);
+        scanKv('extension_nombRecibe', 'entrega', extension.nombRecibe);
+        scanKv('extension_placa', 'placa', extension.placaVehiculo);
+    }
+    if (receptor.nombreComercial && normalizeText(receptor.nombreComercial) !== normalizeText(receptorNombre)) {
+        estacionEntrega = `${estacionEntrega} ${receptor.nombreComercial}`.trim();
+    }
+
+    // Construir resumen de líneas del cuerpoDocumento
+    const descList = [];
+    for (const line of cuerpo.slice(0, 8)) {
+        const d = String(line?.descripcion || '').replace(/\s+/g, ' ').trim();
+        if (d) {
+            if (!referenciaInterna) {
+                const hit = extractPumaInternalRef(d);
+                if (hit) referenciaInterna = hit;
+            }
+            descList.push(d);
+        }
+    }
+    const productosResumen = descList.join(' · ').slice(0, 220);
+
+    // Concepto conciso para DTE general (primer ítem significativo)
+    const firstItemDesc = descList[0] ? descList[0].slice(0, 120) : '';
+    const observaciones = [
+        ...extraNotes,
+        condOp === 1 ? 'CONTADO' : (condOp === 2 ? `CRÉDITO${plazoDias ? ` ${plazoDias} DÍAS` : ''}` : '')
+    ].filter(Boolean).join(' · ').slice(0, 200);
+
+    return {
+        es_factura_dte: true,
+        fuente_extraccion: 'dte_json_mh',
+        tipo_dte_codigo: tipoDte,
+        tipo_documento: tipoDocLabels[tipoDte] || 'Factura / DTE',
+        metodo_pago: tipoDte === '05' ? 'NOTA_CREDITO' : (tipoDte === '04' ? 'REMISION' : 'TRANSFERENCIA'),
+        monto_usd: montoUsd,
+        fecha: String(ident.fecEmi || '').trim(),
+        fecha_emision: String(ident.fecEmi || '').trim(),
+        fecha_vencimiento: fechaVencimiento,
+        plazo_dias: plazoDias,
+        emisor_nombre: emisorNombre,
+        receptor_nombre: receptorNombre,
+        receptor_nit: receptorNit,
+        receptor_nrc: receptorNrc,
+        receptor_direccion: receptorDir,
+        estacion_entrega: estacionEntrega.slice(0, 120),
+        numero_control_dte: String(ident.numeroControl || '').trim(),
+        codigo_generacion_dte: String(ident.codigoGeneracion || '').trim() || extractDteUuid(nombreOriginal) || '',
+        referencia_interna: referenciaInterna || '',
+        numero_orden: numeroOrden || '',
+        productos_resumen: productosResumen,
+        beneficiario: emisorNombre,
+        pagador: receptorNombre,
+        referencia: String(ident.numeroControl || referenciaInterna || ident.codigoGeneracion || '').trim(),
+        concepto: firstItemDesc || productosResumen,
+        confianza: 'alta',
+        observaciones
+    };
+}
+
+/**
  * Aplica todas las reglas deterministas de negocio SIPE (Puma Energy, Shell, DTEs generales)
- * sobre la extracción IA + pistas del PDF + Portal Pedidos + catálogo de ubicaciones y conceptos.
+ * sobre la extracción IA (o JSON DTE oficial MH) + pistas del PDF + Portal Pedidos + catálogo de ubicaciones y conceptos.
  */
 function enrichDteAnalysis({
     rawAnalysis = {},
@@ -1019,6 +1217,7 @@ function enrichDteAnalysis({
         ubicacion_ambigua: ubicacionRes.ambiguous,
         ubicacion_alternativas: ubicacionRes.alternatives,
         nota_comprobante_sugerida: notaComprobanteSugerida,
+        fuente_extraccion: rawAnalysis.fuente_extraccion || 'gemini_vision',
         portal_pedido_match: portalPedidoMatch || null,
         posibles_duplicados: Array.isArray(posiblesDuplicados) ? posiblesDuplicados : []
     };
@@ -1029,6 +1228,7 @@ module.exports = {
     extractPumaInternalRef,
     extractDteUuid,
     extractPdfTextHints,
+    parseElSalvadorDteJson,
     formatIsoToDMY,
     addDaysToIsoDate,
     isOwnTaxpayerName,

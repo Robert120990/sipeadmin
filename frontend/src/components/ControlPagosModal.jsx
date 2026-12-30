@@ -49,6 +49,7 @@ export default function ControlPagosModal({
     onClose,
     vencimientoRow = null,
     cuentasBancarias = [],
+    initialPreloadedReceipt = null,
     onSaved = null
 }) {
     const { confirm } = useConfirm();
@@ -106,6 +107,7 @@ export default function ControlPagosModal({
     const confirmOpenRef = useRef(false);
     const compressingCountRef = useRef(0);
     const inFlightUploadNamesRef = useRef(new Set());
+    const preloadedAppliedRef = useRef(null);
 
     formValuesRef.current = {
         metodoPago,
@@ -221,6 +223,7 @@ export default function ControlPagosModal({
             setEditingAbonoId(null);
             setEditingCompId(null);
             setEditingCompNota('');
+            preloadedAppliedRef.current = null;
             resetFieldTracking();
         }
     }, [open, vencimientoRow?.id, loadDetail, resetFieldTracking]);
@@ -339,6 +342,39 @@ export default function ControlPagosModal({
 
         return { filledFields, skippedFields };
     }, [sortedBankAccounts]);
+
+    // Precarga automática cuando ControlRecordatorios abre este modal desde "Aplicar Pago / NC por Comprobante"
+    useEffect(() => {
+        if (!open || loading || !detail?.vencimiento?.id || !initialPreloadedReceipt) return;
+        if (preloadedAppliedRef.current === initialPreloadedReceipt) return;
+        preloadedAppliedRef.current = initialPreloadedReceipt;
+
+        const { receipt, analysis } = initialPreloadedReceipt;
+        if (receipt?.data_url) {
+            const matchedAcc = analysis?.cuenta_bancaria_id
+                ? sortedBankAccounts.find((c) => Number(c.raw_id || c.id) === Number(analysis.cuenta_bancaria_id))
+                : null;
+            setPendingReceipts([{
+                ...receipt,
+                tempId: receipt.tempId || `pre_${Date.now()}`,
+                ocrStatus: analysis ? 'done' : 'idle',
+                ocrConfianza: analysis?.confianza || 'alta',
+                metodo_pago: analysis?.metodo_pago || 'TRANSFERENCIA',
+                monto: analysis?.monto && Number(analysis.monto) > 0 ? Number(analysis.monto).toFixed(2) : '',
+                fecha_pago: analysis?.fecha_pago || todayStr(),
+                referencia_doc: analysis?.referencia_doc || '',
+                beneficiario: analysis?.beneficiario || '',
+                cuenta_bancaria_id: analysis?.cuenta_bancaria_id ? String(analysis.cuenta_bancaria_id) : '',
+                cuenta_label: matchedAcc ? formatCuentaLabel(matchedAcc) : (analysis?.cuenta_label || ''),
+                tarjeta_ref: analysis?.tarjeta_ref || '',
+                nota: receipt.nota || analysis?.notas_sugeridas || analysis?.nota_comprobante_sugerida || ''
+            }]);
+        }
+        if (analysis) {
+            setLastOcrResult(analysis);
+            applyOcrAnalysisToForm(analysis, { force: true });
+        }
+    }, [open, loading, detail?.vencimiento?.id, initialPreloadedReceipt, sortedBankAccounts, applyOcrAnalysisToForm]);
 
     // Llama al endpoint seguro de lectura IA (soporta WebP/JPG/PNG y PDF) y actualiza también la tarjeta del lote
     const runReceiptOcr = useCallback(async ({

@@ -3,7 +3,7 @@ import {
     Search, Plus, CheckCircle, Edit, Trash2, X, Save, Download,
     Printer, Sparkles, Send, ArrowUp, ArrowDown, ArrowUpDown,
     Filter, CreditCard, RotateCcw, CalendarClock, Paperclip, Bell, Bot,
-    Upload, Camera, Eye, FileText, Loader2, AlertTriangle
+    Upload, Camera, Eye, FileText, Loader2, AlertTriangle, Layers, Receipt
 } from 'lucide-react';
 import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
@@ -14,10 +14,19 @@ import ReportPreviewModal from '../components/ReportPreviewModal';
 import ControlPagosModal from '../components/ControlPagosModal';
 import ReceiptViewerModal from '../components/ReceiptViewerModal';
 import MibotProgramarModal from '../components/MibotProgramarModal';
+import DteBatchImportModal from '../components/DteBatchImportModal';
+import AplicarComprobanteModal from '../components/AplicarComprobanteModal';
 import { parseDateOnly, todayStr } from '../utils/date';
 import { formatCuentaLabel, sortCuentas } from '../utils/cuentaUtils';
 import { sanitizeSpreadsheetRows } from '../utils/exportSanitizer';
 import { compressReceiptFile, formatBytes } from '../utils/receiptCompressor';
+import {
+    consumeDteHandoff,
+    evaluateDueDateWarning,
+    isJsonDteFile,
+    pairDteFiles,
+    readFileAsUtf8Text
+} from '../utils/dteHandoff';
 
 const BANK_KEYWORD_MAP = [
     { tokens: ['bac', 'america central'], bankMatch: 'AMERICA CENTRAL', shortCode: 'BAC' },
@@ -198,6 +207,11 @@ export default function ControlRecordatorios() {
 
     // Nuevo Popup completo de Pagos / Abonos Parciales / Comprobantes
     const [pagosPopupRow, setPagosPopupRow] = useState(null);
+    const [pagosPreloadedReceipt, setPagosPreloadedReceipt] = useState(null);
+    const [batchImportOpen, setBatchImportOpen] = useState(false);
+    const [batchInitialPairs, setBatchInitialPairs] = useState(null);
+    const [applyReceiptOpen, setApplyReceiptOpen] = useState(false);
+    const [applyReceiptSeed, setApplyReceiptSeed] = useState(null);
     const [quickViewerOpen, setQuickViewerOpen] = useState(false);
     const [quickViewerItems, setQuickViewerItems] = useState([]);
     const [quickViewerIdx, setQuickViewerIdx] = useState(0);
@@ -699,20 +713,27 @@ export default function ControlRecordatorios() {
         return { filledFields, skippedFields };
     }, [cuentasBancarias, ubicaciones]);
 
-    const runFormReceiptOcr = useCallback(async ({ dataUrl, nombreOriginal = '', tempId = null, manual = false }) => {
-        if (!dataUrl) return;
+    const runFormReceiptOcr = useCallback(async ({ dataUrl = null, dteJson = null, nombreOriginal = '', tempId = null, manual = false }) => {
+        if (!dataUrl && !dteJson) return;
         setFormAnalyzingOcr(true);
         try {
             const cur = formDataRef.current || {};
-            const res = await api.post('/operaciones/recordatorios/analizar-comprobante', {
-                data_url: dataUrl,
-                nombre_original: nombreOriginal,
-                contexto: {
-                    descripcion: cur.descripcion || '',
-                    ubicacion: selectedFormUbicacionName || '',
-                    monto_total: Number(cur.monto || 0)
-                }
-            });
+            const ctx = {
+                descripcion: cur.descripcion || '',
+                ubicacion: selectedFormUbicacionName || '',
+                monto_total: Number(cur.monto || 0)
+            };
+            const res = dteJson
+                ? await api.post('/operaciones/recordatorios/analizar-dte-json', {
+                    dte_json: dteJson,
+                    nombre_original: nombreOriginal || 'dte.json',
+                    contexto: ctx
+                })
+                : await api.post('/operaciones/recordatorios/analizar-comprobante', {
+                    data_url: dataUrl,
+                    nombre_original: nombreOriginal,
+                    contexto: ctx
+                });
             const an = res.data?.analisis;
             if (an) {
                 setFormLastOcr(an);
@@ -727,7 +748,7 @@ export default function ControlRecordatorios() {
                 if (Array.isArray(an.posibles_duplicados) && an.posibles_duplicados.length > 0) {
                     addToast(`⚠️ Posible duplicado detectado (${an.posibles_duplicados[0].descripcion || an.dte_corto || 'mismo documento'}). Revisa el aviso antes de guardar.`, 'warning');
                 } else if (filledFields.length > 0) {
-                    addToast(`IA completó: ${filledFields.join(', ')}`, 'success');
+                    addToast(`${an.fuente_extraccion === 'dte_json_mh' ? 'JSON DTE MH completó' : 'IA completó'}: ${filledFields.join(', ')}`, 'success');
                 } else if (skippedFields.length > 0) {
                     addToast('Comprobante leído; se conservaron tus valores actuales. Usa "Re-aplicar datos IA" si deseas reemplazarlos.', 'info');
                 } else {
@@ -735,11 +756,43 @@ export default function ControlRecordatorios() {
                 }
             }
         } catch (err) {
-            addToast(err.response?.data?.message || 'No se pudo analizar el comprobante con IA', 'warning');
+            addToast(err.response?.data?.message || 'No se pudo analizar el comprobante', 'warning');
         } finally {
             setFormAnalyzingOcr(false);
         }
     }, [addToast, applyFormOcrAnalysis, selectedFormUbicacionName]);
+
+    const openDuplicateRecordatorio = useCallback(async (dup) => {
+        const targetRecId = Number(dup?.id_recordatorio || 0);
+        if (!targetRecId) return;
+        const localHit = recordatorios.find((r) => Number(r.id_recordatorio) === targetRecId);
+        if (localHit) {
+            setIsFormModalOpen(false);
+            setBatchImportOpen(false);
+            setPagosPreloadedReceipt(null);
+            setPagosPopupRow(localHit);
+            return;
+        }
+        try {
+            const res = await api.get('/operaciones/recordatorios', {
+                params: { id_recordatorio: targetRecId, estado: 'ALL' }
+            });
+            const rows = Array.isArray(res.data) ? res.data : [];
+            if (rows.length > 0) {
+                setIsFormModalOpen(false);
+                setBatchImportOpen(false);
+                setPagosPreloadedReceipt(null);
+                setPagosPopupRow(rows[0]);
+                return;
+            }
+        } catch {
+            // fallback a filtro rápido
+        }
+        setIsFormModalOpen(false);
+        setBatchImportOpen(false);
+        setQuickSearch(String(targetRecId));
+        addToast(`Filtrando tabla por registro #${targetRecId}`, 'info');
+    }, [recordatorios, addToast]);
 
     const deduplicateFormReceiptBatch = (existingList, batch) => {
         const existingNames = new Set((existingList || []).map(r => r?.nombre_original).filter(Boolean));
@@ -767,8 +820,22 @@ export default function ControlRecordatorios() {
         formCompressingCountRef.current += 1;
         setFormCompressing(true);
         const rawBatch = [];
+        let firstJsonPayload = null;
+        let firstJsonName = '';
         try {
-            for (const file of files.slice(0, 8)) {
+            const jsonFiles = files.filter((f) => isJsonDteFile(f));
+            const mediaFiles = files.filter((f) => !isJsonDteFile(f));
+
+            if (jsonFiles.length > 0) {
+                try {
+                    firstJsonPayload = await readFileAsUtf8Text(jsonFiles[0]);
+                    firstJsonName = jsonFiles[0].name || 'dte.json';
+                } catch (jErr) {
+                    addToast(jErr.message || 'No se pudo leer el archivo JSON DTE', 'warning');
+                }
+            }
+
+            for (const file of mediaFiles.slice(0, 8)) {
                 try {
                     const comp = await compressReceiptFile(file);
                     rawBatch.push({
@@ -781,14 +848,23 @@ export default function ControlRecordatorios() {
                 }
             }
 
-            if (rawBatch.length === 0) return;
-            setPendingFormReceipts(prev => [...prev, ...deduplicateFormReceiptBatch(prev, rawBatch)]);
-            const savedBytes = rawBatch.reduce((acc, c) => acc + Math.max(0, (c.original_size || 0) - (c.compressed_size || 0)), 0);
-            addToast(
-                `${rawBatch.length} comprobante(s) adjuntado(s)${savedBytes > 20000 ? ` (ahorro ${formatBytes(savedBytes)})` : ''}`,
-                'success'
-            );
-            if (formAutoOcr && rawBatch[0]?.data_url) {
+            if (rawBatch.length > 0) {
+                setPendingFormReceipts(prev => [...prev, ...deduplicateFormReceiptBatch(prev, rawBatch)]);
+                const savedBytes = rawBatch.reduce((acc, c) => acc + Math.max(0, (c.original_size || 0) - (c.compressed_size || 0)), 0);
+                addToast(
+                    `${rawBatch.length} comprobante(s) adjuntado(s)${savedBytes > 20000 ? ` (ahorro ${formatBytes(savedBytes)})` : ''}`,
+                    'success'
+                );
+            }
+
+            if (firstJsonPayload) {
+                runFormReceiptOcr({
+                    dteJson: firstJsonPayload,
+                    nombreOriginal: firstJsonName,
+                    tempId: rawBatch[0]?.tempId || null,
+                    manual: true
+                });
+            } else if (formAutoOcr && rawBatch[0]?.data_url) {
                 runFormReceiptOcr({
                     dataUrl: rawBatch[0].data_url,
                     nombreOriginal: rawBatch[0].nombre_original,
@@ -801,9 +877,77 @@ export default function ControlRecordatorios() {
         }
     }, [addToast, formAutoOcr, runFormReceiptOcr]);
 
+    // Recibir DTEs / Comprobantes enviados desde Mi Correo Corporativo (1 doc -> Nueva Operación; 2+ -> Importar Lote)
+    const handleIncomingDteHandoff = useCallback((payload) => {
+        if (!payload) return;
+        const pairs = Array.isArray(payload.pairs) && payload.pairs.length > 0
+            ? payload.pairs
+            : (Array.isArray(payload.files) ? pairDteFiles(payload.files) : []);
+        if (pairs.length === 0) return;
+
+        if (pairs.length > 1) {
+            setIsFormModalOpen(false);
+            setBatchInitialPairs(pairs);
+            setBatchImportOpen(true);
+            return;
+        }
+
+        const single = pairs[0];
+        resetFormModalReceipts();
+        setFormData({ id: '', descripcion: '', id_ubicacion: '', iniciar: todayStr(), activo: true, monto: 0.0, repetir: 1, repetir_desc: 'VEZ', forma_pago: '', pagado: false, fecPago: todayStr(), formaPago2: '' });
+        setOpenMibotAfterCreate(false);
+        setIsFormModalOpen(true);
+
+        const media = single.pdfEntry || single.imageEntry || null;
+        let attachedTempId = null;
+        if (media?.data_url) {
+            attachedTempId = `mail_${Date.now()}`;
+            setPendingFormReceipts([{
+                tempId: attachedTempId,
+                data_url: media.data_url,
+                mime_type: media.mime_type || media.contentType || 'application/pdf',
+                nombre_original: media.nombre_original || media.filename || single.displayName || 'comprobante.pdf',
+                compressed_size: media.compressed_size || media.size || 0,
+                original_size: media.size || media.compressed_size || 0,
+                ancho: null,
+                alto: null,
+                nota: ''
+            }]);
+        }
+
+        if (single.jsonEntry) {
+            readFileAsUtf8Text(single.jsonEntry)
+                .then((txt) => runFormReceiptOcr({
+                    dteJson: txt,
+                    nombreOriginal: single.jsonEntry.filename || single.displayName || 'dte.json',
+                    tempId: attachedTempId,
+                    manual: true
+                }))
+                .catch(() => {});
+        } else if (media?.data_url) {
+            runFormReceiptOcr({
+                dataUrl: media.data_url,
+                nombreOriginal: media.nombre_original || media.filename || single.displayName || 'comprobante.pdf',
+                tempId: attachedTempId,
+                manual: true
+            });
+        }
+    }, [resetFormModalReceipts, runFormReceiptOcr]);
+
+    useEffect(() => {
+        const queued = consumeDteHandoff();
+        if (queued) handleIncomingDteHandoff(queued);
+        const onHandoff = () => {
+            const next = consumeDteHandoff();
+            if (next) handleIncomingDteHandoff(next);
+        };
+        window.addEventListener('sipe:dte-handoff', onHandoff);
+        return () => window.removeEventListener('sipe:dte-handoff', onHandoff);
+    }, [handleIncomingDteHandoff]);
+
     // Ctrl+V exclusivamente cuando el modal de creación está abierto y sin otros modales encima
     useEffect(() => {
-        if (!isFormModalOpen || formData.id || pagosPopupRow || mibotModalOpen || quickViewerOpen || previewModalOpen || isSearchModalOpen) {
+        if (!isFormModalOpen || formData.id || pagosPopupRow || mibotModalOpen || quickViewerOpen || previewModalOpen || isSearchModalOpen || batchImportOpen || applyReceiptOpen) {
             return undefined;
         }
         const onPaste = (e) => {
@@ -1321,6 +1465,48 @@ export default function ControlRecordatorios() {
                         title="Programar recordatorio de pago, tarea, validación o reunión por Telegram (MiBot)"
                     >
                         <Bot size={15} /> MiBot Telegram
+                    </button>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                            height: '36px',
+                            padding: '0 0.85rem',
+                            fontSize: '0.8rem',
+                            borderColor: 'rgba(16, 185, 129, 0.45)',
+                            color: '#6ee7b7'
+                        }}
+                        onClick={() => {
+                            setApplyReceiptSeed(null);
+                            setApplyReceiptOpen(true);
+                        }}
+                        title="Subir o pegar una transferencia o Saldo a Favor (NC) para localizar y abonar su factura pendiente en 1 clic"
+                    >
+                        <Receipt size={15} /> Aplicar Pago / NC
+                    </button>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                            height: '36px',
+                            padding: '0 0.85rem',
+                            fontSize: '0.8rem',
+                            borderColor: 'rgba(99, 102, 241, 0.48)',
+                            color: '#c7d2fe'
+                        }}
+                        onClick={() => {
+                            setBatchInitialPairs(null);
+                            setBatchImportOpen(true);
+                        }}
+                        title="Importar múltiples DTEs (.json MH y/o .pdf) en un solo lote editable"
+                    >
+                        <Layers size={15} /> Lote DTEs
                     </button>
                     <button
                         type="button"
@@ -2210,7 +2396,7 @@ export default function ControlRecordatorios() {
                                 ref={formFileInputRef}
                                 type="file"
                                 multiple
-                                accept="image/*,.pdf"
+                                accept="image/*,.pdf,.json"
                                 style={{ display: 'none' }}
                                 onChange={e => {
                                     handleFormProcessFiles(e.target.files);
@@ -2314,7 +2500,7 @@ export default function ControlRecordatorios() {
                                                     {catBadge.label}
                                                 </span>
                                                 <span style={{ fontWeight: 700, color: '#34d399', display: 'inline-flex', alignItems: 'center', gap: '0.22rem' }}>
-                                                    <Sparkles size={11} /> Confianza {formLastOcr.confianza || 'alta'}
+                                                    <Sparkles size={11} /> {formLastOcr.fuente_extraccion === 'dte_json_mh' ? '⚡ JSON DTE MH (100% exacto)' : `Confianza ${formLastOcr.confianza || 'alta'}`}
                                                 </span>
                                             </div>
                                             <button
@@ -2477,6 +2663,22 @@ export default function ControlRecordatorios() {
                                                             {dup.estado}
                                                         </span>
                                                         <span style={{ color: '#fca5a5', fontStyle: 'italic' }}>({dup.motivo})</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openDuplicateRecordatorio(dup)}
+                                                            style={{
+                                                                padding: '0.08rem 0.4rem',
+                                                                borderRadius: '6px',
+                                                                fontSize: '0.63rem',
+                                                                fontWeight: 700,
+                                                                border: '1px solid rgba(252, 165, 165, 0.55)',
+                                                                backgroundColor: 'rgba(239, 68, 68, 0.2)',
+                                                                color: '#fee2e2',
+                                                                cursor: 'pointer'
+                                                            }}
+                                                        >
+                                                            Ver #{dup.id_recordatorio}
+                                                        </button>
                                                     </div>
                                                 ))}
                                             </div>
@@ -2676,6 +2878,28 @@ export default function ControlRecordatorios() {
                                 }}
                                 required
                             />
+                            {!formData.id && (() => {
+                                const dateWarn = evaluateDueDateWarning({
+                                    iniciar: formData.iniciar,
+                                    fechaEmision: formLastOcr?.es_factura_dte ? formLastOcr.fecha_emision : null,
+                                    pagado: formData.pagado,
+                                    todayIso: todayStr()
+                                });
+                                if (!dateWarn) return null;
+                                return (
+                                    <div style={{
+                                        marginTop: '0.28rem',
+                                        padding: '0.25rem 0.45rem',
+                                        borderRadius: '6px',
+                                        fontSize: '0.67rem',
+                                        backgroundColor: dateWarn.severity === 'error' ? 'rgba(239, 68, 68, 0.14)' : 'rgba(245, 158, 11, 0.14)',
+                                        border: dateWarn.severity === 'error' ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid rgba(245, 158, 11, 0.45)',
+                                        color: dateWarn.severity === 'error' ? '#fca5a5' : '#fde68a'
+                                    }}>
+                                        ⚠️ {dateWarn.message}
+                                    </div>
+                                );
+                            })()}
                             {formLastOcr?.es_factura_dte && formLastOcr.fecha_emision && formLastOcr.fecha_vencimiento && formLastOcr.fecha_emision !== formLastOcr.fecha_vencimiento && (
                                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem', fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
                                     <span>Emisión: {formatDate(formLastOcr.fecha_emision)}</span>
@@ -3047,10 +3271,47 @@ export default function ControlRecordatorios() {
             {/* Popup completo de Gestión de Pagos, Abonos Parciales, Sugerencias Inteligentes y Comprobantes */}
             <ControlPagosModal
                 open={Boolean(pagosPopupRow)}
-                onClose={() => setPagosPopupRow(null)}
+                onClose={() => {
+                    setPagosPopupRow(null);
+                    setPagosPreloadedReceipt(null);
+                }}
                 vencimientoRow={pagosPopupRow}
                 cuentasBancarias={cuentasBancarias}
+                initialPreloadedReceipt={pagosPreloadedReceipt}
                 onSaved={fetchData}
+            />
+
+            {/* Modal de Carga Masiva por Lote de DTEs (.json MH / .pdf) */}
+            <DteBatchImportModal
+                open={batchImportOpen}
+                onClose={() => {
+                    setBatchImportOpen(false);
+                    setBatchInitialPairs(null);
+                }}
+                ubicaciones={ubicaciones}
+                initialPairs={batchInitialPairs}
+                onBatchSaved={fetchData}
+                onOpenDuplicate={openDuplicateRecordatorio}
+                onApplyCreditNote={(ncSeed) => {
+                    setBatchImportOpen(false);
+                    setApplyReceiptSeed(ncSeed);
+                    setApplyReceiptOpen(true);
+                }}
+            />
+
+            {/* Modal de Auto-Aplicación de Comprobantes Bancarios / Saldos a Favor (NC) */}
+            <AplicarComprobanteModal
+                open={applyReceiptOpen}
+                onClose={() => {
+                    setApplyReceiptOpen(false);
+                    setApplyReceiptSeed(null);
+                }}
+                recordatorios={recordatorios}
+                initialSeed={applyReceiptSeed}
+                onSelectTarget={(targetRow, preloaded) => {
+                    setPagosPreloadedReceipt(preloaded || null);
+                    setPagosPopupRow(targetRow);
+                }}
             />
 
             {/* Visor Lightbox rápido de comprobantes desde la tabla principal */}

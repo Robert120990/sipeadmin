@@ -20,12 +20,14 @@ const {
     matchExtractedReceiptToCatalog,
     findPortalPedidoForDte,
     findPossibleDuplicateRecordatorios,
+    analyzePaymentReceiptWithAI,
     PAGOS_UPLOADS_DIR
 } = require('../services/recordatoriosPagosService');
 const {
     extractCompactDteRef,
     extractPumaInternalRef,
     extractPdfTextHints,
+    parseElSalvadorDteJson,
     isOwnTaxpayerName,
     enrichDteAnalysis
 } = require('../utils/dteDocumentAnalyzer');
@@ -741,10 +743,149 @@ describe('Control de Pagos Avanzado: Abonos Parciales, Sugerencias Inteligentes 
                 'posibles_duplicados',
                 'portal_pedido_match',
                 'ubicacion_alternativas',
-                'es_nota_credito'
+                'es_nota_credito',
+                'DteBatchImportModal',
+                'AplicarComprobanteModal',
+                'evaluateDueDateWarning',
+                'openDuplicateRecordatorio',
+                'sipe:dte-handoff'
             ]) {
                 assert.ok(uiSrc.includes(token), `Falta soporte UI para ${token} en ControlRecordatorios.jsx`);
             }
+        });
+    });
+
+    describe('8. Lector Nativo JSON DTE MH (<10ms, $0 IA), Carga Masiva, Correo Corporativo y Auto-Aplicación', () => {
+        const mockUbicaciones = [
+            { id: 1, descripcion: 'OFICINA CENTRAL' },
+            { id: 2, descripcion: 'ESTACION CHALCHUAPA' },
+            { id: 3, descripcion: 'ESTACION MIRAFLORES' },
+            { id: 4, descripcion: 'ESTACION SAN MARTIN' },
+            { id: 5, descripcion: 'ESTACION DESVIO' },
+            { id: 6, descripcion: 'PERSONAL' },
+            { id: 7, descripcion: 'SUPER EL PEDREGAL' },
+            { id: 8, descripcion: 'ENERGY GAS COSTA DEL SOL' },
+            { id: 9, descripcion: 'SHELL 14 AVENIDA' },
+            { id: 10, descripcion: 'ANDELSA' }
+        ];
+
+        it('debe parsear un JSON DTE oficial de Puma Energy sin usar Gemini y extraer monto, plazo, estación, DTE# y RAS', async () => {
+            const pumaJson = {
+                identificacion: {
+                    version: 3,
+                    tipoDte: '03',
+                    numeroControl: 'DTE-03-M001P001-000000000074520',
+                    codigoGeneracion: '81105111-1BA6-4A63-AD48-963B795F9180',
+                    fecEmi: '2026-12-30'
+                },
+                emisor: {
+                    nit: '06141205951011',
+                    nombre: 'PUMA EL SALVADOR, S.A. DE C.V.'
+                },
+                receptor: {
+                    nit: '06142701141033',
+                    nrc: '2303606',
+                    nombre: 'INVERSIONES LIL, S.A. DE C.V.',
+                    direccion: { complemento: 'CARRETERA PANAMERICANA KM 19 SAN MARTIN' }
+                },
+                cuerpoDocumento: [
+                    { numItem: 1, descripcion: 'GASOLINA SUPER', cantidad: 4500 },
+                    { numItem: 2, descripcion: 'DIESEL ULTRA BAJO AZUFRE', cantidad: 4000 }
+                ],
+                resumen: {
+                    totalPagar: 37024.36,
+                    condicionOperacion: 2,
+                    pagos: [{ codigo: '05', montoPago: 37024.36, plazo: '01', periodo: 5 }]
+                },
+                apendice: [
+                    { campo: 'factura_interna', etiqueta: 'Referencia', valor: 'RAS-R7218230' },
+                    { campo: 'entrega', etiqueta: 'Estacion Entrega', valor: 'PUMA LA LOMA' },
+                    { campo: 'orden', etiqueta: 'Numero Orden', valor: '30244999' }
+                ]
+            };
+
+            const rawParsed = parseElSalvadorDteJson(pumaJson, '81105111-1BA6-4A63-AD48-963B795F9180.json');
+            assert.equal(rawParsed.fuente_extraccion, 'dte_json_mh');
+            assert.equal(rawParsed.plazo_dias, 5);
+            assert.equal(rawParsed.referencia_interna, 'RAS-R7218230');
+            assert.equal(rawParsed.numero_orden, '30244999');
+
+            // analyzePaymentReceiptWithAI debe resolver JSON sin requerir Gemini API
+            const full = await analyzePaymentReceiptWithAI({
+                dteJson: JSON.stringify(pumaJson),
+                nombreOriginal: '81105111-1BA6-4A63-AD48-963B795F9180.json',
+                db: null,
+                externalDb: null,
+                ubicaciones: mockUbicaciones
+            });
+            assert.equal(full.fuente_extraccion, 'dte_json_mh');
+            assert.equal(full.es_factura_dte, true);
+            assert.equal(full.categoria_documento, 'PEDIDO_COMBUSTIBLE');
+            assert.equal(full.descripcion_sugerida, 'PEDIDO 30/12/2026');
+            assert.equal(full.monto, 37024.36);
+            assert.equal(full.fecha_emision, '2026-12-30');
+            assert.equal(full.fecha_vencimiento, '2027-01-04');
+            assert.equal(full.id_ubicacion_sugerida, 4);
+            assert.equal(full.observacion_sugerida, 'DTE#74520 · RAS-R7218230');
+            assert.equal(full.cuenta_bancaria_id, null);
+        });
+
+        it('debe parsear JSON DTE-05 (Nota de Crédito) y DTE general con plazo en meses y rechazar JSONs no-DTE', async () => {
+            const ncJson = {
+                identificacion: { tipoDte: '05', numeroControl: 'DTE-05-M001P001-000000000009112', fecEmi: '2026-12-28' },
+                emisor: { nombre: 'PUMA EL SALVADOR, S.A. DE C.V.' },
+                receptor: { nit: '06142506670028', nombre: 'CORINA MARGARITA MENDEZ DE SOSA' },
+                cuerpoDocumento: [{ descripcion: 'Otros ajustes a clientes' }],
+                resumen: { totalPagar: 5092.30, condicionOperacion: 1 },
+                apendice: [{ campo: 'ref', etiqueta: 'Referencia', valor: 'SAL-755343' }]
+            };
+            const resNc = await analyzePaymentReceiptWithAI({
+                dteJson: ncJson,
+                nombreOriginal: 'SALDO A FAVOR - CDS.json',
+                ubicaciones: mockUbicaciones
+            });
+            assert.equal(resNc.es_nota_credito, true);
+            assert.equal(resNc.metodo_pago, 'NOTA_CREDITO');
+            assert.equal(resNc.id_ubicacion_sugerida, 8);
+            assert.equal(resNc.referencia_interna, 'SAL-755343');
+
+            const genJson = {
+                identificacion: { tipoDte: '03', numeroControl: 'DTE-03-M001P001-000000000000056', fecEmi: '2026-12-01' },
+                emisor: { nombre: 'SERVICIOS ADUANALES S.A. DE C.V.' },
+                receptor: { nit: '06140705131021', nombre: 'ANDELSA, S.A. DE C.V.' },
+                cuerpoDocumento: [{ descripcion: 'GESTION DE IMPORTACION' }],
+                resumen: { totalPagar: 188.59, condicionOperacion: 2, pagos: [{ plazo: '02', periodo: 1 }] }
+            };
+            const resGen = await analyzePaymentReceiptWithAI({
+                dteJson: genJson,
+                nombreOriginal: 'andelsa_56.json',
+                ubicaciones: mockUbicaciones
+            });
+            assert.equal(resGen.id_ubicacion_sugerida, 10);
+            assert.equal(resGen.fecha_vencimiento, '2026-12-31');
+            assert.equal(resGen.observacion_sugerida, 'DTE#56');
+
+            assert.throws(() => parseElSalvadorDteJson('{"hello":"world"}'), /No corresponde|DTE/i);
+            assert.throws(() => parseElSalvadorDteJson('{invalid json'), /formato válido/i);
+        });
+
+        it('debe verificar contratos del endpoint analizar-dte-json, CorreoCorporativo, ControlPagosModal y modales nuevos', () => {
+            const opsSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'operaciones.js'), 'utf8');
+            assert.ok(opsSrc.includes("'/operaciones/recordatorios/analizar-dte-json'"));
+
+            const mailSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'pages', 'CorreoCorporativo.jsx'), 'utf8');
+            assert.ok(mailSrc.includes('enqueueDteHandoff'));
+            assert.ok(mailSrc.includes('Enviar DTE a Control de Pagos'));
+
+            const modalSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'ControlPagosModal.jsx'), 'utf8');
+            assert.ok(modalSrc.includes('initialPreloadedReceipt'));
+
+            const batchSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'DteBatchImportModal.jsx'), 'utf8');
+            assert.ok(batchSrc.includes('/operaciones/recordatorios/analizar-dte-json'));
+            assert.ok(batchSrc.includes('table-responsive'));
+
+            const applySrc = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'components', 'AplicarComprobanteModal.jsx'), 'utf8');
+            assert.ok(applySrc.includes('rankPendingMatchesForReceipt'));
         });
     });
 });

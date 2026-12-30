@@ -3082,12 +3082,13 @@ router.post('/operaciones/recordatorios/analizar-comprobante', authenticateToken
         const {
             data_url = null,
             archivo_url = null,
+            dte_json = null,
             nombre_original = '',
             contexto = {}
         } = req.body || {};
 
-        if (!data_url && !archivo_url) {
-            return res.status(400).json({ message: 'Debe proporcionar un comprobante (imagen o PDF) para analizar.' });
+        if (!data_url && !archivo_url && !dte_json) {
+            return res.status(400).json({ message: 'Debe proporcionar un comprobante (imagen, PDF o JSON DTE) para analizar.' });
         }
 
         const db = getDb();
@@ -3095,6 +3096,7 @@ router.post('/operaciones/recordatorios/analizar-comprobante', authenticateToken
         const analisis = await recordatoriosPagosService.analyzePaymentReceiptWithAI({
             dataUrl: data_url,
             archivoUrl: archivo_url,
+            dteJson: dte_json,
             nombreOriginal: nombre_original,
             db,
             externalDb,
@@ -3107,6 +3109,65 @@ router.post('/operaciones/recordatorios/analizar-comprobante', authenticateToken
         });
     } catch (error) {
         sendSafeError(res, error, 'No se pudo leer el comprobante con IA');
+    }
+});
+
+// Análisis determinista en lote (o individual) de archivos JSON DTE oficiales de Hacienda El Salvador (<10 ms, $0 IA)
+router.post('/operaciones/recordatorios/analizar-dte-json', authenticateToken, requirePermission(recordatoriosViewPerms), async (req, res) => {
+    try {
+        const body = req.body || {};
+        const rawItems = Array.isArray(body.items)
+            ? body.items.slice(0, 30)
+            : (body.dte_json ? [{ dte_json: body.dte_json, nombre_original: body.nombre_original || 'dte.json', contexto: body.contexto || {} }] : []);
+
+        if (rawItems.length === 0) {
+            return res.status(400).json({ message: 'Debe proporcionar al menos un archivo JSON DTE para analizar.' });
+        }
+
+        const db = getDb();
+        const externalDb = await getExternalDb().catch(() => null);
+        let ubicaciones = [];
+        if (externalDb) {
+            try {
+                const [uRows] = await externalDb.query('SELECT id, descripcion FROM web_rc_ubicaciones ORDER BY id ASC');
+                ubicaciones = uRows || [];
+            } catch (_) {
+                ubicaciones = [];
+            }
+        }
+
+        const resultados = [];
+        for (let i = 0; i < rawItems.length; i += 1) {
+            const it = rawItems[i] || {};
+            try {
+                const analisis = await recordatoriosPagosService.analyzePaymentReceiptWithAI({
+                    dteJson: it.dte_json,
+                    nombreOriginal: it.nombre_original || `dte_${i + 1}.json`,
+                    db,
+                    externalDb,
+                    ubicaciones,
+                    contexto: it.contexto && typeof it.contexto === 'object' ? it.contexto : {}
+                });
+                resultados.push({ ok: true, index: i, analisis });
+            } catch (itemErr) {
+                resultados.push({
+                    ok: false,
+                    index: i,
+                    nombre_original: String(it.nombre_original || `dte_${i + 1}.json`).slice(0, 120),
+                    error: itemErr?.message || 'JSON DTE inválido'
+                });
+            }
+        }
+
+        res.json({
+            ok: true,
+            total: resultados.length,
+            exitosos: resultados.filter((r) => r.ok).length,
+            resultados,
+            analisis: resultados[0]?.ok ? resultados[0].analisis : null
+        });
+    } catch (error) {
+        sendSafeError(res, error, 'No se pudo procesar el lote JSON DTE');
     }
 });
 

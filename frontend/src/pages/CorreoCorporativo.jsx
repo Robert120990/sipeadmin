@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     Mail, MailOpen, Send, Inbox, Star, Trash2, RefreshCw, Paperclip, Settings,
     Sparkles, Search, Reply, ReplyAll, Forward, Plus, Loader2, Download, Eye,
-    Folder, History, CheckCircle2, AlertCircle, X, Bell, BellOff
+    Folder, History, CheckCircle2, AlertCircle, X, Bell, BellOff, CalendarClock
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -34,6 +34,14 @@ import {
     triggerBrowserDownload,
     uint8ArrayToBase64
 } from '../utils/emailAttachmentPreviewUtils';
+import {
+    enqueueDteHandoff,
+    isImageReceiptFile,
+    isJsonDteFile,
+    isPdfReceiptFile,
+    pairDteFiles,
+    uint8BytesToDataUrl
+} from '../utils/dteHandoff';
 import {
     getNotificationPermission,
     requestPushNotificationPermission,
@@ -123,6 +131,7 @@ export default function CorreoCorporativo() {
     const [composeOpen, setComposeOpen] = useState(false);
     const [composeInitial, setComposeInitial] = useState(null);
     const [previewAttachment, setPreviewAttachment] = useState(null);
+    const [sendingToControlPagos, setSendingToControlPagos] = useState(false);
 
     const accounts = useMemo(() => extractEmailAccounts(config), [config]);
     const maxAccounts = Number(config?.maxAccounts || MAX_USER_EMAIL_ACCOUNTS);
@@ -624,6 +633,76 @@ export default function CorreoCorporativo() {
             triggerBrowserDownload(data.bytes, data.filename, data.contentType);
         } catch (err) {
             addToast(err?.response?.data?.message || 'No se pudo descargar el adjunto.', 'error');
+        }
+    };
+
+    const canAccessControlPagos = useMemo(() => {
+        const role = String(user?.role || '').toLowerCase();
+        if (role === 'admin' || role === 'administrador' || role === 'superadmin') return true;
+        const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+        return perms.includes('/dashboard/operaciones/recordatorios')
+            || perms.includes('manage_recordatorios')
+            || perms.includes('view_recordatorios');
+    }, [user]);
+
+    const dteCompatibleAttachments = useMemo(() => {
+        const list = Array.isArray(activeDetail?.attachments) ? activeDetail.attachments : [];
+        return list
+            .map((att, idx) => ({ att, idx }))
+            .filter(({ att }) => !att?.contentId && (isJsonDteFile(att) || isPdfReceiptFile(att) || isImageReceiptFile(att)));
+    }, [activeDetail]);
+
+    const handleSendEmailDteToControlPagos = async () => {
+        if (!activeDetail || dteCompatibleAttachments.length === 0 || sendingToControlPagos) return;
+        setSendingToControlPagos(true);
+        try {
+            const downloaded = [];
+            for (const { att, idx } of dteCompatibleAttachments.slice(0, 12)) {
+                const data = await fetchEmailAttachmentBytes({
+                    folder: activeFolder,
+                    uid: activeDetail.uid,
+                    accountId: activeDetail.accountId || currentAccountId || null,
+                    attachment: att,
+                    attachmentIndex: Number.isInteger(Number(att.index)) ? Number(att.index) : idx
+                });
+                const mime = data.contentType || att.contentType || 'application/octet-stream';
+                if (isJsonDteFile({ filename: data.filename, contentType: mime })) {
+                    downloaded.push({
+                        filename: data.filename,
+                        contentType: 'application/json',
+                        bytes: data.bytes,
+                        textContent: new TextDecoder('utf-8').decode(data.bytes),
+                        size: data.bytes.length
+                    });
+                } else {
+                    downloaded.push({
+                        filename: data.filename,
+                        nombre_original: data.filename,
+                        contentType: mime,
+                        mime_type: mime,
+                        bytes: data.bytes,
+                        data_url: uint8BytesToDataUrl(data.bytes, mime),
+                        compressed_size: data.bytes.length,
+                        size: data.bytes.length
+                    });
+                }
+            }
+            const pairs = pairDteFiles(downloaded);
+            if (pairs.length === 0) {
+                addToast('No se encontraron adjuntos DTE/PDF válidos para enviar.', 'warning');
+                return;
+            }
+            enqueueDteHandoff({
+                source: 'correo_corporativo',
+                subject: activeDetail.subject || '',
+                pairs
+            });
+            addToast(`Enviando ${pairs.length} documento(s) a Control de Pagos...`, 'success');
+            navigate('/dashboard/operaciones/recordatorios');
+        } catch (err) {
+            addToast(err?.response?.data?.message || err?.message || 'No se pudieron preparar los adjuntos del correo.', 'error');
+        } finally {
+            setSendingToControlPagos(false);
         }
     };
 
@@ -1227,7 +1306,7 @@ export default function CorreoCorporativo() {
                                     )}
 
                                     {Array.isArray(activeDetail.attachments) && activeDetail.attachments.length > 0 && (
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem' }}>
                                             {activeDetail.attachments.map((att, idx) => (
                                                 <div
                                                     key={`${att.filename}-${idx}`}
@@ -1247,6 +1326,30 @@ export default function CorreoCorporativo() {
                                                     <button type="button" onClick={() => handleDownloadAttachment(att, idx)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }} title="Descargar"><Download size={13} /></button>
                                                 </div>
                                             ))}
+                                            {canAccessControlPagos && dteCompatibleAttachments.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    disabled={sendingToControlPagos}
+                                                    onClick={handleSendEmailDteToControlPagos}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '0.35rem',
+                                                        padding: '0.28rem 0.65rem',
+                                                        borderRadius: '7px',
+                                                        fontSize: '0.74rem',
+                                                        fontWeight: 700,
+                                                        border: '1px solid rgba(99, 102, 241, 0.55)',
+                                                        backgroundColor: 'rgba(99, 102, 241, 0.18)',
+                                                        color: '#c7d2fe',
+                                                        cursor: sendingToControlPagos ? 'wait' : 'pointer'
+                                                    }}
+                                                    title="Empareja automáticamente .json + .pdf del DTE y los abre en Control de Pagos"
+                                                >
+                                                    {sendingToControlPagos ? <Loader2 size={13} className="animate-spin" /> : <CalendarClock size={13} />}
+                                                    {sendingToControlPagos ? 'Preparando...' : 'Enviar DTE a Control de Pagos'}
+                                                </button>
+                                            )}
                                         </div>
                                     )}
 
