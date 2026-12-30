@@ -1371,3 +1371,278 @@ test('identificadores / flags de seguimiento en Mi Correo Corporativo (CRUD indi
         assert.ok(mailUiSrc.includes(token), `Falta soporte UI para ${token} en CorreoCorporativo.jsx`);
     }
 });
+
+test('seguridad de correo: bloqueo de imágenes y archivos para remitentes no seguros + remitentes/dominios configurables', async () => {
+    // 1. Preferencias por defecto seguras (bloqueo activo por defecto + filtros de dominios públicos)
+    const defaultPrefs = emailService.normalizeUserEmailPreferences({});
+    assert.equal(defaultPrefs.blockUntrustedImages, true);
+    assert.equal(defaultPrefs.blockUntrustedAttachments, true);
+    assert.equal(defaultPrefs.trustInternalDomains, true);
+    assert.equal(defaultPrefs.trustSavedContacts, true);
+    assert.deepEqual(defaultPrefs.trustedSenders, []);
+    assert.deepEqual(defaultPrefs.trustedDomains, []);
+
+    const cleanedPrefs = emailService.normalizeUserEmailPreferences({
+        trustedSenders: ['Facturacion@PumaEnergy.com', 'invalido', 'facturacion@pumaenergy.com'],
+        trustedDomains: ['@PumaEnergy.com', 'gmail.com', 'outlook.com', 'infile.com.sv']
+    });
+    assert.deepEqual(cleanedPrefs.trustedSenders, ['facturacion@pumaenergy.com']);
+    assert.deepEqual(cleanedPrefs.trustedDomains, ['pumaenergy.com', 'infile.com.sv']);
+
+    // 2. Evaluación de confianza (backend y frontend congruentes)
+    const { evaluateSenderTrust: feEvaluateTrust } = await import('../../frontend/src/utils/emailSecurityUtils.js');
+    for (const evalFn of [emailService.evaluateSenderTrust, feEvaluateTrust]) {
+        // Dominio corporativo confiable
+        assert.equal(evalFn({ senderEmail: 'contabilidad@sipesv.com', accountEmail: 'raul.sosa@sipesv.com' }).trusted, true);
+        assert.equal(evalFn({ senderEmail: 'dte@andelsa.com.sv', accountEmail: 'raul.sosa@sipesv.com' }).reason, 'internal_domain');
+
+        // Cuenta Outlook NO confía automáticamente en cualquier @outlook.com extraño
+        const strangerOutlook = evalFn({ senderEmail: 'desconocido@outlook.com', accountEmail: 'jr_1209@outlook.com' });
+        assert.equal(strangerOutlook.trusted, false);
+        assert.equal(strangerOutlook.isPublicDomain, true);
+
+        // Contacto guardado confiable solo si trustSavedContacts=true
+        const contactRes = evalFn({
+            senderEmail: 'proveedor@externo.sv',
+            accountEmail: 'raul.sosa@sipesv.com',
+            contacts: [{ email: 'proveedor@externo.sv', name: 'Proveedor' }]
+        });
+        assert.equal(contactRes.trusted, true);
+        assert.equal(contactRes.reason, 'saved_contact');
+
+        const contactDisabled = evalFn({
+            senderEmail: 'proveedor@externo.sv',
+            accountEmail: 'raul.sosa@sipesv.com',
+            preferences: { trustSavedContacts: false },
+            contacts: [{ email: 'proveedor@externo.sv', name: 'Proveedor' }]
+        });
+        assert.equal(contactDisabled.trusted, false);
+
+        // Remitente y dominio seguro configurado (incluyendo subdominios)
+        assert.equal(evalFn({
+            senderEmail: 'facturas@sv.pumaenergy.com',
+            accountEmail: 'raul.sosa@sipesv.com',
+            preferences: { trustedDomains: ['pumaenergy.com'] }
+        }).reason, 'trusted_domain');
+
+        assert.equal(evalFn({
+            senderEmail: 'socio@gmail.com',
+            accountEmail: 'raul.sosa@sipesv.com',
+            preferences: { trustedSenders: ['socio@gmail.com'] }
+        }).reason, 'trusted_sender');
+
+        // Externo no configurado -> bloqueado
+        assert.equal(evalFn({ senderEmail: 'spam@desconocido.xyz', accountEmail: 'raul.sosa@sipesv.com' }).trusted, false);
+    }
+
+    // 3. Sanitizador HTML para lectura bloquea imágenes externas, tracking pixels, fondos y CID/data inline
+    const { sanitizeEmailHtmlForReading } = await import('../../frontend/src/utils/emailHtmlUtils.js');
+    const hostileHtml = [
+        '<p>Factura adjunta <a href="https://admin.sipesv.com/ok">Ver portal</a></p>',
+        '<img src="https://tracker.evil.com/pixel.gif" width="1" height="1" />',
+        '<img src="https://cdn.externo.com/banner.png" alt="Promoción" />',
+        '<img src="//cdn.externo.com/proto.jpg" />',
+        '<img src="cid:logo123" alt="Logo" />',
+        '<img src="data:image/png;base64,AAAA" alt="Inline" />',
+        '<table background="https://evil.com/bg.png"><tr><td background="http://evil.com/td.jpg">Hola</td></tr></table>'
+    ].join('');
+
+    const blockedRes = sanitizeEmailHtmlForReading(hostileHtml, {
+        blockExternalImages: true,
+        blockInlineImages: true
+    }, null);
+    assert.ok(!blockedRes.html.includes('tracker.evil.com'), 'Tracking pixel remoto debe eliminarse');
+    assert.ok(!blockedRes.html.includes('cdn.externo.com'), 'Imágenes externas deben bloquearse');
+    assert.ok(!blockedRes.html.includes('evil.com/bg.png'), 'Atributo background remoto debe eliminarse');
+    assert.ok(!blockedRes.html.includes('cid:logo123'), 'Imágenes CID deben bloquearse cuando blockInlineImages=true');
+    assert.ok(!blockedRes.html.includes('data:image/png'), 'Imágenes data: deben bloquearse cuando blockInlineImages=true');
+    assert.ok(blockedRes.html.includes('https://admin.sipesv.com/ok'), 'Enlaces <a href> legítimos deben conservarse');
+    assert.equal(blockedRes.blockedExternalImages, 5);
+    assert.equal(blockedRes.blockedInlineImages, 2);
+    assert.equal(blockedRes.totalBlockedImages, 7);
+
+    const allowedRes = sanitizeEmailHtmlForReading(hostileHtml, {
+        blockExternalImages: false,
+        blockInlineImages: false
+    }, null);
+    assert.equal(allowedRes.totalBlockedImages, 0);
+    assert.ok(allowedRes.html.includes('cdn.externo.com/banner.png'));
+
+    // 4. Rutas: GET /messages/:uid despoja bytes de adjuntos/CID para remitentes no seguros + PUT /trusted-senders
+    const accountRow = {
+        id: 'acc-sec-1',
+        userId: 8,
+        email: 'raul.sosa@sipesv.com',
+        account_label: 'SIPE',
+        is_primary: 1,
+        auth_type: 'password',
+        password: encryptConfigSecret('secret'),
+        imap_host: 'box5644.bluehost.com',
+        imap_port: 993,
+        imap_secure: 1,
+        smtp_host: 'box5644.bluehost.com',
+        smtp_port: 465,
+        smtp_secure: 1,
+        preferences_json: '{}',
+        contacts_json: '[]'
+    };
+
+    const mockDb = {
+        async query(sql, params = []) {
+            const q = String(sql || '').replace(/\s+/g, ' ').trim();
+            if (/^SELECT \* FROM user_email_accounts WHERE userId = \?/i.test(q)) {
+                return [Number(params[0]) === 8 ? [{ ...accountRow }] : []];
+            }
+            if (/^UPDATE user_email_accounts SET preferences_json = \? WHERE id = \? AND userId = \?/i.test(q)) {
+                accountRow.preferences_json = params[0];
+                return [{ affectedRows: 1 }];
+            }
+            return [[]];
+        }
+    };
+
+    const mockEmailSvc = {
+        ...emailService,
+        async getMessageDetails() {
+            return {
+                uid: 77,
+                subject: 'Factura externa',
+                from: [{ name: 'Externo', address: 'cobros@proveedor-nuevo.com' }],
+                to: [{ address: 'raul.sosa@sipesv.com' }],
+                html: '<p>Hola <img src="cid:img1" /></p>',
+                attachments: [
+                    { index: 0, filename: 'logo.png', contentType: 'image/png', size: 120, contentId: 'img1', hasInlineContent: true, contentBase64: 'iVBORw0KGgo=' },
+                    { index: 1, filename: 'factura.pdf', contentType: 'application/pdf', size: 512, contentId: null, hasInlineContent: true, contentBase64: 'JVBERi0xLjQ=' }
+                ]
+            };
+        }
+    };
+
+    const router = createEmailRouter({
+        getDb: () => mockDb,
+        emailService: mockEmailSvc,
+        authenticateToken: (_req, _res, next) => next()
+    });
+    const srv = await startTestServer(router, {
+        id: 8,
+        username: 'raul',
+        nombre: 'Raúl',
+        role_id: 2,
+        role: 'Gerente',
+        permissions: ['/dashboard/correo', 'view_email', 'edit_email']
+    });
+
+    try {
+        // 4a. Remitente externo NO seguro: servidor no entrega contentBase64 ni de imágenes CID ni de adjuntos
+        const untrustedDet = await requestJson(`${srv.baseUrl}/api/email/messages/77?accountId=acc-sec-1&folder=INBOX`);
+        assert.equal(untrustedDet.status, 200);
+        assert.equal(untrustedDet.json.senderTrust.trusted, false);
+        assert.equal(untrustedDet.json.attachments[0].contentBase64, null);
+        assert.equal(untrustedDet.json.attachments[0].blockedByPolicy, true);
+        assert.equal(untrustedDet.json.attachments[1].contentBase64, null);
+        assert.equal(untrustedDet.json.attachments[1].blockedByPolicy, true);
+
+        // 4b. Con allowUntrusted=true (solo tras clic explícito "Mostrar esta vez"), sí entrega inline content
+        const unlockedOnce = await requestJson(`${srv.baseUrl}/api/email/messages/77?accountId=acc-sec-1&folder=INBOX&allowUntrusted=true`);
+        assert.equal(unlockedOnce.status, 200);
+        assert.equal(unlockedOnce.json.attachments[0].contentBase64, 'iVBORw0KGgo=');
+
+        // 4c. Rechazar agregar dominio público (@gmail.com) como dominio seguro (400)
+        const badDomain = await requestJson(`${srv.baseUrl}/api/email/trusted-senders`, {
+            method: 'PUT',
+            body: { accountId: 'acc-sec-1', action: 'add_domain', domain: 'gmail.com' }
+        });
+        assert.equal(badDomain.status, 400);
+
+        // 4d. Rechazar correo malformado en add_sender (400)
+        const badSender = await requestJson(`${srv.baseUrl}/api/email/trusted-senders`, {
+            method: 'PUT',
+            body: { accountId: 'acc-sec-1', action: 'add_sender', email: 'no-es-correo' }
+        });
+        assert.equal(badSender.status, 400);
+
+        // 4e. Agregar remitente como seguro y comprobar que ahora GET /messages/77 lo marca confiable y entrega contenido
+        const trustRes = await requestJson(`${srv.baseUrl}/api/email/trusted-senders`, {
+            method: 'PUT',
+            body: { accountId: 'acc-sec-1', action: 'add_sender', email: 'cobros@proveedor-nuevo.com' }
+        });
+        assert.equal(trustRes.status, 200);
+        assert.deepEqual(trustRes.json.preferences.trustedSenders, ['cobros@proveedor-nuevo.com']);
+
+        const trustedDet = await requestJson(`${srv.baseUrl}/api/email/messages/77?accountId=acc-sec-1&folder=INBOX`);
+        assert.equal(trustedDet.status, 200);
+        assert.equal(trustedDet.json.senderTrust.trusted, true);
+        assert.equal(trustedDet.json.senderTrust.reason, 'trusted_sender');
+        assert.equal(trustedDet.json.attachments[1].contentBase64, 'JVBERi0xLjQ=');
+
+        // 4f. Quitar remitente seguro
+        const rmRes = await requestJson(`${srv.baseUrl}/api/email/trusted-senders`, {
+            method: 'PUT',
+            body: { accountId: 'acc-sec-1', action: 'remove_sender', email: 'cobros@proveedor-nuevo.com' }
+        });
+        assert.equal(rmRes.status, 200);
+        assert.deepEqual(rmRes.json.preferences.trustedSenders, []);
+    } finally {
+        srv.server.close();
+    }
+
+    // 5. Microsoft Graph: no descarga contentBytes de adjuntos si shouldIncludeAttachmentBytes devuelve false
+    const graphUrls = [];
+    const msMockFetch = async (url) => {
+        graphUrls.push(url);
+        if (url.includes('/attachments?')) {
+            return {
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({
+                    value: [{ id: 'att-1', name: 'mal.pdf', contentType: 'application/pdf', size: 2048, isInline: false }]
+                })
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+                id: 'ms-msg-1',
+                subject: 'Prueba Graph',
+                from: { emailAddress: { name: 'Extrano', address: 'x@extrano.com' } },
+                toRecipients: [],
+                hasAttachments: true,
+                isRead: true,
+                body: { contentType: 'html', content: '<p>Hola</p>' }
+            })
+        };
+    };
+    const msDet = await microsoftMailService.getMessageDetails(
+        {
+            id: 'ms-1',
+            userId: 8,
+            email: 'jr_1209@outlook.com',
+            auth_type: 'microsoft_oauth',
+            oauth_access_token: encryptConfigSecret('valid-tok'),
+            oauth_refresh_token: encryptConfigSecret('valid-ref'),
+            oauth_expires_at: new Date(Date.now() + 3600000)
+        },
+        'INBOX',
+        'ms-msg-1',
+        { markSeen: false, shouldIncludeAttachmentBytes: () => false },
+        { fetch: msMockFetch, oauthConfig: { clientId: 'c', clientSecret: 's', tenantId: 'common' } }
+    );
+    assert.ok(graphUrls.some((u) => u.includes('$select=id,name,contentType,size,isInline,contentId')), 'Graph debe consultar solo metadatos sin contentBytes');
+    assert.equal(msDet.attachments[0].contentBase64, null);
+
+    // 6. Contratos UI y reglas AGENTS.md
+    const root = path.resolve(__dirname, '..', '..');
+    const secUtilSrc = fs.readFileSync(path.join(root, 'frontend/src/utils/emailSecurityUtils.js'), 'utf8');
+    assert.ok(!secUtilSrc.includes('gridTemplateColumns') && !secUtilSrc.includes('window.confirm'));
+
+    const correoSrc = fs.readFileSync(path.join(root, 'frontend/src/pages/CorreoCorporativo.jsx'), 'utf8');
+    for (const marker of ['evaluateSenderTrust', 'sanitizeEmailHtmlForReading', '/email/trusted-senders', 'confirmUntrustedAttachmentAction', 'handleAllowImagesOnce']) {
+        assert.ok(correoSrc.includes(marker), `CorreoCorporativo.jsx debe incluir ${marker}`);
+    }
+
+    const settingsSrc = fs.readFileSync(path.join(root, 'frontend/src/components/email/EmailSettingsPanel.jsx'), 'utf8');
+    for (const marker of ['blockUntrustedImages', 'blockUntrustedAttachments', 'trustInternalDomains', 'trustSavedContacts', 'trustedSenders', 'trustedDomains']) {
+        assert.ok(settingsSrc.includes(marker), `EmailSettingsPanel.jsx debe incluir ${marker}`);
+    }
+});

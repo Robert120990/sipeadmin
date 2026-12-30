@@ -1263,6 +1263,80 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
         }
     });
 
+    // 2c. Administrar lista de remitentes y dominios seguros / políticas de bloqueo de imágenes y adjuntos
+    router.put('/trusted-senders', requireEmailPermission('edit'), async (req, res) => {
+        const db = resolveDb();
+        try {
+            const body = req.body || {};
+            const account = await loadUserEmailAccount(req.user.id, body.accountId || req.query.accountId);
+            if (!account) {
+                return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
+            }
+
+            const currentPrefs = svc.normalizeUserEmailPreferences(safeJsonParse(account.preferences_json, {}));
+            const action = String(body.action || 'set').trim().toLowerCase();
+            let nextPrefs = {
+                ...currentPrefs,
+                trustedSenders: [...(currentPrefs.trustedSenders || [])],
+                trustedDomains: [...(currentPrefs.trustedDomains || [])]
+            };
+
+            if (action === 'add_sender') {
+                const rawEmail = String(body.email || '').trim().toLowerCase().replace(/^<|>$/g, '');
+                if (!svc.isValidEmailAddress(rawEmail)) {
+                    return res.status(400).json({ message: 'Ingresa una dirección de correo válida para agregar como remitente seguro.' });
+                }
+                if (!nextPrefs.trustedSenders.includes(rawEmail)) {
+                    nextPrefs.trustedSenders.push(rawEmail);
+                }
+            } else if (action === 'remove_sender') {
+                const rawEmail = String(body.email || '').trim().toLowerCase().replace(/^<|>$/g, '');
+                nextPrefs.trustedSenders = nextPrefs.trustedSenders.filter((e) => e !== rawEmail);
+            } else if (action === 'add_domain') {
+                const rawDomain = String(body.domain || '').trim().toLowerCase().replace(/^@+/, '');
+                if (svc.isPublicEmailDomain(rawDomain)) {
+                    return res.status(400).json({
+                        message: `Por seguridad no se permite confiar en todo el dominio público "@${rawDomain}". Agrega el correo específico del remitente.`
+                    });
+                }
+                const normalized = svc.normalizeDomainList([rawDomain]);
+                if (normalized.length === 0) {
+                    return res.status(400).json({ message: 'Ingresa un dominio válido (ej. pumaenergy.com).' });
+                }
+                if (!nextPrefs.trustedDomains.includes(normalized[0])) {
+                    nextPrefs.trustedDomains.push(normalized[0]);
+                }
+            } else if (action === 'remove_domain') {
+                const rawDomain = String(body.domain || '').trim().toLowerCase().replace(/^@+/, '');
+                nextPrefs.trustedDomains = nextPrefs.trustedDomains.filter((d) => d !== rawDomain);
+            } else if (action === 'set') {
+                if (body.blockUntrustedImages !== undefined) nextPrefs.blockUntrustedImages = Boolean(body.blockUntrustedImages);
+                if (body.blockUntrustedAttachments !== undefined) nextPrefs.blockUntrustedAttachments = Boolean(body.blockUntrustedAttachments);
+                if (body.trustInternalDomains !== undefined) nextPrefs.trustInternalDomains = Boolean(body.trustInternalDomains);
+                if (body.trustSavedContacts !== undefined) nextPrefs.trustSavedContacts = Boolean(body.trustSavedContacts);
+                if (body.trustedSenders !== undefined) nextPrefs.trustedSenders = body.trustedSenders;
+                if (body.trustedDomains !== undefined) nextPrefs.trustedDomains = body.trustedDomains;
+            } else {
+                return res.status(400).json({ message: 'Acción de remitentes seguros no reconocida.' });
+            }
+
+            const finalPrefs = svc.normalizeUserEmailPreferences(nextPrefs);
+            await db.query(
+                'UPDATE user_email_accounts SET preferences_json = ? WHERE id = ? AND userId = ?',
+                [JSON.stringify(finalPrefs), account.id, req.user.id]
+            );
+            emitUserEmailUpdate(req, req.user.id, { type: 'preferences_updated', accountId: account.id });
+
+            return res.json({
+                success: true,
+                accountId: account.id,
+                preferences: finalPrefs
+            });
+        } catch (error) {
+            return handleRouteError(res, error, 'Error al actualizar remitentes seguros');
+        }
+    });
+
     const handleDeleteAccount = async (req, res) => {
         const db = resolveDb();
         try {
@@ -1655,17 +1729,63 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
         }
     });
 
-    // 10. Leer detalle de un correo (con identificador/flag de flujo)
+    // 10. Leer detalle de un correo (con identificador/flag de flujo y protección de remitentes seguros)
     router.get('/messages/:uid', requireEmailPermission('view'), async (req, res) => {
         try {
             const account = await loadUserEmailAccount(req.user.id, req.query.accountId);
             if (!account) return res.status(400).json({ message: 'Configura tu cuenta de correo primero.' });
             const folder = String(req.query.folder || 'INBOX');
-            const detailOpts = { markSeen: req.query.markSeen !== 'false' };
+            const prefs = svc.normalizeUserEmailPreferences(safeJsonParse(account.preferences_json, {}));
+            const contacts = safeJsonParse(account.contacts_json, []);
+            const isOutgoingFolder = /(?:^|[/\\.])(sent|enviad|draft|borrador|outbox|salida)/i.test(folder)
+                || Boolean(prefs.sentFolder && folder.toLowerCase() === prefs.sentFolder.toLowerCase());
+            const allowUntrusted = req.query.allowUntrusted === 'true' || req.query.allowUntrusted === '1';
+
+            const detailOpts = {
+                markSeen: req.query.markSeen !== 'false',
+                shouldIncludeAttachmentBytes: (fromAddress) => {
+                    if (allowUntrusted) return true;
+                    const trust = svc.evaluateSenderTrust({
+                        senderEmail: fromAddress,
+                        accountEmail: account.email,
+                        preferences: prefs,
+                        contacts,
+                        isOutgoing: isOutgoingFolder
+                    });
+                    if (trust.trusted) return true;
+                    return prefs.blockUntrustedAttachments === false && prefs.blockUntrustedImages === false;
+                }
+            };
             const detail = isMicrosoftOAuthAccount(account)
                 ? await msSvc.getMessageDetails(account, folder, req.params.uid, detailOpts, await buildMicrosoftCtx(req))
                 : await svc.getMessageDetails(withUserPrefs(account), folder, req.params.uid, detailOpts);
             if (!detail) return res.status(404).json({ message: 'Correo no encontrado.' });
+
+            const senderTrust = svc.evaluateSenderTrust({
+                senderEmail: detail.from?.[0]?.address || '',
+                accountEmail: account.email,
+                preferences: prefs,
+                contacts,
+                isOutgoing: isOutgoingFolder
+            });
+
+            let safeAttachments = Array.isArray(detail.attachments) ? detail.attachments : [];
+            if (!senderTrust.trusted && !allowUntrusted && safeAttachments.length > 0) {
+                safeAttachments = safeAttachments.map((att) => {
+                    const isInlineImg = Boolean(att?.contentId && /^image\//i.test(String(att?.contentType || '')));
+                    const shouldStrip = isInlineImg
+                        ? prefs.blockUntrustedImages !== false
+                        : prefs.blockUntrustedAttachments !== false;
+                    if (!shouldStrip) return att;
+                    return {
+                        ...att,
+                        hasInlineContent: false,
+                        contentBase64: null,
+                        blockedByPolicy: true
+                    };
+                });
+            }
+
             const tagsMap = await loadWorkflowTagsForUids(resolveDb(), {
                 userId: req.user.id,
                 accountId: account.id,
@@ -1673,7 +1793,14 @@ button{background:#2563eb;color:#fff;border:none;border-radius:8px;padding:.55re
                 uids: [detail.uid || req.params.uid]
             });
             const workflowTag = tagsMap.get(String(detail.uid || req.params.uid)) || null;
-            return res.json({ ...detail, workflowTag, accountId: account.id, accountEmail: account.email });
+            return res.json({
+                ...detail,
+                attachments: safeAttachments,
+                senderTrust,
+                workflowTag,
+                accountId: account.id,
+                accountEmail: account.email
+            });
         } catch (error) {
             return handleRouteError(res, error, 'Error al abrir correo');
         }

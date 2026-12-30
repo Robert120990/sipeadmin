@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Server, KeyRound, CheckCircle2, AlertCircle, Loader2, Save, Trash2,
-    Send, Users, RefreshCw, Plus, Shield, Bell, FileText, Edit3, Star, Mail, X,
+    Send, Users, RefreshCw, Plus, Shield, ShieldCheck, Lock, Bell, FileText, Edit3, Star, Mail, X,
     ExternalLink, Copy
 } from 'lucide-react';
 import RichEmailEditor from './RichEmailEditor';
@@ -18,6 +18,11 @@ import {
     MAX_USER_EMAIL_ACCOUNTS
 } from '../../utils/emailSettingsUtils';
 import { detectPresetSuggestionByEmail } from '../../utils/emailOnboardingUtils';
+import {
+    isPublicEmailDomain,
+    normalizeTrustedDomain,
+    normalizeTrustedSender
+} from '../../utils/emailSecurityUtils';
 import { launchMicrosoftEmailOAuth } from '../../utils/microsoftOAuthPopup';
 import {
     getNotificationPermission,
@@ -64,7 +69,13 @@ const createDefaultPreferences = (globalSettings = {}) => ({
     pushNotifyIncoming: true,
     pushNotifyFailed: true,
     pushSoundEnabled: true,
-    pushCheckIntervalMinutes: 1
+    pushCheckIntervalMinutes: 1,
+    blockUntrustedImages: true,
+    blockUntrustedAttachments: true,
+    trustInternalDomains: true,
+    trustSavedContacts: true,
+    trustedSenders: [],
+    trustedDomains: []
 });
 
 export default function EmailSettingsPanel({
@@ -72,6 +83,7 @@ export default function EmailSettingsPanel({
     user,
     selectedAccountId = null,
     initialAddAccount = false,
+    initialTab = null,
     onCancelAddAccount,
     onSelectAccount,
     onSaved,
@@ -89,7 +101,9 @@ export default function EmailSettingsPanel({
     const [editingAccountId, setEditingAccountId] = useState(null);
     const [isAddingNew, setIsAddingNew] = useState(false);
 
-    const [activeTab, setActiveTab] = useState('account');
+    const [activeTab, setActiveTab] = useState(initialTab || 'account');
+    const [newTrustedSender, setNewTrustedSender] = useState('');
+    const [newTrustedDomain, setNewTrustedDomain] = useState('');
     const [saving, setSaving] = useState(false);
     const [settingPrimary, setSettingPrimary] = useState(false);
     const [testing, setTesting] = useState(false);
@@ -180,6 +194,12 @@ export default function EmailSettingsPanel({
             setTestResult(null);
         }
     }, [initialAddAccount, accounts.length, maxAccounts]);
+
+    useEffect(() => {
+        if (initialTab) {
+            setActiveTab(initialTab);
+        }
+    }, [initialTab]);
 
     // Sincronizar cuenta seleccionada cuando cambie config o props
     useEffect(() => {
@@ -275,7 +295,13 @@ export default function EmailSettingsPanel({
             pushNotifyIncoming: source.preferences?.pushNotifyIncoming !== false,
             pushNotifyFailed: source.preferences?.pushNotifyFailed !== false,
             pushSoundEnabled: source.preferences?.pushSoundEnabled !== false,
-            pushCheckIntervalMinutes: Number(source.preferences?.pushCheckIntervalMinutes ?? 1)
+            pushCheckIntervalMinutes: Number(source.preferences?.pushCheckIntervalMinutes ?? 1),
+            blockUntrustedImages: source.preferences?.blockUntrustedImages !== false,
+            blockUntrustedAttachments: source.preferences?.blockUntrustedAttachments !== false,
+            trustInternalDomains: source.preferences?.trustInternalDomains !== false,
+            trustSavedContacts: source.preferences?.trustSavedContacts !== false,
+            trustedSenders: Array.isArray(source.preferences?.trustedSenders) ? source.preferences.trustedSenders : [],
+            trustedDomains: Array.isArray(source.preferences?.trustedDomains) ? source.preferences.trustedDomains : []
         });
         setTemplates(source.templates || {});
         setContacts(Array.isArray(source.contacts) ? source.contacts : []);
@@ -618,10 +644,57 @@ export default function EmailSettingsPanel({
     const labelStyle = { fontSize: '0.76rem', fontWeight: 600, color: 'var(--text-secondary, #94a3b8)', display: 'block', marginBottom: '0.2rem' };
     const checkLabelStyle = { display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', userSelect: 'none', cursor: 'pointer' };
 
+    const handleAddTrustedSender = () => {
+        const clean = normalizeTrustedSender(newTrustedSender);
+        if (!clean) {
+            addToast('Ingresa un correo electrónico válido (ej. facturacion@proveedor.com).', 'warning');
+            return;
+        }
+        setPreferences((prev) => {
+            const list = Array.isArray(prev.trustedSenders) ? prev.trustedSenders : [];
+            if (list.includes(clean)) return prev;
+            return { ...prev, trustedSenders: [...list, clean] };
+        });
+        setNewTrustedSender('');
+    };
+
+    const handleRemoveTrustedSender = (emailToRemove) => {
+        setPreferences((prev) => ({
+            ...prev,
+            trustedSenders: (prev.trustedSenders || []).filter((e) => e !== emailToRemove)
+        }));
+    };
+
+    const handleAddTrustedDomain = () => {
+        const clean = normalizeTrustedDomain(newTrustedDomain);
+        if (!clean) {
+            addToast('Ingresa un dominio válido (ej. pumaenergy.com o infile.com.sv).', 'warning');
+            return;
+        }
+        if (isPublicEmailDomain(clean)) {
+            addToast(`Por seguridad no se recomienda confiar en todo el proveedor público "@${clean}". Agrégalo como remitente específico.`, 'warning');
+            return;
+        }
+        setPreferences((prev) => {
+            const list = Array.isArray(prev.trustedDomains) ? prev.trustedDomains : [];
+            if (list.includes(clean)) return prev;
+            return { ...prev, trustedDomains: [...list, clean] };
+        });
+        setNewTrustedDomain('');
+    };
+
+    const handleRemoveTrustedDomain = (domainToRemove) => {
+        setPreferences((prev) => ({
+            ...prev,
+            trustedDomains: (prev.trustedDomains || []).filter((d) => d !== domainToRemove)
+        }));
+    };
+
     const tabs = [
         { id: 'account', label: 'Cuenta IMAP/SMTP', icon: Server },
         { id: 'signature', label: 'Firma HTML', icon: Edit3 },
         { id: 'prefs', label: 'Preferencias', icon: Bell },
+        { id: 'security', label: 'Seguridad y Remitentes', icon: ShieldCheck },
         { id: 'templates', label: 'Plantillas', icon: FileText },
         { id: 'contacts', label: `Contactos (${contacts.length})`, icon: Users },
         ...(canManageGlobal ? [{ id: 'global', label: 'Políticas Globales', icon: Shield }] : [])
@@ -1079,6 +1152,186 @@ export default function EmailSettingsPanel({
                                 <option value={5}>Cada 5 min</option>
                                 <option value={10}>Cada 10 min</option>
                             </select>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {activeTab === 'security' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                    <div
+                        className="card glass"
+                        style={{
+                            padding: '0.65rem 0.85rem',
+                            borderLeft: '3px solid #22c55e',
+                            background: 'rgba(34, 197, 94, 0.08)',
+                            fontSize: '0.78rem',
+                            lineHeight: 1.45,
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '0.5rem'
+                        }}
+                    >
+                        <Lock size={15} color="#4ade80" style={{ flexShrink: 0, marginTop: '2px' }} />
+                        <div>
+                            <strong>Protección automática contra descargas y rastreadores:</strong> Por defecto no se cargan imágenes remotas/incrustadas ni se habilita la descarga directa de archivos de remitentes externos hasta que confíes en ellos o los autorices en el correo.
+                        </div>
+                    </div>
+
+                    <div className="form-grid form-grid-2">
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                            <label style={checkLabelStyle}>
+                                <input
+                                    type="checkbox"
+                                    checked={preferences.blockUntrustedImages}
+                                    onChange={(e) => setPreferences({ ...preferences, blockUntrustedImages: e.target.checked })}
+                                    style={{ width: '16px', height: '16px' }}
+                                />
+                                Bloquear imágenes externas e incrustadas de remitentes no seguros
+                            </label>
+                            <label style={checkLabelStyle}>
+                                <input
+                                    type="checkbox"
+                                    checked={preferences.blockUntrustedAttachments}
+                                    onChange={(e) => setPreferences({ ...preferences, blockUntrustedAttachments: e.target.checked })}
+                                    style={{ width: '16px', height: '16px' }}
+                                />
+                                Bloquear descarga y vista previa directa de archivos de remitentes no seguros
+                            </label>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                            <label style={checkLabelStyle}>
+                                <input
+                                    type="checkbox"
+                                    checked={preferences.trustInternalDomains}
+                                    onChange={(e) => setPreferences({ ...preferences, trustInternalDomains: e.target.checked })}
+                                    style={{ width: '16px', height: '16px' }}
+                                />
+                                Confiar automáticamente en dominios corporativos (@sipesv.com, @andelsa.com.sv, @somoscmi.com)
+                            </label>
+                            <label style={checkLabelStyle}>
+                                <input
+                                    type="checkbox"
+                                    checked={preferences.trustSavedContacts}
+                                    onChange={(e) => setPreferences({ ...preferences, trustSavedContacts: e.target.checked })}
+                                    style={{ width: '16px', height: '16px' }}
+                                />
+                                Confiar automáticamente en contactos guardados en mi libreta
+                            </label>
+                        </div>
+                    </div>
+
+                    <div className="form-grid form-grid-2">
+                        <div className="card glass" style={{ padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                            <div>
+                                <strong style={{ fontSize: '0.82rem' }}>Remitentes seguros ({(preferences.trustedSenders || []).length})</strong>
+                                <div style={{ fontSize: '0.73rem', opacity: 0.75 }}>Correos exactos con permiso para mostrar imágenes y abrir adjuntos.</div>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                <input
+                                    type="email"
+                                    value={newTrustedSender}
+                                    onChange={(e) => setNewTrustedSender(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddTrustedSender(); } }}
+                                    placeholder="ej. facturacion@pumaenergy.com"
+                                    style={{ ...inputStyle, flex: '1 1 180px' }}
+                                />
+                                <button
+                                    type="button"
+                                    className="btn-primary"
+                                    onClick={handleAddTrustedSender}
+                                    style={{ height: '36px', fontSize: '0.78rem', padding: '0 0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                >
+                                    <Plus size={14} /> Agregar
+                                </button>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', maxHeight: '140px', overflowY: 'auto' }}>
+                                {(preferences.trustedSenders || []).length === 0 && (
+                                    <span style={{ fontSize: '0.75rem', opacity: 0.65 }}>Sin remitentes manuales agregados.</span>
+                                )}
+                                {(preferences.trustedSenders || []).map((sender) => (
+                                    <span
+                                        key={sender}
+                                        className="badge"
+                                        style={{
+                                            fontSize: '0.73rem',
+                                            padding: '0.2rem 0.45rem',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '0.3rem',
+                                            border: '1px solid rgba(74, 222, 128, 0.35)',
+                                            background: 'rgba(34, 197, 94, 0.12)',
+                                            color: '#bbf7d0'
+                                        }}
+                                    >
+                                        {sender}
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemoveTrustedSender(sender)}
+                                            style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                                            aria-label={`Quitar ${sender}`}
+                                        >
+                                            <X size={12} />
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="card glass" style={{ padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                            <div>
+                                <strong style={{ fontSize: '0.82rem' }}>Dominios seguros ({(preferences.trustedDomains || []).length})</strong>
+                                <div style={{ fontSize: '0.73rem', opacity: 0.75 }}>Dominios corporativos o proveedores confiables (no se permiten correos públicos como gmail/outlook).</div>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                                <input
+                                    type="text"
+                                    value={newTrustedDomain}
+                                    onChange={(e) => setNewTrustedDomain(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddTrustedDomain(); } }}
+                                    placeholder="ej. pumaenergy.com, infile.com.sv"
+                                    style={{ ...inputStyle, flex: '1 1 180px' }}
+                                />
+                                <button
+                                    type="button"
+                                    className="btn-primary"
+                                    onClick={handleAddTrustedDomain}
+                                    style={{ height: '36px', fontSize: '0.78rem', padding: '0 0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                >
+                                    <Plus size={14} /> Agregar
+                                </button>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', maxHeight: '140px', overflowY: 'auto' }}>
+                                {(preferences.trustedDomains || []).length === 0 && (
+                                    <span style={{ fontSize: '0.75rem', opacity: 0.65 }}>Sin dominios manuales agregados.</span>
+                                )}
+                                {(preferences.trustedDomains || []).map((domain) => (
+                                    <span
+                                        key={domain}
+                                        className="badge"
+                                        style={{
+                                            fontSize: '0.73rem',
+                                            padding: '0.2rem 0.45rem',
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '0.3rem',
+                                            border: '1px solid rgba(96, 165, 250, 0.35)',
+                                            background: 'rgba(59, 130, 246, 0.14)',
+                                            color: '#bfdbfe'
+                                        }}
+                                    >
+                                        @{domain}
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemoveTrustedDomain(domain)}
+                                            style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                                            aria-label={`Quitar @${domain}`}
+                                        >
+                                            <X size={12} />
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
                         </div>
                     </div>
                 </div>

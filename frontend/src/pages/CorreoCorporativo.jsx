@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     Mail, MailOpen, Send, Inbox, Star, Trash2, RefreshCw, Paperclip, Settings,
     Sparkles, Search, Reply, ReplyAll, Forward, Plus, Loader2, Download, Eye,
-    Folder, History, CheckCircle2, AlertCircle, X, Bell, BellOff, CalendarClock, Flag
+    Folder, History, CheckCircle2, AlertCircle, X, Bell, BellOff, CalendarClock, Flag,
+    ShieldCheck, ShieldAlert, Lock, Unlock, ImageOff
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
@@ -17,8 +18,10 @@ import {
     MAX_EMAIL_ATTACHMENTS,
     MAX_EMAIL_TOTAL_BYTES,
     plainTextToHtml,
+    sanitizeEmailHtmlForReading,
     sanitizeEmailHtmlWithDomPurify
 } from '../utils/emailHtmlUtils';
+import { evaluateSenderTrust } from '../utils/emailSecurityUtils';
 import {
     extractEmailAccounts,
     formatBytes,
@@ -83,6 +86,10 @@ export default function CorreoCorporativo() {
 
     const [viewMode, setViewMode] = useState('mailbox'); // mailbox | history | settings
     const [settingsAddMode, setSettingsAddMode] = useState(false);
+    const [settingsInitialTab, setSettingsInitialTab] = useState(null);
+    const [unlockedImagesKeys, setUnlockedImagesKeys] = useState(() => new Set());
+    const [unlockedAttachmentsKeys, setUnlockedAttachmentsKeys] = useState(() => new Set());
+    const [savingTrust, setSavingTrust] = useState(false);
     const [config, setConfig] = useState(null);
     const [activeAccountId, setActiveAccountId] = useState(() => {
         try {
@@ -178,6 +185,8 @@ export default function CorreoCorporativo() {
         setFolderTags({ counts: {}, totalTagged: 0, items: [] });
         setQuickTagPickerUid(null);
         setSettingsAddMode(false);
+        setUnlockedImagesKeys(new Set());
+        setUnlockedAttachmentsKeys(new Set());
     }, [currentAccountId, persistActiveAccount]);
 
     const loadConfig = useCallback(async () => {
@@ -634,10 +643,153 @@ export default function CorreoCorporativo() {
         }
     };
 
+    const isOutgoing = isOutgoingMailbox(activeFolder, mailboxes, activeAccount?.preferences?.sentFolder);
+
+    const activeMsgSecurityKey = activeDetail
+        ? `${currentAccountId}::${activeFolder}::${activeDetail.uid}`
+        : '';
+
+    const senderTrust = useMemo(() => {
+        if (!activeDetail) {
+            return { trusted: true, reason: 'none', reasonLabel: '', senderEmail: '', senderDomain: '', isPublicDomain: false };
+        }
+        return evaluateSenderTrust({
+            senderEmail: activeDetail.from?.[0]?.address || '',
+            accountEmail: activeAccount?.email || '',
+            preferences: activeAccount?.preferences || {},
+            contacts: activeAccount?.contacts || [],
+            isOutgoing
+        });
+    }, [activeDetail, activeAccount?.email, activeAccount?.preferences, activeAccount?.contacts, isOutgoing]);
+
+    const blockImagesPolicy = activeAccount?.preferences?.blockUntrustedImages !== false;
+    const blockAttachmentsPolicy = activeAccount?.preferences?.blockUntrustedAttachments !== false;
+    const imagesBlocked = Boolean(
+        activeDetail && !senderTrust.trusted && blockImagesPolicy && !unlockedImagesKeys.has(activeMsgSecurityKey)
+    );
+    const attachmentsBlocked = Boolean(
+        activeDetail && !senderTrust.trusted && blockAttachmentsPolicy && !unlockedAttachmentsKeys.has(activeMsgSecurityKey)
+    );
+
+    const applyUpdatedAccountPreferences = useCallback((targetAccountId, nextPrefs) => {
+        if (!nextPrefs) return;
+        setConfig((prev) => {
+            if (!prev) return prev;
+            const updatedAccounts = Array.isArray(prev.accounts)
+                ? prev.accounts.map((acc) => (
+                    String(acc.id) === String(targetAccountId)
+                        ? { ...acc, preferences: nextPrefs }
+                        : acc
+                ))
+                : prev.accounts;
+            return {
+                ...prev,
+                ...(String(prev.id) === String(targetAccountId) ? { preferences: nextPrefs } : {}),
+                ...(updatedAccounts ? { accounts: updatedAccounts } : {})
+            };
+        });
+    }, []);
+
+    const refreshActiveDetailContent = useCallback(async ({ allowUntrusted = false } = {}) => {
+        if (!activeDetail?.uid) return;
+        try {
+            const { data } = await api.get(`/email/messages/${encodeURIComponent(activeDetail.uid)}`, {
+                params: {
+                    folder: activeFolder,
+                    accountId: activeDetail.accountId || currentAccountId || undefined,
+                    markSeen: 'false',
+                    ...(allowUntrusted ? { allowUntrusted: 'true' } : {})
+                }
+            });
+            if (data) {
+                setActiveDetail((prev) => (prev && String(prev.uid) === String(data.uid) ? data : prev));
+            }
+        } catch {
+            // Best-effort para hidratar imágenes CID tras desbloqueo
+        }
+    }, [activeDetail?.uid, activeDetail?.accountId, activeFolder, currentAccountId]);
+
+    const handleAllowImagesOnce = async () => {
+        if (!activeDetail || !activeMsgSecurityKey) return;
+        setUnlockedImagesKeys((prev) => {
+            const next = new Set(prev);
+            next.add(activeMsgSecurityKey);
+            return next;
+        });
+        const hasStrippedInline = (activeDetail.attachments || []).some(
+            (a) => a?.contentId && (!a.contentBase64 || a.blockedByPolicy)
+        );
+        if (hasStrippedInline) {
+            await refreshActiveDetailContent({ allowUntrusted: true });
+        }
+    };
+
+    const handleAllowAttachmentsOnce = async () => {
+        if (!activeDetail || !activeMsgSecurityKey) return;
+        const senderLabel = senderTrust.senderEmail || 'remitente externo';
+        const ok = await confirm(
+            `Los archivos adjuntos de este correo provienen de un remitente no configurado como seguro (${senderLabel}). ¿Confirmas que confías en su contenido y deseas habilitar la vista previa y descarga solo para este mensaje?`,
+            { variant: 'danger' }
+        );
+        if (!ok) return;
+        setUnlockedAttachmentsKeys((prev) => {
+            const next = new Set(prev);
+            next.add(activeMsgSecurityKey);
+            return next;
+        });
+        addToast('Descarga y vista previa de archivos habilitada solo para este correo.', 'warning');
+    };
+
+    const handleTrustSender = async (mode = 'sender') => {
+        if (!canEditEmail || !activeDetail || savingTrust) return;
+        const isDomain = mode === 'domain';
+        if (isDomain && (!senderTrust.senderDomain || senderTrust.isPublicDomain)) return;
+        if (!isDomain && !senderTrust.senderEmail) return;
+
+        setSavingTrust(true);
+        try {
+            const payload = isDomain
+                ? { accountId: currentAccountId || undefined, action: 'add_domain', domain: senderTrust.senderDomain }
+                : { accountId: currentAccountId || undefined, action: 'add_sender', email: senderTrust.senderEmail };
+            const { data } = await api.put('/email/trusted-senders', payload);
+            if (data?.preferences) {
+                applyUpdatedAccountPreferences(data.accountId || currentAccountId, data.preferences);
+            }
+            const hadBlocked = (activeDetail.attachments || []).some((a) => a?.blockedByPolicy || (a?.contentId && !a?.contentBase64));
+            if (hadBlocked) {
+                await refreshActiveDetailContent({ allowUntrusted: false });
+            }
+            addToast(
+                isDomain
+                    ? `Dominio @${senderTrust.senderDomain} agregado a tus dominios seguros.`
+                    : `Remitente ${senderTrust.senderEmail} agregado a tus remitentes seguros.`,
+                'success'
+            );
+        } catch (err) {
+            addToast(err?.response?.data?.message || 'No se pudo agregar a remitentes seguros.', 'error');
+        } finally {
+            setSavingTrust(false);
+        }
+    };
+
+    const confirmUntrustedAttachmentAction = async (actionLabel, fileLabel = '') => {
+        if (!attachmentsBlocked) return true;
+        const senderLabel = senderTrust.senderEmail || 'remitente externo';
+        const targetText = fileLabel ? `"${fileLabel}"` : 'estos archivos adjuntos';
+        return confirm(
+            `El remitente (${senderLabel}) no está configurado como seguro. ¿Confirmas que confías en ${targetText} y deseas ${actionLabel}?`,
+            { variant: 'danger' }
+        );
+    };
+
     const buildSafeQuotedHtml = (detail) => {
         const raw = detail?.html || plainTextToHtml(detail?.text || '');
-        const withCid = resolveInlineCidImages(raw, detail?.attachments || []);
-        return sanitizeEmailHtmlWithDomPurify(withCid);
+        const shouldBlock = Boolean(activeDetail && detail?.uid === activeDetail.uid && imagesBlocked);
+        const prepared = shouldBlock ? raw : resolveInlineCidImages(raw, detail?.attachments || []);
+        return sanitizeEmailHtmlWithDomPurify(prepared, {
+            blockExternalImages: shouldBlock,
+            blockInlineImages: shouldBlock
+        });
     };
 
     const handleReply = (replyAll = false, prefillText = '') => {
@@ -674,6 +826,14 @@ export default function CorreoCorporativo() {
         const sourceAtts = (Array.isArray(detail.attachments) ? detail.attachments : []).filter((att) => !att.contentId);
         const forwardedAttachments = [];
         let skippedCount = 0;
+
+        if (sourceAtts.length > 0 && attachmentsBlocked) {
+            const allowFwdAtts = await confirmUntrustedAttachmentAction(
+                `descargar e incluir ${sourceAtts.length} adjunto(s) al reenviar`,
+                `${sourceAtts.length} archivo(s)`
+            );
+            if (!allowFwdAtts) return;
+        }
 
         if (sourceAtts.length > 0) {
             setPreparingForward(true);
@@ -748,7 +908,19 @@ export default function CorreoCorporativo() {
         }
     };
 
+    const handlePreviewAttachment = async (att, idx) => {
+        if (attachmentsBlocked) {
+            const ok = await confirmUntrustedAttachmentAction('abrir su vista previa', att?.filename || 'este archivo');
+            if (!ok) return;
+        }
+        setPreviewAttachment({ att, idx });
+    };
+
     const handleDownloadAttachment = async (att, idx) => {
+        if (attachmentsBlocked) {
+            const ok = await confirmUntrustedAttachmentAction('descargarlo en tu equipo', att?.filename || 'este archivo');
+            if (!ok) return;
+        }
         try {
             const data = await fetchEmailAttachmentBytes({
                 folder: activeFolder,
@@ -781,6 +953,13 @@ export default function CorreoCorporativo() {
 
     const handleSendEmailDteToControlPagos = async () => {
         if (!activeDetail || dteCompatibleAttachments.length === 0 || sendingToControlPagos) return;
+        if (attachmentsBlocked) {
+            const ok = await confirmUntrustedAttachmentAction(
+                'descargar los adjuntos DTE/PDF y enviarlos a Control de Pagos',
+                `${dteCompatibleAttachments.length} archivo(s) DTE/PDF`
+            );
+            if (!ok) return;
+        }
         setSendingToControlPagos(true);
         try {
             const downloaded = [];
@@ -845,13 +1024,30 @@ export default function CorreoCorporativo() {
         }
     };
 
-    const isOutgoing = isOutgoingMailbox(activeFolder, mailboxes, activeAccount?.preferences?.sentFolder);
-    const renderedDetailHtml = useMemo(() => {
-        if (!activeDetail) return '';
+    const renderedDetail = useMemo(() => {
+        if (!activeDetail) {
+            return { html: '', blockedExternalImages: 0, blockedInlineImages: 0, totalBlockedImages: 0 };
+        }
         const raw = activeDetail.html || plainTextToHtml(activeDetail.text || '');
-        const withCid = resolveInlineCidImages(raw, activeDetail.attachments || []);
-        return sanitizeEmailHtmlWithDomPurify(withCid);
-    }, [activeDetail]);
+        const sourceHtml = imagesBlocked ? raw : resolveInlineCidImages(raw, activeDetail.attachments || []);
+        const sanitized = sanitizeEmailHtmlForReading(sourceHtml, {
+            blockExternalImages: imagesBlocked,
+            blockInlineImages: imagesBlocked
+        });
+        const serverStrippedInlineCount = imagesBlocked
+            ? (Array.isArray(activeDetail.attachments)
+                ? activeDetail.attachments.filter((a) => a?.contentId && (a?.blockedByPolicy || !a?.contentBase64)).length
+                : 0)
+            : 0;
+        const blockedInlineImages = Math.max(sanitized.blockedInlineImages, serverStrippedInlineCount);
+        return {
+            html: sanitized.html,
+            blockedExternalImages: sanitized.blockedExternalImages,
+            blockedInlineImages,
+            totalBlockedImages: sanitized.blockedExternalImages + blockedInlineImages
+        };
+    }, [activeDetail, imagesBlocked]);
+    const renderedDetailHtml = renderedDetail.html;
 
     const activeInboxUnseen = useMemo(() => {
         const inboxBox = mailboxes.find((mb) => mb?.specialUse === '\\Inbox' || /^inbox$/i.test(String(mb?.path || '')));
@@ -983,7 +1179,7 @@ export default function CorreoCorporativo() {
                         <button
                             type="button"
                             className={viewMode === 'settings' ? 'btn-primary' : 'btn-secondary'}
-                            onClick={() => { setSettingsAddMode(false); setViewMode('settings'); }}
+                            onClick={() => { setSettingsAddMode(false); setSettingsInitialTab(null); setViewMode('settings'); }}
                             style={{ height: '36px', padding: '0 0.8rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                         >
                             <Settings size={14} /> Configuración
@@ -1138,6 +1334,7 @@ export default function CorreoCorporativo() {
                         user={user}
                         selectedAccountId={currentAccountId}
                         initialAddAccount={settingsAddMode}
+                        initialTab={settingsInitialTab}
                         onCancelAddAccount={() => setSettingsAddMode(false)}
                         onSelectAccount={(accId) => {
                             setSettingsAddMode(false);
@@ -1754,12 +1951,132 @@ export default function CorreoCorporativo() {
                                     <div>
                                         <h2 style={{ margin: '0 0 0.3rem 0', fontSize: '1.05rem' }}>{activeDetail.subject}</h2>
                                         <div style={{ fontSize: '0.78rem', opacity: 0.85 }}>
-                                            <div><strong>De:</strong> {(activeDetail.from || []).map((f) => `${f.name || ''} <${f.address}>`).join(', ')}</div>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem' }}>
+                                                <span><strong>De:</strong> {(activeDetail.from || []).map((f) => `${f.name || ''} <${f.address}>`).join(', ')}</span>
+                                                <span
+                                                    title={senderTrust.reasonLabel}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '0.25rem',
+                                                        padding: '0.1rem 0.45rem',
+                                                        borderRadius: '10px',
+                                                        fontSize: '0.68rem',
+                                                        fontWeight: 700,
+                                                        border: senderTrust.trusted
+                                                            ? '1px solid rgba(74, 222, 128, 0.4)'
+                                                            : '1px solid rgba(251, 191, 36, 0.45)',
+                                                        backgroundColor: senderTrust.trusted
+                                                            ? 'rgba(34, 197, 94, 0.14)'
+                                                            : 'rgba(245, 158, 11, 0.14)',
+                                                        color: senderTrust.trusted ? '#86efac' : '#fde68a'
+                                                    }}
+                                                >
+                                                    {senderTrust.trusted ? <ShieldCheck size={11} /> : <ShieldAlert size={11} />}
+                                                    {senderTrust.trusted ? 'Remitente seguro' : 'Externo no verificado'}
+                                                </span>
+                                                {canEditEmail && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setSettingsAddMode(false); setSettingsInitialTab('security'); setViewMode('settings'); }}
+                                                        style={{
+                                                            background: 'transparent',
+                                                            border: 'none',
+                                                            color: '#93c5fd',
+                                                            fontSize: '0.7rem',
+                                                            cursor: 'pointer',
+                                                            padding: 0,
+                                                            textDecoration: 'underline'
+                                                        }}
+                                                    >
+                                                        Remitentes seguros
+                                                    </button>
+                                                )}
+                                            </div>
                                             <div><strong>Para:</strong> {(activeDetail.to || []).map((t) => t.address).join(', ')}</div>
                                             {(activeDetail.cc || []).length > 0 && <div><strong>CC:</strong> {activeDetail.cc.map((c) => c.address).join(', ')}</div>}
                                             <div><strong>Fecha:</strong> {new Date(activeDetail.date).toLocaleString('es-SV')}</div>
                                         </div>
                                     </div>
+
+                                    {!senderTrust.trusted && (
+                                        (imagesBlocked && renderedDetail.totalBlockedImages > 0)
+                                        || (attachmentsBlocked && Array.isArray(activeDetail.attachments) && activeDetail.attachments.length > 0)
+                                    ) && (
+                                        <div
+                                            className="card glass"
+                                            style={{
+                                                padding: '0.6rem 0.75rem',
+                                                border: '1px solid rgba(251, 191, 36, 0.48)',
+                                                backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '0.45rem',
+                                                fontSize: '0.76rem'
+                                            }}
+                                        >
+                                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.45rem', color: '#fef3c7', lineHeight: 1.4 }}>
+                                                <ShieldAlert size={15} color="#fbbf24" style={{ flexShrink: 0, marginTop: '1px' }} />
+                                                <div>
+                                                    <strong>Contenido protegido por seguridad:</strong>{' '}
+                                                    {senderTrust.senderEmail ? `${senderTrust.senderEmail} no está en tu lista de remitentes seguros.` : 'Este remitente no está configurado como seguro.'}{' '}
+                                                    {[
+                                                        imagesBlocked && renderedDetail.totalBlockedImages > 0
+                                                            ? `Se bloquearon ${renderedDetail.totalBlockedImages} imagen(es)`
+                                                            : null,
+                                                        attachmentsBlocked && Array.isArray(activeDetail.attachments) && activeDetail.attachments.length > 0
+                                                            ? `se restringió la descarga de ${activeDetail.attachments.length} archivo(s)`
+                                                            : null
+                                                    ].filter(Boolean).join(' y ')}.
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                                                {imagesBlocked && renderedDetail.totalBlockedImages > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-secondary"
+                                                        onClick={handleAllowImagesOnce}
+                                                        style={{ height: '28px', fontSize: '0.72rem', padding: '0 0.6rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                                    >
+                                                        <ImageOff size={12} /> Mostrar imágenes (esta vez)
+                                                    </button>
+                                                )}
+                                                {attachmentsBlocked && Array.isArray(activeDetail.attachments) && activeDetail.attachments.length > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-secondary"
+                                                        onClick={handleAllowAttachmentsOnce}
+                                                        style={{ height: '28px', fontSize: '0.72rem', padding: '0 0.6rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                                    >
+                                                        <Unlock size={12} /> Habilitar archivos (esta vez)
+                                                    </button>
+                                                )}
+                                                {canEditEmail && senderTrust.senderEmail && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-primary"
+                                                        disabled={savingTrust}
+                                                        onClick={() => handleTrustSender('sender')}
+                                                        style={{ height: '28px', fontSize: '0.72rem', padding: '0 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                                    >
+                                                        {savingTrust ? <Loader2 size={12} className="spin" /> : <ShieldCheck size={12} />}
+                                                        Confiar en {senderTrust.senderEmail}
+                                                    </button>
+                                                )}
+                                                {canEditEmail && senderTrust.senderDomain && !senderTrust.isPublicDomain && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-secondary"
+                                                        disabled={savingTrust}
+                                                        onClick={() => handleTrustSender('domain')}
+                                                        style={{ height: '28px', fontSize: '0.72rem', padding: '0 0.6rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                                    >
+                                                        Confiar en @{senderTrust.senderDomain}
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
 
                                     {aiReadingLoading && (
                                         <div className="card glass" style={{ padding: '0.6rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -1818,13 +2135,20 @@ export default function CorreoCorporativo() {
                                                         padding: '0.25rem 0.5rem',
                                                         borderRadius: '6px',
                                                         fontSize: '0.75rem',
-                                                        border: '1px solid var(--border-color, rgba(255,255,255,0.14))'
+                                                        border: attachmentsBlocked
+                                                            ? '1px solid rgba(251, 191, 36, 0.45)'
+                                                            : '1px solid var(--border-color, rgba(255,255,255,0.14))',
+                                                        backgroundColor: attachmentsBlocked ? 'rgba(245, 158, 11, 0.08)' : 'transparent'
                                                     }}
+                                                    title={attachmentsBlocked ? 'Archivo protegido: remitente no configurado como seguro (requiere confirmación)' : att.filename}
                                                 >
-                                                    <Paperclip size={12} />
+                                                    {attachmentsBlocked ? <Lock size={12} color="#fbbf24" /> : <Paperclip size={12} />}
                                                     <span>{att.filename} ({formatBytes(att.size)})</span>
-                                                    <button type="button" onClick={() => setPreviewAttachment({ att, idx })} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }} title="Vista previa"><Eye size={13} /></button>
-                                                    <button type="button" onClick={() => handleDownloadAttachment(att, idx)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }} title="Descargar"><Download size={13} /></button>
+                                                    {attachmentsBlocked && (
+                                                        <span style={{ fontSize: '0.66rem', color: '#fde68a', fontWeight: 700 }}>Bloqueado</span>
+                                                    )}
+                                                    <button type="button" onClick={() => handlePreviewAttachment(att, idx)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }} title={attachmentsBlocked ? 'Confirmar para vista previa' : 'Vista previa'}><Eye size={13} /></button>
+                                                    <button type="button" onClick={() => handleDownloadAttachment(att, idx)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0 }} title={attachmentsBlocked ? 'Confirmar para descargar' : 'Descargar'}><Download size={13} /></button>
                                                 </div>
                                             ))}
                                             {canAccessControlPagos && dteCompatibleAttachments.length > 0 && (

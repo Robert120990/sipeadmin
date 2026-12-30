@@ -584,14 +584,21 @@ async function getMessageDetails(account, folder = 'INBOX', uid, options = {}, c
     let attachments = [];
     if (msg.hasAttachments || /cid:/i.test(html)) {
         try {
-            const attRes = await graphRequest(account, `/me/messages/${encodeURIComponent(msgId)}/attachments?$top=50`, {}, ctx);
+            const fromAddress = msg.from ? mapGraphRecipient(msg.from).address : '';
+            const includeBytes = typeof options.shouldIncludeAttachmentBytes === 'function'
+                ? Boolean(options.shouldIncludeAttachmentBytes(fromAddress))
+                : true;
+            const attEndpoint = includeBytes
+                ? `/me/messages/${encodeURIComponent(msgId)}/attachments?$top=50`
+                : `/me/messages/${encodeURIComponent(msgId)}/attachments?$select=id,name,contentType,size,isInline,contentId&$top=50`;
+            const attRes = await graphRequest(account, attEndpoint, {}, ctx);
             const rawAtts = (Array.isArray(attRes?.value) ? attRes.value : [])
                 .filter((a) => !a['@odata.type'] || a['@odata.type'] === '#microsoft.graph.fileAttachment');
 
             const prepared = rawAtts.map((a, index) => {
                 const safeName = emailService.sanitizeAttachmentFilename(a.name || `adjunto-${index + 1}`);
                 const contentType = emailService.resolveAttachmentMimeType(safeName, a.contentType);
-                const rawB64 = String(a.contentBytes || '').replace(/\s+/g, '');
+                const rawB64 = includeBytes ? String(a.contentBytes || '').replace(/\s+/g, '') : '';
                 const byteSize = Number(a.size || (rawB64 ? Buffer.byteLength(rawB64, 'base64') : 0));
                 const isInlineCidImage = Boolean((a.isInline || a.contentId) && /^image\//i.test(contentType));
                 return {
@@ -608,11 +615,13 @@ async function getMessageDetails(account, folder = 'INBOX', uid, options = {}, c
 
             let remainingBudget = MAX_TOTAL_INLINE_BYTES;
             const inlineAllowed = new Set();
-            const prioritized = [...prepared.filter((i) => i.isInlineCidImage), ...prepared.filter((i) => !i.isInlineCidImage)];
-            for (const item of prioritized) {
-                if (item.rawB64 && item.size < MAX_INLINE_PREVIEW_BYTES && item.size <= remainingBudget) {
-                    inlineAllowed.add(item.index);
-                    remainingBudget -= item.size;
+            if (includeBytes) {
+                const prioritized = [...prepared.filter((i) => i.isInlineCidImage), ...prepared.filter((i) => !i.isInlineCidImage)];
+                for (const item of prioritized) {
+                    if (item.rawB64 && item.size < MAX_INLINE_PREVIEW_BYTES && item.size <= remainingBudget) {
+                        inlineAllowed.add(item.index);
+                        remainingBudget -= item.size;
+                    }
                 }
             }
 

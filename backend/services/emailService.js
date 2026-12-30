@@ -58,6 +58,18 @@ const ALLOWED_PUSH_INTERVALS = new Set([0, 0.5, 1, 2, 5, 10]);
 
 const PRIORITY_CONTACT_DOMAINS = ['sipesv.com', 'andelsa.com.sv', 'somoscmi.com'];
 
+const PUBLIC_EMAIL_DOMAINS = new Set([
+    'gmail.com', 'googlemail.com',
+    'outlook.com', 'outlook.es', 'hotmail.com', 'hotmail.es', 'live.com', 'live.com.mx', 'msn.com',
+    'yahoo.com', 'yahoo.es', 'ymail.com',
+    'icloud.com', 'me.com', 'mac.com',
+    'proton.me', 'protonmail.com', 'pm.me',
+    'aol.com', 'zoho.com', 'gmx.com', 'yandex.com', 'mail.com'
+]);
+
+const MAX_TRUSTED_SENDERS = 200;
+const MAX_TRUSTED_DOMAINS = 100;
+
 const DEFAULT_EMAIL_GLOBAL_SETTINGS = {
     defaultImapHost: 'box5644.bluehost.com',
     defaultImapPort: 993,
@@ -84,7 +96,13 @@ const DEFAULT_USER_EMAIL_PREFERENCES = {
     pushNotifyIncoming: true,
     pushNotifyFailed: true,
     pushSoundEnabled: true,
-    pushCheckIntervalMinutes: 1
+    pushCheckIntervalMinutes: 1,
+    blockUntrustedImages: true,
+    blockUntrustedAttachments: true,
+    trustInternalDomains: true,
+    trustSavedContacts: true,
+    trustedSenders: [],
+    trustedDomains: []
 };
 
 const BLOCKED_EXTENSIONS = new Set([
@@ -533,6 +551,150 @@ function normalizeEmailGlobalSettings(raw = {}) {
     };
 }
 
+function normalizeTrustedSendersList(raw) {
+    const items = Array.isArray(raw) ? raw : String(raw ?? '').split(/[,;\s\n]+/);
+    const seen = new Set();
+    const out = [];
+    for (const item of items) {
+        const cleaned = String(item || '').trim().toLowerCase().replace(/^<|>$/g, '');
+        if (!cleaned || !EMAIL_REGEX.test(cleaned) || cleaned.length > 254) continue;
+        if (!seen.has(cleaned)) {
+            seen.add(cleaned);
+            out.push(cleaned);
+            if (out.length >= MAX_TRUSTED_SENDERS) break;
+        }
+    }
+    return out;
+}
+
+function isPublicEmailDomain(rawDomain) {
+    const clean = String(rawDomain || '').trim().toLowerCase().replace(/^@+/, '');
+    return Boolean(clean && PUBLIC_EMAIL_DOMAINS.has(clean));
+}
+
+function extractEmailDomain(rawEmail) {
+    const clean = String(rawEmail || '').trim().toLowerCase();
+    const match = clean.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+    const addr = match ? match[1] : clean;
+    const at = addr.lastIndexOf('@');
+    if (at <= 0 || at === addr.length - 1) return '';
+    return addr.slice(at + 1);
+}
+
+function normalizeEmailAddressValue(rawEmail) {
+    if (rawEmail && typeof rawEmail === 'object') {
+        return normalizeEmailAddressValue(rawEmail.address || rawEmail.email || '');
+    }
+    const clean = String(rawEmail || '').trim().toLowerCase();
+    const match = clean.match(/<([^<>@\s]+@[^<>@\s]+)>/);
+    const addr = (match ? match[1] : clean).trim();
+    return EMAIL_REGEX.test(addr) ? addr : '';
+}
+
+function domainMatchesTarget(senderDomain, targetDomain) {
+    if (!senderDomain || !targetDomain) return false;
+    return senderDomain === targetDomain || senderDomain.endsWith(`.${targetDomain}`);
+}
+
+function evaluateSenderTrust({
+    senderEmail = '',
+    accountEmail = '',
+    preferences = {},
+    contacts = [],
+    isOutgoing = false
+} = {}) {
+    const prefs = normalizeUserEmailPreferences(preferences);
+    const normalizedSender = normalizeEmailAddressValue(senderEmail);
+    const normalizedAccount = normalizeEmailAddressValue(accountEmail);
+    const senderDomain = extractEmailDomain(normalizedSender);
+    const accountDomain = extractEmailDomain(normalizedAccount);
+    const isPublicDomain = isPublicEmailDomain(senderDomain);
+
+    if (isOutgoing || (normalizedSender && normalizedAccount && normalizedSender === normalizedAccount)) {
+        return {
+            trusted: true,
+            reason: 'own_account',
+            reasonLabel: 'Tu propia cuenta / Enviados',
+            senderEmail: normalizedSender,
+            senderDomain,
+            isPublicDomain
+        };
+    }
+
+    if (!normalizedSender) {
+        return {
+            trusted: false,
+            reason: 'unknown_sender',
+            reasonLabel: 'Remitente no identificado',
+            senderEmail: '',
+            senderDomain: '',
+            isPublicDomain: false
+        };
+    }
+
+    if (prefs.trustedSenders.includes(normalizedSender)) {
+        return {
+            trusted: true,
+            reason: 'trusted_sender',
+            reasonLabel: 'Remitente seguro configurado',
+            senderEmail: normalizedSender,
+            senderDomain,
+            isPublicDomain
+        };
+    }
+
+    if (senderDomain && prefs.trustedDomains.some((d) => domainMatchesTarget(senderDomain, d))) {
+        return {
+            trusted: true,
+            reason: 'trusted_domain',
+            reasonLabel: 'Dominio seguro configurado',
+            senderEmail: normalizedSender,
+            senderDomain,
+            isPublicDomain
+        };
+    }
+
+    if (prefs.trustInternalDomains !== false && senderDomain) {
+        const internalList = [...PRIORITY_CONTACT_DOMAINS];
+        if (accountDomain && !isPublicEmailDomain(accountDomain) && !internalList.includes(accountDomain)) {
+            internalList.push(accountDomain);
+        }
+        if (internalList.some((d) => domainMatchesTarget(senderDomain, d))) {
+            return {
+                trusted: true,
+                reason: 'internal_domain',
+                reasonLabel: 'Dominio corporativo confiable',
+                senderEmail: normalizedSender,
+                senderDomain,
+                isPublicDomain
+            };
+        }
+    }
+
+    if (prefs.trustSavedContacts !== false && Array.isArray(contacts) && contacts.length > 0) {
+        const inContacts = contacts.some((c) => normalizeEmailAddressValue(c?.email || c) === normalizedSender);
+        if (inContacts) {
+            return {
+                trusted: true,
+                reason: 'saved_contact',
+                reasonLabel: 'Contacto guardado en tu libreta',
+                senderEmail: normalizedSender,
+                senderDomain,
+                isPublicDomain
+            };
+        }
+    }
+
+    return {
+        trusted: false,
+        reason: 'untrusted',
+        reasonLabel: 'Remitente externo no configurado como seguro',
+        senderEmail: normalizedSender,
+        senderDomain,
+        isPublicDomain
+    };
+}
+
 function normalizeUserEmailPreferences(raw = {}) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const parsedRefresh = Number.parseInt(String(src.autoRefreshMinutes ?? 0), 10);
@@ -551,7 +713,13 @@ function normalizeUserEmailPreferences(raw = {}) {
         pushSoundEnabled: src.pushSoundEnabled !== false && src.pushSoundEnabled !== 0 && src.pushSoundEnabled !== '0',
         pushCheckIntervalMinutes: ALLOWED_PUSH_INTERVALS.has(parsedPushInterval)
             ? parsedPushInterval
-            : DEFAULT_USER_EMAIL_PREFERENCES.pushCheckIntervalMinutes
+            : DEFAULT_USER_EMAIL_PREFERENCES.pushCheckIntervalMinutes,
+        blockUntrustedImages: src.blockUntrustedImages !== false && src.blockUntrustedImages !== 0 && src.blockUntrustedImages !== '0',
+        blockUntrustedAttachments: src.blockUntrustedAttachments !== false && src.blockUntrustedAttachments !== 0 && src.blockUntrustedAttachments !== '0',
+        trustInternalDomains: src.trustInternalDomains !== false && src.trustInternalDomains !== 0 && src.trustInternalDomains !== '0',
+        trustSavedContacts: src.trustSavedContacts !== false && src.trustSavedContacts !== 0 && src.trustSavedContacts !== '0',
+        trustedSenders: normalizeTrustedSendersList(src.trustedSenders),
+        trustedDomains: normalizeDomainList(src.trustedDomains).filter((d) => !isPublicEmailDomain(d)).slice(0, MAX_TRUSTED_DOMAINS)
     };
 }
 
@@ -2093,6 +2261,9 @@ module.exports = {
     DEFAULT_USER_EMAIL_PREFERENCES,
     VALID_TEMPLATE_KEYS,
     PRIORITY_CONTACT_DOMAINS,
+    PUBLIC_EMAIL_DOMAINS,
+    MAX_TRUSTED_SENDERS,
+    MAX_TRUSTED_DOMAINS,
     MAX_ATTACHMENTS_COUNT,
     MAX_TOTAL_ATTACHMENTS_BYTES,
     MAX_USER_EMAIL_CONTACTS,
@@ -2106,6 +2277,10 @@ module.exports = {
     sanitizeOutgoingEmailHtml,
     normalizeEmailGlobalSettings,
     normalizeUserEmailPreferences,
+    normalizeTrustedSendersList,
+    normalizeDomainList,
+    isPublicEmailDomain,
+    evaluateSenderTrust,
     normalizeUserEmailTemplates,
     normalizeUserEmailContacts,
     isValidEmailAddress,

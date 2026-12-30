@@ -54,18 +54,134 @@ export const sanitizeEmailInlineStyle = (rawStyle = '') => {
     return safeDecls.join('; ');
 };
 
+const MEDIA_URL_ATTRS = new Set(['src', 'srcset', 'background', 'poster', 'lowsrc', 'dynsrc']);
+const EXTERNAL_URL_RE = /^(?:https?:)?\/\//i;
+const INLINE_IMAGE_URL_RE = /^(?:cid:|data:image\/)/i;
+
+const isBlockedMediaUrl = (rawVal, { blockExternalImages = false, blockInlineImages = false } = {}) => {
+    const val = String(rawVal || '').trim();
+    if (!val) return null;
+    if (blockExternalImages && EXTERNAL_URL_RE.test(val)) return 'external';
+    if (blockInlineImages && INLINE_IMAGE_URL_RE.test(val)) return 'inline';
+    return null;
+};
+
+const isTinyTrackingPixelAttrs = (attrs = '') => {
+    const wMatch = attrs.match(/\bwidth\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i);
+    const hMatch = attrs.match(/\bheight\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i);
+    const w = wMatch ? Number(wMatch[1] || wMatch[2] || wMatch[3]) : null;
+    const h = hMatch ? Number(hMatch[1] || hMatch[2] || hMatch[3]) : null;
+    if ((w !== null && w <= 3) || (h !== null && h <= 3)) return true;
+    return /display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrs);
+};
+
+const extractAttrValueFromTag = (attrs, attrName) => {
+    const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + '`' + `]+))`, 'i');
+    const m = String(attrs || '').match(re);
+    return m ? String(m[1] ?? m[2] ?? m[3] ?? '').trim() : '';
+};
+
+/**
+ * Pre-paso determinista que elimina imágenes remotas/incrustadas y fondos externos
+ * antes de renderizar en DOM, evitando cualquier petición HTTP automática (tracking pixels o contenido no confiable).
+ */
+export const stripBlockedImagesInHtml = (rawHtml, { blockExternalImages = false, blockInlineImages = false } = {}) => {
+    const source = String(rawHtml || '');
+    if (!source || (!blockExternalImages && !blockInlineImages)) {
+        return { html: source, blockedExternalImages: 0, blockedInlineImages: 0, totalBlockedImages: 0 };
+    }
+
+    let blockedExternalImages = 0;
+    let blockedInlineImages = 0;
+
+    // 1. Reemplazar etiquetas <img> cuya fuente (src / srcset) esté bloqueada por placeholder sin peticiones HTTP
+    let html = source.replace(/<img\b((?:"[^"]*"|'[^']*'|[^>"'])*)\/?>/gi, (full, attrs) => {
+        const srcVal = extractAttrValueFromTag(attrs, 'src');
+        const srcsetVal = extractAttrValueFromTag(attrs, 'srcset');
+        const srcKind = isBlockedMediaUrl(srcVal, { blockExternalImages, blockInlineImages });
+        const srcsetKind = !srcKind && srcsetVal
+            ? isBlockedMediaUrl(srcsetVal.split(',')[0].trim().split(/\s+/)[0], { blockExternalImages, blockInlineImages })
+            : null;
+        const kind = srcKind || srcsetKind;
+        if (!kind) return full;
+
+        if (kind === 'external') blockedExternalImages += 1;
+        else blockedInlineImages += 1;
+
+        if (isTinyTrackingPixelAttrs(attrs)) {
+            return '';
+        }
+        const altRaw = extractAttrValueFromTag(attrs, 'alt').replace(/\s+/g, ' ').trim().slice(0, 70);
+        const label = altRaw ? `Imagen bloqueada: ${altRaw}` : 'Imagen bloqueada (remitente no verificado)';
+        return `<span style="display: inline-block; padding: 3px 8px; margin: 2px; border: 1px dashed #94a3b8; border-radius: 4px; background-color: #f8fafc; color: #475569; font-size: 11px;">[${escapeHtml(label)}]</span>`;
+    });
+
+    // 2. Eliminar atributos background, poster, srcset, src en otras etiquetas multimedia o de tabla
+    html = html.replace(/<([a-z][a-z0-9]*)(\s(?:"[^"]*"|'[^']*'|[^>"'])*)(\/?)>/gi, (full, tagName, attrs, selfClose) => {
+        const lowerTag = String(tagName || '').toLowerCase();
+        if (lowerTag === 'a') return full;
+        let changed = false;
+        const nextAttrs = attrs.replace(
+            /\s+(src|srcset|background|poster|lowsrc|dynsrc)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+            (attrFull, attrName, q1, q2, q3) => {
+                const rawVal = String(q1 ?? q2 ?? q3 ?? '').trim();
+                const checkVal = String(attrName).toLowerCase() === 'srcset'
+                    ? rawVal.split(',')[0].trim().split(/\s+/)[0]
+                    : rawVal;
+                const kind = isBlockedMediaUrl(checkVal, { blockExternalImages, blockInlineImages });
+                if (!kind) return attrFull;
+                changed = true;
+                if (kind === 'external') blockedExternalImages += 1;
+                else blockedInlineImages += 1;
+                return '';
+            }
+        );
+        return changed ? `<${tagName}${nextAttrs}${selfClose}>` : full;
+    });
+
+    return {
+        html,
+        blockedExternalImages,
+        blockedInlineImages,
+        totalBlockedImages: blockedExternalImages + blockedInlineImages
+    };
+};
+
 export const sanitizeEmailHtmlWithDomPurify = (rawHtml, purifyConfig = {}, domPurify = DOMPurify) => {
     const source = String(rawHtml || '');
     if (!source) return '';
-    if (!domPurify || typeof domPurify.sanitize !== 'function') return source;
+    const {
+        blockExternalImages = false,
+        blockInlineImages = false,
+        ...restPurifyConfig
+    } = purifyConfig || {};
+
+    const pre = (blockExternalImages || blockInlineImages)
+        ? stripBlockedImagesInHtml(source, { blockExternalImages, blockInlineImages }).html
+        : source;
+
+    if (!domPurify || typeof domPurify.sanitize !== 'function') return pre;
 
     const hasHooks = typeof domPurify.addHook === 'function' && typeof domPurify.removeHook === 'function';
     if (hasHooks) {
-        domPurify.addHook('uponSanitizeAttribute', (_node, data) => {
-            if (data && String(data.attrName || '').toLowerCase() === 'style') {
+        domPurify.addHook('uponSanitizeAttribute', (node, data) => {
+            const attrLower = String(data?.attrName || '').toLowerCase();
+            if (attrLower === 'style') {
                 const cleaned = sanitizeEmailInlineStyle(data.attrValue || '');
                 if (!cleaned) data.keepAttr = false;
                 else data.attrValue = cleaned;
+                return;
+            }
+            if ((blockExternalImages || blockInlineImages) && MEDIA_URL_ATTRS.has(attrLower)) {
+                const tagUpper = String(node?.tagName || '').toUpperCase();
+                if (tagUpper !== 'A') {
+                    const checkVal = attrLower === 'srcset'
+                        ? String(data.attrValue || '').split(',')[0].trim().split(/\s+/)[0]
+                        : String(data.attrValue || '');
+                    if (isBlockedMediaUrl(checkVal, { blockExternalImages, blockInlineImages })) {
+                        data.keepAttr = false;
+                    }
+                }
             }
         });
         domPurify.addHook('afterSanitizeAttributes', (node) => {
@@ -77,11 +193,11 @@ export const sanitizeEmailHtmlWithDomPurify = (rawHtml, purifyConfig = {}, domPu
     }
 
     try {
-        return domPurify.sanitize(source, {
-            FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'style', 'svg', 'math'],
+        return domPurify.sanitize(pre, {
+            FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'style', 'svg', 'math', 'link', 'meta', 'base'],
             ALLOW_DATA_ATTR: false,
             ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|cid):|data:image\/(?:png|jpeg|jpg|gif|webp);base64,)/i,
-            ...purifyConfig
+            ...restPurifyConfig
         });
     } finally {
         if (hasHooks) {
@@ -89,6 +205,25 @@ export const sanitizeEmailHtmlWithDomPurify = (rawHtml, purifyConfig = {}, domPu
             try { domPurify.removeHook('afterSanitizeAttributes'); } catch { /* noop */ }
         }
     }
+};
+
+export const sanitizeEmailHtmlForReading = (
+    rawHtml,
+    { blockExternalImages = false, blockInlineImages = false } = {},
+    domPurify = DOMPurify
+) => {
+    const pre = stripBlockedImagesInHtml(rawHtml, { blockExternalImages, blockInlineImages });
+    const html = sanitizeEmailHtmlWithDomPurify(
+        pre.html,
+        { blockExternalImages, blockInlineImages },
+        domPurify
+    );
+    return {
+        html,
+        blockedExternalImages: pre.blockedExternalImages,
+        blockedInlineImages: pre.blockedInlineImages,
+        totalBlockedImages: pre.totalBlockedImages
+    };
 };
 
 export const escapeHtml = (value) => String(value ?? '')
