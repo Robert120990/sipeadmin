@@ -1,10 +1,10 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import api from '../services/api';
 import { socket } from '../services/socket';
 import { getStoredUser } from '../utils/auth';
 import { useToast } from '../components/Toast';
 import { initTicketDiagnosticsCollector } from '../utils/ticketDiagnostics';
-import { compressTicketImage } from '../utils/ticketImageCompressor';
+import { captureTicketScreenSafe } from '../utils/ticketScreenCapture';
 
 const QuickTicketModal = lazy(() => import('../components/tickets/QuickTicketModal'));
 const TicketResolvedModal = lazy(() => import('../components/tickets/TicketResolvedModal'));
@@ -35,6 +35,7 @@ export const TicketProvider = ({ children }) => {
     const [resolvedQueue, setResolvedQueue] = useState([]);
     const [detailTicketId, setDetailTicketId] = useState(null);
     const [ticketRefreshVersion, setTicketRefreshVersion] = useState(0);
+    const openingQuickTicketRef = useRef(false);
 
     const [user, setUser] = useState(getStoredUser);
     useEffect(() => {
@@ -64,46 +65,30 @@ export const TicketProvider = ({ children }) => {
         initTicketDiagnosticsCollector();
     }, []);
 
-    const captureScreenAsWebp = useCallback(async () => {
-        try {
-            const html2canvasModule = await import('html2canvas');
-            const html2canvas = html2canvasModule.default || html2canvasModule;
-            const canvas = await html2canvas(document.body, {
-                useCORS: true,
-                allowTaint: true,
-                logging: false,
-                scale: Math.min(window.devicePixelRatio || 1, 1.5),
-                windowWidth: document.documentElement.clientWidth,
-                windowHeight: document.documentElement.clientHeight,
-                x: window.scrollX,
-                y: window.scrollY,
-                width: window.innerWidth,
-                height: window.innerHeight
-            });
-            const rawWebp = canvas.toDataURL('image/webp', 0.8);
-            return await compressTicketImage(rawWebp, { maxWidth: 1440, quality: 0.78 });
-        } catch (err) {
-            console.warn('[TicketCapture] Fallback sin captura automática:', err?.message);
-            return null;
-        }
+    const captureScreenAsWebp = useCallback(async (opts = {}) => {
+        const res = await captureTicketScreenSafe(opts);
+        return res;
     }, []);
 
-    const openQuickTicket = useCallback(async (options = {}) => {
-        let screenshot = options.screenshot || null;
-        if (options.autoCapture && !screenshot) {
-            addToast('Capturando pantalla en formato WebP...', 'info', 1800);
-            screenshot = await captureScreenAsWebp();
+    const openQuickTicket = useCallback((options = {}) => {
+        if (openingQuickTicketRef.current) return;
+        openingQuickTicketRef.current = true;
+        try {
+            // Abrir el modal al instante sin bloquear el hilo principal con html2canvas
+            // (evita el congelamiento "La página no responde" en pantallas con tablas o múltiples pestañas).
+            setQuickModalInit({
+                type: options.type || 'problema',
+                priority: options.priority || 'media',
+                subject: options.subject || '',
+                description: options.description || '',
+                moduleName: options.moduleName || document.title || 'SIPE Admin',
+                screenshot: options.screenshot || null
+            });
+            setQuickModalOpen(true);
+        } finally {
+            openingQuickTicketRef.current = false;
         }
-        setQuickModalInit({
-            type: options.type || 'problema',
-            priority: options.priority || 'media',
-            subject: options.subject || '',
-            description: options.description || '',
-            moduleName: options.moduleName || document.title || 'SIPE Admin',
-            screenshot
-        });
-        setQuickModalOpen(true);
-    }, [captureScreenAsWebp, addToast]);
+    }, []);
 
     const openTicketDetail = useCallback((ticketId) => {
         if (!ticketId) return;
@@ -263,9 +248,9 @@ export const TicketProvider = ({ children }) => {
                         initialData={quickModalInit}
                         onCaptureRequest={async () => {
                             setQuickModalHiddenForCapture(true);
-                            await new Promise((r) => setTimeout(r, 180));
+                            await new Promise((r) => setTimeout(r, 60));
                             try {
-                                return await captureScreenAsWebp();
+                                return await captureScreenAsWebp({ isAutoCapture: false });
                             } finally {
                                 setQuickModalHiddenForCapture(false);
                             }

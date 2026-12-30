@@ -117,13 +117,19 @@ const QuickTicketModal = ({
         }
         setCapturing(true);
         try {
-            const dataUrl = await onCaptureRequest();
+            const cap = await onCaptureRequest();
+            const dataUrl = typeof cap === 'string' ? cap : cap?.dataUrl;
+            const reason = typeof cap === 'object' && cap ? cap.reason : null;
             if (dataUrl) {
                 setAttachments((prev) => [
                     ...prev,
                     { id: `cap-${Date.now()}`, base64: dataUrl, caption: '', annotated: false }
                 ]);
                 addToast('Captura de pantalla tomada en formato WebP', 'success');
+            } else if (reason === 'too_heavy' || reason === 'timeout') {
+                addToast('Esta vista tiene muchos elementos. Usa Win + Shift + S y pega la captura aquí con Ctrl + V (es instantáneo).', 'warning');
+            } else if (reason !== 'busy') {
+                addToast('No se pudo capturar automáticamente. Puedes pegar una imagen con Ctrl + V o subirla.', 'warning');
             }
         } finally {
             setCapturing(false);
@@ -194,6 +200,7 @@ const QuickTicketModal = ({
             <div
                 role="dialog"
                 aria-modal="true"
+                data-ticket-capture-ignore="true"
                 style={{
                     position: 'fixed',
                     inset: 0,
@@ -443,8 +450,8 @@ const QuickTicketModal = ({
                                             cursor: 'pointer'
                                         }}
                                     >
-                                        {capturing ? <RefreshCw size={13} /> : <Camera size={13} />}
-                                        <span>{attachments.length > 0 ? 'Capturar Otra Vista' : 'Capturar Pantalla Actual'}</span>
+                                        {capturing ? <RefreshCw size={13} className="spin" /> : <Camera size={13} />}
+                                        <span>{capturing ? 'Capturando...' : (attachments.length > 0 ? 'Capturar Otra Vista' : 'Capturar Pantalla Actual')}</span>
                                     </button>
                                     <button
                                         type="button"
