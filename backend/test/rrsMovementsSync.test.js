@@ -22,6 +22,7 @@ function createMockEnv({
     let nextId = 1000;
     const insertedMovements = [];
     const insertedCheques = [];
+    const updatedCheques = [];
     const auditEntries = [];
     const rwqInserted = [];
     const emittedEvents = [];
@@ -144,6 +145,26 @@ function createMockEnv({
             insertedCheques.push(row);
             return [{ insertId: id }];
         }
+        if (/^UPDATE cheques SET/i.test(s)) {
+            const targetId = Number(params[params.length - 1]);
+            const row = dbCheques.find((c) => Number(c.id) === targetId && c.deleted_at === null);
+            if (!row) return [{ affectedRows: 0 }];
+            row.fecha = params[0];
+            row.fecha_aplicado = params[1];
+            row.cheque = params[2];
+            row.valor = params[3];
+            row.a_nombre = params[4];
+            row.concepto = params[5];
+            row.cheque_anulado = params[6];
+            row.fue_noemitido = params[7];
+            row.es_reservado = params[8];
+            row.es_contabilizado = params[9];
+            row.es_pago_contado = params[10];
+            row.num_partida = params[11];
+            row.updated_by = params[12];
+            updatedCheques.push({ ...row });
+            return [{ affectedRows: 1 }];
+        }
         if (/^INSERT IGNORE INTO rrs_remesas_sync_log/i.test(s)) {
             rwqInserted.push({ rrs_id: params[0], rrs_llave: params[1], mov_id: params[2] });
             return [{ affectedRows: 1 }];
@@ -152,8 +173,10 @@ function createMockEnv({
             auditEntries.push({
                 cuenta_bancaria_id: params[0],
                 entidad: params[1],
+                entidad_id: params[2],
                 accion: params[3],
                 motivo: params[7],
+                before: params[8] ? JSON.parse(params[8]) : null,
                 after: JSON.parse(params[9] || '{}')
             });
             return [{ insertId: 1 }];
@@ -179,7 +202,7 @@ function createMockEnv({
         emit: (event, payload) => emittedEvents.push({ event, payload })
     };
 
-    return { db, externalDb, withTransaction, io, insertedMovements, insertedCheques, auditEntries, rwqInserted, emittedEvents };
+    return { db, externalDb, withTransaction, io, insertedMovements, insertedCheques, updatedCheques, auditEntries, rwqInserted, emittedEvents };
 }
 
 test('identifyMissingRrsMovements handles multiplicity and prevents resurrecting soft-deleted rows', () => {
@@ -608,6 +631,194 @@ test('syncMissingRrsMovements detects and syncs missing cheques alongside moveme
     assert.equal(secondRun.cheques.inserted, 0);
     assert.equal(secondRun.cheques.skipped_existing, 2);
     assert.equal(secondRun.cheques.skipped_closed_period, 1);
+});
+
+test('syncMissingRrsMovements updates reserved/non-emitted cheques once emitted in RRS', async () => {
+    const accounts = [{
+        id: 579,
+        empresa_id: 50,
+        empresa_codigo: 'E-1',
+        empresa_nombre: 'CORINA MARGARITA MENDEZ DE SOSA',
+        banco_nombre: 'DAVIVIENDA',
+        numero: '15510057147',
+        nombre: 'DAVIVIENDA - CORRIENTE - CDS',
+        activa: 1
+    }];
+    const localCheques = [
+        {
+            id: 643348,
+            cuenta_bancaria_id: 579,
+            llave: 'CHQ00000000000298006',
+            fecha: null,
+            fecha_aplicado: null,
+            cheque: '385900',
+            valor: 0,
+            a_nombre: 'C. IMBERTON, S.A DE C.V.',
+            concepto: '***** CHEQUE NO EMITIDO *****',
+            cheque_anulado: 0,
+            fue_noemitido: 1,
+            es_reservado: 1,
+            deleted_at: null
+        },
+        {
+            id: 643349,
+            cuenta_bancaria_id: 579,
+            llave: 'CHQ-DEL-RESERVED',
+            fecha: null,
+            fecha_aplicado: null,
+            cheque: '385901',
+            valor: 0,
+            a_nombre: 'BORRADO',
+            concepto: '***** CHEQUE NO EMITIDO *****',
+            cheque_anulado: 0,
+            fue_noemitido: 1,
+            es_reservado: 1,
+            deleted_at: '2026-12-20 10:00:00'
+        },
+        {
+            id: 643350,
+            cuenta_bancaria_id: 579,
+            llave: 'CHQ-CLOSED-RESERVED',
+            fecha: null,
+            fecha_aplicado: null,
+            cheque: '385800',
+            valor: 0,
+            a_nombre: 'OLD',
+            concepto: '***** CHEQUE NO EMITIDO *****',
+            cheque_anulado: 0,
+            fue_noemitido: 1,
+            es_reservado: 1,
+            deleted_at: null
+        }
+    ];
+    const vouchersRows = [
+        {
+            llave: 'CHQ00000000000298006',
+            id_empresa: 'E-1',
+            numero_cuenta: '15510057147',
+            fecha: '23/12/2026',
+            fecha_aplicado: '',
+            cheque_anulado: 0,
+            cheque: '385900',
+            valor: 935.41,
+            a_nombre: 'C. IMBERTON, S.A DE C.V.',
+            concepto: 'PAGO DE PROVEEDOR CCF#184294',
+            es_reservado: 0,
+            es_contabilizado: 'N',
+            es_pago_contado: 0,
+            fue_noemitido: 'S',
+            num_partida: ''
+        },
+        {
+            llave: 'CHQ-DEL-RESERVED',
+            id_empresa: 'E-1',
+            numero_cuenta: '15510057147',
+            fecha: '24/12/2026',
+            fecha_aplicado: '',
+            cheque_anulado: 0,
+            cheque: '385901',
+            valor: 150,
+            a_nombre: 'BORRADO',
+            concepto: 'NO DEBE RESUCITAR',
+            es_reservado: 0,
+            es_contabilizado: 'N',
+            es_pago_contado: 0,
+            fue_noemitido: 'N',
+            num_partida: ''
+        },
+        {
+            llave: 'CHQ-CLOSED-RESERVED',
+            id_empresa: 'E-1',
+            numero_cuenta: '15510057147',
+            fecha: '25/11/2026',
+            fecha_aplicado: '',
+            cheque_anulado: 0,
+            cheque: '385800',
+            valor: 200,
+            a_nombre: 'OLD',
+            concepto: 'PERIODO CERRADO',
+            es_reservado: 0,
+            es_contabilizado: 'N',
+            es_pago_contado: 0,
+            fue_noemitido: 'N',
+            num_partida: ''
+        }
+    ];
+
+    const env = createMockEnv({
+        accounts,
+        remesas: [],
+        vouchersRows,
+        localCheques,
+        closedCutoffs: { 579: '2026-11-30' }
+    });
+
+    const dryRes = await syncMissingRrsMovements({
+        db: env.db,
+        externalDb: env.externalDb,
+        withTransaction: env.withTransaction,
+        io: env.io,
+        user: { id: 3, username: 'tester' },
+        cuentaId: 579,
+        scope: 'account',
+        desde: '2026-11-01',
+        hasta: '2026-12-30',
+        dryRun: true
+    });
+
+    assert.equal(dryRes.missing_found, 1);
+    assert.equal(dryRes.cheques.to_update_found, 1);
+    assert.equal(dryRes.skipped_closed_period, 1);
+    assert.equal(dryRes.items.length, 1);
+    assert.equal(dryRes.items[0].sync_action, 'UPDATE_RESERVED');
+    assert.equal(dryRes.items[0].documento, '385900');
+    assert.equal(dryRes.items[0].cargo, 935.41);
+    assert.equal(env.updatedCheques.length, 0);
+    assert.equal(env.insertedCheques.length, 0);
+
+    const runRes = await syncMissingRrsMovements({
+        db: env.db,
+        externalDb: env.externalDb,
+        withTransaction: env.withTransaction,
+        io: env.io,
+        user: { id: 3, username: 'tester' },
+        cuentaId: 579,
+        scope: 'account',
+        desde: '2026-11-01',
+        hasta: '2026-12-30',
+        dryRun: false
+    });
+
+    assert.equal(runRes.inserted, 0);
+    assert.equal(runRes.updated, 1);
+    assert.equal(runRes.synced_total, 1);
+    assert.equal(env.insertedCheques.length, 0);
+    assert.equal(env.updatedCheques.length, 1);
+    assert.equal(env.updatedCheques[0].id, 643348);
+    assert.equal(env.updatedCheques[0].valor, 935.41);
+    assert.equal(env.updatedCheques[0].fecha, '2026-12-23');
+    assert.equal(env.updatedCheques[0].fue_noemitido, 0);
+    assert.equal(env.updatedCheques[0].es_reservado, 0);
+    assert.ok(env.auditEntries.some((a) => a.entidad === 'cheques' && a.accion === 'SYNC_RRS_UPDATE_RESERVED' && a.before.valor === 0 && a.after.valor === 935.41));
+    assert.ok(env.emittedEvents.some((e) => e.event === 'cheques_updated'));
+    assert.ok(env.emittedEvents.some((e) => e.event === 'conciliacion_updated'));
+
+    // Second run must be idempotent
+    const secondRun = await syncMissingRrsMovements({
+        db: env.db,
+        externalDb: env.externalDb,
+        withTransaction: env.withTransaction,
+        io: env.io,
+        user: { id: 3, username: 'tester' },
+        cuentaId: 579,
+        scope: 'account',
+        desde: '2026-11-01',
+        hasta: '2026-12-30',
+        dryRun: false
+    });
+    assert.equal(secondRun.inserted, 0);
+    assert.equal(secondRun.updated, 0);
+    assert.equal(secondRun.synced_total, 0);
 });
 
 test('syncMissingRrsMovements validates date ranges and scope limits', async () => {

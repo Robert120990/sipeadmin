@@ -147,16 +147,20 @@ export default function SyncRrsMovementsModal({
                 hasta,
                 dry_run: false
             });
-            const insertedCount = Number(data?.inserted || 0);
+            const totalSynced = Number(data?.synced_total ?? ((data?.inserted || 0) + (data?.updated || 0)));
             const movIns = Number(data?.movements?.inserted || 0);
             const chkIns = Number(data?.cheques?.inserted || 0);
-            if (insertedCount > 0) {
+            const updatedCount = Number(data?.updated || 0);
+            if (totalSynced > 0) {
+                const detail = updatedCount > 0
+                    ? `${movIns} mov., ${chkIns} cheques nuevos, ${updatedCount} cheques actualizados`
+                    : formatBreakdown(movIns, chkIns);
                 addToast(
-                    `Se sincronizaron ${insertedCount} registro(s) desde RRS (${formatBreakdown(movIns, chkIns)}).`,
+                    `Se sincronizaron ${totalSynced} registro(s) desde RRS (${detail}).`,
                     'success'
                 );
             } else {
-                addToast('No se insertaron registros nuevos (ya existían o pertenecen a período cerrado).', 'warning');
+                addToast('No se insertaron ni actualizaron registros (ya existían o pertenecen a período cerrado).', 'warning');
             }
             if (typeof onSynced === 'function') {
                 onSynced(data);
@@ -367,6 +371,9 @@ export default function SyncRrsMovementsModal({
                                 {hasBreakdown && (
                                     <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                                         {formatBreakdown(preview.movements.missing_found, preview.cheques.missing_found)}
+                                        {Number(preview.cheques?.to_update_found || 0) > 0 && (
+                                            <> ({preview.cheques.to_update_found} por actualizar)</>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -467,6 +474,14 @@ export default function SyncRrsMovementsModal({
                                                                 }}>
                                                                     {item.tipo_codigo || '-'}
                                                                 </span>
+                                                                {isCheque && item.sync_action === 'UPDATE_RESERVED' && (
+                                                                    <span
+                                                                        title="Cheque reservado/no emitido en SIPE Admin ($0.00) que ya fue emitido en RRS"
+                                                                        style={{ padding: '0.1rem 0.35rem', borderRadius: '4px', fontSize: '0.66rem', fontWeight: 700, background: 'rgba(14, 165, 233, 0.16)', color: '#0369a1' }}
+                                                                    >
+                                                                        ACTUALIZAR
+                                                                    </span>
+                                                                )}
                                                                 {isCheque && item.cheque_anulado && (
                                                                     <span style={{ padding: '0.1rem 0.35rem', borderRadius: '4px', fontSize: '0.66rem', fontWeight: 700, background: 'rgba(239, 68, 68, 0.14)', color: '#b91c1c' }}>
                                                                         ANULADO
