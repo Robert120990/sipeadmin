@@ -3091,11 +3091,13 @@ router.post('/operaciones/recordatorios/analizar-comprobante', authenticateToken
         }
 
         const db = getDb();
+        const externalDb = await getExternalDb().catch(() => null);
         const analisis = await recordatoriosPagosService.analyzePaymentReceiptWithAI({
             dataUrl: data_url,
             archivoUrl: archivo_url,
             nombreOriginal: nombre_original,
             db,
+            externalDb,
             contexto: contexto && typeof contexto === 'object' ? contexto : {}
         });
 

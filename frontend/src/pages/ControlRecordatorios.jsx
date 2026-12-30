@@ -3,7 +3,7 @@ import {
     Search, Plus, CheckCircle, Edit, Trash2, X, Save, Download,
     Printer, Sparkles, Send, ArrowUp, ArrowDown, ArrowUpDown,
     Filter, CreditCard, RotateCcw, CalendarClock, Paperclip, Bell, Bot,
-    Upload, Camera, Eye, FileText, Loader2
+    Upload, Camera, Eye, FileText, Loader2, AlertTriangle
 } from 'lucide-react';
 import { loadXlsx, loadJsPdf } from '../utils/lazyExport';
 import api from '../services/api';
@@ -564,7 +564,7 @@ export default function ControlRecordatorios() {
             if (force) formDirtyRef.current.delete(field);
         };
 
-        const candidateDesc = String(an.beneficiario || an.concepto || '').trim().slice(0, 30);
+        const candidateDesc = String(an.descripcion_sugerida || an.beneficiario || an.concepto || '').trim().slice(0, 30);
         if (candidateDesc) {
             if (canFill('descripcion', !String(cur.descripcion || '').trim(), false)) {
                 patch.descripcion = candidateDesc;
@@ -572,6 +572,25 @@ export default function ControlRecordatorios() {
                 filledFields.push('descripción');
             } else {
                 skippedFields.push('descripción');
+            }
+        }
+
+        // Resolver ubicación / estación sugerida (DTE Puma/Shell, Portal Pedidos o contribuyente)
+        let matchedUbic = null;
+        if (an.id_ubicacion_sugerida) {
+            matchedUbic = ubicaciones.find(u => Number(u.id) === Number(an.id_ubicacion_sugerida)) || null;
+        }
+        if (!matchedUbic && an.ubicacion_sugerida) {
+            const targetUbicNorm = normalizeText(an.ubicacion_sugerida);
+            matchedUbic = ubicaciones.find(u => normalizeText(u.descripcion) === targetUbicNorm) || null;
+        }
+        if (matchedUbic) {
+            if (canFill('id_ubicacion', !cur.id_ubicacion, false)) {
+                patch.id_ubicacion = String(matchedUbic.id);
+                markOcrOwned('id_ubicacion');
+                filledFields.push('estación/ubicación');
+            } else {
+                skippedFields.push('estación/ubicación');
             }
         }
 
@@ -585,11 +604,15 @@ export default function ControlRecordatorios() {
             }
         }
 
-        if (an.fecha_pago) {
+        // En DTEs / Facturas, FECHA DE INICIO corresponde a la fecha de vencimiento (no a la de emisión)
+        const candidateStartDate = an.es_factura_dte
+            ? (an.fecha_vencimiento || an.fecha_emision || an.fecha_pago)
+            : (an.fecha_pago || an.fecha_vencimiento);
+        if (candidateStartDate) {
             if (canFill('iniciar', !cur.iniciar, true)) {
-                patch.iniciar = an.fecha_pago;
+                patch.iniciar = candidateStartDate;
                 markOcrOwned('iniciar');
-                filledFields.push('fecha inicio');
+                filledFields.push(an.es_factura_dte && an.fecha_vencimiento ? 'fecha vencimiento' : 'fecha inicio');
             } else {
                 skippedFields.push('fecha inicio');
             }
@@ -599,31 +622,38 @@ export default function ControlRecordatorios() {
             ? cuentasBancarias.find(c => Number(c.raw_id || c.id) === Number(an.cuenta_bancaria_id))
             : null;
         const presetVal = matchedCuenta ? buildPresetValueFromAccount(matchedCuenta) : '';
-        const candidateForma = (presetVal || an.tarjeta_ref || an.referencia_doc || an.metodo_pago || '').trim().slice(0, 50);
+        // En facturas/DTE priorizar formato estandarizado DTE# · RAS; en comprobantes bancarios priorizar cuenta/preset
+        const candidateForma = (
+            an.es_factura_dte
+                ? (an.observacion_sugerida || an.dte_corto || an.referencia_interna || an.referencia_doc || presetVal || an.metodo_pago || '')
+                : (presetVal || an.tarjeta_ref || an.observacion_sugerida || an.referencia_doc || an.metodo_pago || '')
+        ).trim().slice(0, 50);
 
         if (candidateForma) {
             if (canFill('forma_pago', !String(cur.forma_pago || '').trim(), false)) {
                 patch.forma_pago = candidateForma;
                 markOcrOwned('forma_pago');
-                filledFields.push('observación/cuenta');
+                filledFields.push(an.es_factura_dte ? 'referencia DTE/RAS' : 'observación/cuenta');
             } else {
                 skippedFields.push('observación/cuenta');
             }
         }
 
         if (cur.pagado && cur.repetir_desc === 'VEZ') {
-            if (an.fecha_pago) {
+            const paidDate = an.fecha_pago || an.fecha_emision || an.fecha_vencimiento;
+            if (paidDate) {
                 if (canFill('fecPago', !cur.fecPago, true)) {
-                    patch.fecPago = an.fecha_pago;
+                    patch.fecPago = paidDate;
                     markOcrOwned('fecPago');
                     filledFields.push('fecha pago');
                 } else {
                     skippedFields.push('fecha pago');
                 }
             }
-            if (candidateForma) {
+            const paidMethodVal = (presetVal || an.tarjeta_ref || candidateForma).trim().slice(0, 50);
+            if (paidMethodVal) {
                 if (canFill('formaPago2', !String(cur.formaPago2 || '').trim(), false)) {
-                    patch.formaPago2 = candidateForma;
+                    patch.formaPago2 = paidMethodVal;
                     markOcrOwned('formaPago2');
                     filledFields.push('forma de pago');
                 } else {
@@ -633,7 +663,7 @@ export default function ControlRecordatorios() {
         }
 
         const resolvedCuentaLabel = an.cuenta_label || (matchedCuenta ? formatCuentaLabel(matchedCuenta) : null);
-        const resolvedNotas = an.notas_sugeridas || an.concepto || null;
+        const resolvedNotas = an.notas_sugeridas || an.productos_resumen || an.concepto || null;
         const filledDesc = Boolean(patch.descripcion);
         const filledForma = Boolean(patch.forma_pago || patch.formaPago2);
         const filledAny = filledFields.length > 0;
@@ -662,9 +692,9 @@ export default function ControlRecordatorios() {
             setFormData(prev => ({ ...prev, ...patch }));
         }
         return { filledFields, skippedFields };
-    }, [cuentasBancarias]);
+    }, [cuentasBancarias, ubicaciones]);
 
-    const runFormReceiptOcr = useCallback(async ({ dataUrl, nombreOriginal = '' }) => {
+    const runFormReceiptOcr = useCallback(async ({ dataUrl, nombreOriginal = '', tempId = null }) => {
         if (!dataUrl) return;
         setFormAnalyzingOcr(true);
         try {
@@ -681,8 +711,17 @@ export default function ControlRecordatorios() {
             const an = res.data?.analisis;
             if (an) {
                 setFormLastOcr(an);
+                if (an.nota_comprobante_sugerida && tempId) {
+                    setPendingFormReceipts(prev => prev.map(item => (
+                        item.tempId === tempId && !String(item.nota || '').trim()
+                            ? { ...item, nota: an.nota_comprobante_sugerida }
+                            : item
+                    )));
+                }
                 const { filledFields, skippedFields } = applyFormOcrAnalysis(an);
-                if (filledFields.length > 0) {
+                if (Array.isArray(an.posibles_duplicados) && an.posibles_duplicados.length > 0) {
+                    addToast(`⚠️ Posible duplicado detectado (${an.posibles_duplicados[0].descripcion || an.dte_corto || 'mismo documento'}). Revisa el aviso antes de guardar.`, 'warning');
+                } else if (filledFields.length > 0) {
                     addToast(`IA completó: ${filledFields.join(', ')}`, 'success');
                 } else if (skippedFields.length > 0) {
                     addToast('Comprobante leído; se conservaron tus valores actuales. Usa "Re-aplicar datos IA" si deseas reemplazarlos.', 'info');
@@ -747,7 +786,8 @@ export default function ControlRecordatorios() {
             if (formAutoOcr && rawBatch[0]?.data_url) {
                 runFormReceiptOcr({
                     dataUrl: rawBatch[0].data_url,
-                    nombreOriginal: rawBatch[0].nombre_original
+                    nombreOriginal: rawBatch[0].nombre_original,
+                    tempId: rawBatch[0].tempId
                 });
             }
         } finally {
@@ -848,6 +888,20 @@ export default function ControlRecordatorios() {
 
     const handleFormSubmit = async (e) => {
         e.preventDefault();
+        if (!formData.id && Array.isArray(formLastOcr?.posibles_duplicados) && formLastOcr.posibles_duplicados.length > 0) {
+            const firstDup = formLastOcr.posibles_duplicados[0];
+            const proceedDup = await confirm(
+                `Se detectó un posible duplicado ya registrado (#${firstDup.id_recordatorio} · ${firstDup.descripcion || ''} · ${firstDup.forma_pago || mc(firstDup.monto)}). ¿Deseas guardar esta operación de todas formas?`,
+                { variant: 'danger' }
+            );
+            if (!proceedDup) return;
+        }
+        if (!formData.id && formLastOcr?.es_nota_credito) {
+            const proceedNc = await confirm(
+                'El documento analizado es una Nota de Crédito / Saldo a Favor (DTE-05). Normalmente se aplica como abono sobre una factura pendiente. ¿Deseas registrarlo como una nueva operación de pago de todas formas?'
+            );
+            if (!proceedNc) return;
+        }
         setFormSaving(true);
         try {
             const resolvedFormaPago = resolveFinalFormaPago(formData.forma_pago, selectedFormUbicacionName);
@@ -2210,53 +2264,219 @@ export default function ControlRecordatorios() {
                                 </div>
                             )}
 
-                            {formLastOcr && !formAnalyzingOcr && (
-                                <div style={{
-                                    padding: '0.45rem 0.6rem',
-                                    borderRadius: '7px',
-                                    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-                                    border: '1px solid rgba(16, 185, 129, 0.35)',
-                                    fontSize: '0.7rem',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: '0.22rem'
-                                }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.3rem' }}>
-                                        <span style={{ fontWeight: 800, color: '#34d399', display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}>
-                                            <Sparkles size={11} /> Leído por IA ({formLastOcr.confianza || 'alta'})
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const { filledFields } = applyFormOcrAnalysis(formLastOcr, { force: true });
-                                                addToast(
-                                                    filledFields.length > 0
-                                                        ? `Datos IA aplicados: ${filledFields.join(', ')}`
-                                                        : 'No había campos detectados para aplicar',
-                                                    filledFields.length > 0 ? 'success' : 'info'
-                                                );
-                                            }}
-                                            style={{
-                                                padding: '0.14rem 0.45rem',
+                            {formLastOcr && !formAnalyzingOcr && (() => {
+                                const catMap = {
+                                    PEDIDO_COMBUSTIBLE: { label: '⛽ Pedido Combustible', bg: 'rgba(99, 102, 241, 0.22)', color: '#c7d2fe', border: 'rgba(99, 102, 241, 0.45)' },
+                                    FRANQUICIA: { label: '🏢 Franquicia', bg: 'rgba(14, 165, 233, 0.2)', color: '#bae6fd', border: 'rgba(14, 165, 233, 0.45)' },
+                                    NOTA_CREDITO: { label: '⚠️ Nota de Crédito', bg: 'rgba(245, 158, 11, 0.22)', color: '#fde68a', border: 'rgba(245, 158, 11, 0.5)' },
+                                    FACTURA_DTE: { label: '📄 Factura / DTE', bg: 'rgba(16, 185, 129, 0.18)', color: '#a7f3d0', border: 'rgba(16, 185, 129, 0.4)' },
+                                    COMPROBANTE_PAGO: { label: '🧾 Comprobante', bg: 'rgba(16, 185, 129, 0.18)', color: '#a7f3d0', border: 'rgba(16, 185, 129, 0.4)' }
+                                };
+                                const catBadge = catMap[formLastOcr.categoria_documento] || catMap.COMPROBANTE_PAGO;
+                                const dueSourceMap = {
+                                    documento: 'en DTE',
+                                    portal_pedidos: 'Portal Puma',
+                                    plazo_dias: formLastOcr.plazo_dias ? `crédito ${formLastOcr.plazo_dias}d` : 'plazo DTE',
+                                    regla_puma_5d: 'regla Puma +5d',
+                                    regla_puma_15d: 'regla Franquicia +15d',
+                                    fecha_emision: 'misma emisión'
+                                };
+                                const dueSourceLabel = dueSourceMap[formLastOcr.vencimiento_fuente] || '';
+                                return (
+                                    <div style={{
+                                        padding: '0.5rem 0.65rem',
+                                        borderRadius: '8px',
+                                        backgroundColor: formLastOcr.es_nota_credito ? 'rgba(245, 158, 11, 0.1)' : 'rgba(16, 185, 129, 0.1)',
+                                        border: formLastOcr.es_nota_credito ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid rgba(16, 185, 129, 0.35)',
+                                        fontSize: '0.7rem',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '0.32rem'
+                                    }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                                <span style={{
+                                                    padding: '0.12rem 0.45rem',
+                                                    borderRadius: '10px',
+                                                    fontSize: '0.66rem',
+                                                    fontWeight: 800,
+                                                    backgroundColor: catBadge.bg,
+                                                    color: catBadge.color,
+                                                    border: `1px solid ${catBadge.border}`
+                                                }}>
+                                                    {catBadge.label}
+                                                </span>
+                                                <span style={{ fontWeight: 700, color: '#34d399', display: 'inline-flex', alignItems: 'center', gap: '0.22rem' }}>
+                                                    <Sparkles size={11} /> Confianza {formLastOcr.confianza || 'alta'}
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const { filledFields } = applyFormOcrAnalysis(formLastOcr, { force: true });
+                                                    addToast(
+                                                        filledFields.length > 0
+                                                            ? `Datos IA aplicados: ${filledFields.join(', ')}`
+                                                            : 'No había campos detectados para aplicar',
+                                                        filledFields.length > 0 ? 'success' : 'info'
+                                                    );
+                                                }}
+                                                style={{
+                                                    padding: '0.14rem 0.45rem',
+                                                    borderRadius: '6px',
+                                                    fontSize: '0.67rem',
+                                                    fontWeight: 700,
+                                                    border: '1px solid rgba(16, 185, 129, 0.4)',
+                                                    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                                                    color: '#a7f3d0',
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                ✨ Re-aplicar datos IA
+                                            </button>
+                                        </div>
+
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem 0.65rem', color: 'var(--text)' }}>
+                                            {formLastOcr.monto && <span>Monto: <strong style={{ color: '#34d399' }}>{mc(formLastOcr.monto)}</strong></span>}
+                                            {(formLastOcr.emisor_nombre || formLastOcr.beneficiario) && (
+                                                <span>{formLastOcr.es_factura_dte ? 'Emisor:' : 'A favor de:'} <strong>{formLastOcr.emisor_nombre || formLastOcr.beneficiario}</strong></span>
+                                            )}
+                                            {formLastOcr.es_factura_dte && (formLastOcr.fecha_emision || formLastOcr.fecha_vencimiento) && (
+                                                <span>
+                                                    {formLastOcr.fecha_emision ? `Emisión ${formatDate(formLastOcr.fecha_emision)}` : ''}
+                                                    {formLastOcr.fecha_emision && formLastOcr.fecha_vencimiento ? ' → ' : ''}
+                                                    {formLastOcr.fecha_vencimiento ? (
+                                                        <strong style={{ color: '#fbbf24' }}>
+                                                            Vence {formatDate(formLastOcr.fecha_vencimiento)}{dueSourceLabel ? ` (${dueSourceLabel})` : ''}
+                                                        </strong>
+                                                    ) : ''}
+                                                </span>
+                                            )}
+                                            {(formLastOcr.observacion_sugerida || formLastOcr.referencia_doc) && (
+                                                <span>Ref: <strong>{formLastOcr.observacion_sugerida || formLastOcr.referencia_doc}</strong></span>
+                                            )}
+                                            {formLastOcr.ubicacion_sugerida && (
+                                                <span>Estación: <strong style={{ color: '#7dd3fc' }}>{formLastOcr.ubicacion_sugerida}</strong></span>
+                                            )}
+                                        </div>
+
+                                        {formLastOcr.portal_pedido_match && (
+                                            <div style={{
+                                                padding: '0.26rem 0.48rem',
                                                 borderRadius: '6px',
+                                                backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                                                border: '1px solid rgba(56, 189, 248, 0.35)',
+                                                color: '#bae6fd',
                                                 fontSize: '0.67rem',
-                                                fontWeight: 700,
-                                                border: '1px solid rgba(16, 185, 129, 0.4)',
-                                                backgroundColor: 'rgba(16, 185, 129, 0.16)',
-                                                color: '#a7f3d0',
-                                                cursor: 'pointer'
-                                            }}
-                                        >
-                                            ✨ Re-aplicar datos IA
-                                        </button>
+                                                display: 'flex',
+                                                flexWrap: 'wrap',
+                                                gap: '0.4rem'
+                                            }}>
+                                                <span>
+                                                    ⛽ Vinculado Portal Pedidos: <strong>{formLastOcr.portal_pedido_match.estacion_nombre}</strong>
+                                                    {formLastOcr.portal_pedido_match.numero_orden ? ` · Orden #${formLastOcr.portal_pedido_match.numero_orden}` : ''}
+                                                    {formLastOcr.portal_pedido_match.galones_total ? ` · ${Number(formLastOcr.portal_pedido_match.galones_total).toLocaleString('es-SV')} gal` : ''}
+                                                </span>
+                                            </div>
+                                        )}
+
+                                        {formLastOcr.ubicacion_ambigua && Array.isArray(formLastOcr.ubicacion_alternativas) && formLastOcr.ubicacion_alternativas.length > 1 && (
+                                            <div style={{
+                                                padding: '0.32rem 0.5rem',
+                                                borderRadius: '6px',
+                                                backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                                                border: '1px solid rgba(245, 158, 11, 0.4)',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '0.28rem'
+                                            }}>
+                                                <span style={{ fontSize: '0.67rem', color: '#fde68a', fontWeight: 700 }}>
+                                                    ⚠️ Contribuyente compartido ({formLastOcr.receptor_nombre || 'múltiples estaciones'}) — confirma la estación exacta:
+                                                </span>
+                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
+                                                    {formLastOcr.ubicacion_alternativas.map(alt => {
+                                                        const isSelected = String(formData.id_ubicacion) === String(alt.id);
+                                                        return (
+                                                            <button
+                                                                key={alt.id}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    markFormDirty('id_ubicacion');
+                                                                    setFormData(prev => ({ ...prev, id_ubicacion: String(alt.id) }));
+                                                                }}
+                                                                style={{
+                                                                    padding: '0.16rem 0.5rem',
+                                                                    borderRadius: '10px',
+                                                                    fontSize: '0.67rem',
+                                                                    fontWeight: 700,
+                                                                    cursor: 'pointer',
+                                                                    border: isSelected ? '1px solid #38bdf8' : '1px solid rgba(245, 158, 11, 0.45)',
+                                                                    backgroundColor: isSelected ? 'rgba(56, 189, 248, 0.25)' : 'rgba(15, 23, 42, 0.5)',
+                                                                    color: isSelected ? '#e0f2fe' : '#fde68a'
+                                                                }}
+                                                            >
+                                                                {isSelected ? '✓ ' : ''}{alt.descripcion}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {formLastOcr.es_nota_credito && (
+                                            <div style={{
+                                                padding: '0.3rem 0.5rem',
+                                                borderRadius: '6px',
+                                                backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                                                border: '1px solid rgba(245, 158, 11, 0.45)',
+                                                color: '#fde68a',
+                                                fontSize: '0.67rem'
+                                            }}>
+                                                <strong>Nota de Crédito / Saldo a Favor detectada:</strong> normalmente se aplica como abono <em>Nota de Crédito</em> sobre la factura correspondiente en lugar de crear una nueva cuenta por pagar.
+                                            </div>
+                                        )}
+
+                                        {Array.isArray(formLastOcr.posibles_duplicados) && formLastOcr.posibles_duplicados.length > 0 && (
+                                            <div style={{
+                                                padding: '0.38rem 0.55rem',
+                                                borderRadius: '7px',
+                                                backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                                                border: '1px solid rgba(239, 68, 68, 0.45)',
+                                                color: '#fecaca',
+                                                fontSize: '0.68rem',
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '0.22rem'
+                                            }}>
+                                                <span style={{ fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: '#fca5a5' }}>
+                                                    <AlertTriangle size={12} /> Posible duplicado ya existente en Control de Pagos:
+                                                </span>
+                                                {formLastOcr.posibles_duplicados.map(dup => (
+                                                    <div key={dup.id_recordatorio} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', alignItems: 'center' }}>
+                                                        <strong>#{dup.id_recordatorio}</strong>
+                                                        <span>{dup.descripcion}</span>
+                                                        {dup.ubicacion && <span>({dup.ubicacion})</span>}
+                                                        <span>· {mc(dup.monto)}</span>
+                                                        {dup.iniciar && <span>· Vence {formatDate(dup.iniciar)}</span>}
+                                                        {dup.forma_pago && <span>· {dup.forma_pago}</span>}
+                                                        <span style={{
+                                                            padding: '0.05rem 0.35rem',
+                                                            borderRadius: '8px',
+                                                            fontSize: '0.62rem',
+                                                            fontWeight: 700,
+                                                            backgroundColor: dup.estado === 'CANCELADO' ? 'rgba(16, 185, 129, 0.25)' : 'rgba(245, 158, 11, 0.25)',
+                                                            color: dup.estado === 'CANCELADO' ? '#6ee7b7' : '#fde68a'
+                                                        }}>
+                                                            {dup.estado}
+                                                        </span>
+                                                        <span style={{ color: '#fca5a5', fontStyle: 'italic' }}>({dup.motivo})</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', color: 'var(--text)' }}>
-                                        {formLastOcr.monto && <span>Monto: <strong style={{ color: '#34d399' }}>{mc(formLastOcr.monto)}</strong></span>}
-                                        {formLastOcr.beneficiario && <span>A favor de: <strong>{formLastOcr.beneficiario}</strong></span>}
-                                        {formLastOcr.referencia_doc && <span>Ref: <strong>{formLastOcr.referencia_doc}</strong></span>}
-                                    </div>
-                                </div>
-                            )}
+                                );
+                            })()}
 
                             {pendingFormReceipts.length > 0 && (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
@@ -2327,7 +2547,7 @@ export default function ControlRecordatorios() {
                                                 <button
                                                     type="button"
                                                     disabled={formAnalyzingOcr}
-                                                    onClick={() => runFormReceiptOcr({ dataUrl: r.data_url, nombreOriginal: r.nombre_original })}
+                                                    onClick={() => runFormReceiptOcr({ dataUrl: r.data_url, nombreOriginal: r.nombre_original, tempId: r.tempId })}
                                                     style={{ background: 'rgba(99, 102, 241, 0.2)', border: '1px solid rgba(99, 102, 241, 0.45)', color: '#c7d2fe', borderRadius: '5px', cursor: 'pointer', padding: '0.15rem 0.32rem', fontSize: '0.63rem', display: 'inline-flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}
                                                     title="Leer este comprobante con IA"
                                                 >
@@ -2373,8 +2593,36 @@ export default function ControlRecordatorios() {
                                 setFormData({ ...formData, descripcion: e.target.value });
                             }}
                             required
-                            placeholder="Ej. Pago de Alquiler, Seguro..."
+                            placeholder="Ej. PEDIDO 30/12/2026, Pago de Alquiler..."
                         />
+                        {Array.isArray(formLastOcr?.descripcion_opciones) && formLastOcr.descripcion_opciones.length > 1 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.35rem' }}>
+                                {formLastOcr.descripcion_opciones.map(opt => {
+                                    const active = String(formData.descripcion || '').trim().toUpperCase() === String(opt).trim().toUpperCase();
+                                    return (
+                                        <button
+                                            key={opt}
+                                            type="button"
+                                            onClick={() => {
+                                                markFormDirty('descripcion');
+                                                setFormData(prev => ({ ...prev, descripcion: opt }));
+                                            }}
+                                            style={{
+                                                padding: '0.16rem 0.5rem',
+                                                fontSize: '0.7rem',
+                                                borderRadius: '10px',
+                                                border: active ? '1px solid rgba(56, 189, 248, 0.7)' : '1px solid rgba(99, 102, 241, 0.4)',
+                                                background: active ? 'rgba(56, 189, 248, 0.2)' : 'rgba(99, 102, 241, 0.12)',
+                                                color: active ? '#e0f2fe' : '#c7d2fe',
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            ✨ {opt}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
 
                     <div className="form-grid form-grid-2">
@@ -2383,16 +2631,26 @@ export default function ControlRecordatorios() {
                             <select
                                 className="form-control"
                                 value={formData.id_ubicacion}
-                                onChange={e => setFormData({ ...formData, id_ubicacion: e.target.value })}
+                                onChange={e => {
+                                    markFormDirty('id_ubicacion');
+                                    setFormData({ ...formData, id_ubicacion: e.target.value });
+                                }}
                                 required
                             >
                                 <option value="">-- Seleccionar --</option>
                                 {ubicaciones.map(u => <option value={u.id} key={u.id}>{u.descripcion}</option>)}
                             </select>
+                            {formLastOcr?.ubicacion_match_reason && (
+                                <div style={{ fontSize: '0.67rem', color: formLastOcr.ubicacion_ambigua ? '#fbbf24' : '#7dd3fc', marginTop: '0.25rem' }}>
+                                    {formLastOcr.ubicacion_match_reason}
+                                </div>
+                            )}
                         </div>
 
                         <div>
-                            <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.78rem', fontWeight: 'bold', color: 'var(--text-muted)' }}>FECHA DE INICIO</label>
+                            <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.78rem', fontWeight: 'bold', color: 'var(--text-muted)' }}>
+                                {formLastOcr?.es_factura_dte ? 'FECHA DE INICIO (VENCIMIENTO)' : 'FECHA DE INICIO'}
+                            </label>
                             <input
                                 type="date"
                                 className="form-control"
@@ -2403,6 +2661,23 @@ export default function ControlRecordatorios() {
                                 }}
                                 required
                             />
+                            {formLastOcr?.es_factura_dte && formLastOcr.fecha_emision && formLastOcr.fecha_vencimiento && formLastOcr.fecha_emision !== formLastOcr.fecha_vencimiento && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem', fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                                    <span>Emisión: {formatDate(formLastOcr.fecha_emision)}</span>
+                                    {formData.iniciar !== formLastOcr.fecha_vencimiento && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                markFormDirty('iniciar');
+                                                setFormData(prev => ({ ...prev, iniciar: formLastOcr.fecha_vencimiento }));
+                                            }}
+                                            style={{ background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer', padding: 0, fontSize: '0.67rem', textDecoration: 'underline' }}
+                                        >
+                                            Usar vence {formatDate(formLastOcr.fecha_vencimiento)}
+                                        </button>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     </div>
 
@@ -2460,8 +2735,36 @@ export default function ControlRecordatorios() {
                                 markFormDirty('forma_pago');
                                 setFormData({ ...formData, forma_pago: e.target.value });
                             }}
-                            placeholder="Ej. Factura #123, o escriba 'bac andelsa'..."
+                            placeholder="Ej. DTE#74520 · RAS-R7218230, o escriba 'bac andelsa'..."
                         />
+                        {Array.isArray(formLastOcr?.observacion_opciones) && formLastOcr.observacion_opciones.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem', marginTop: '0.38rem' }}>
+                                {formLastOcr.observacion_opciones.map(opt => {
+                                    const active = String(formData.forma_pago || '').trim().toUpperCase() === String(opt).trim().toUpperCase();
+                                    return (
+                                        <button
+                                            key={opt}
+                                            type="button"
+                                            onClick={() => {
+                                                markFormDirty('forma_pago');
+                                                setFormData(prev => ({ ...prev, forma_pago: opt }));
+                                            }}
+                                            style={{
+                                                padding: '0.18rem 0.52rem',
+                                                fontSize: '0.71rem',
+                                                borderRadius: '10px',
+                                                border: active ? '1px solid rgba(16, 185, 129, 0.7)' : '1px solid rgba(56, 189, 248, 0.45)',
+                                                background: active ? 'rgba(16, 185, 129, 0.2)' : 'rgba(56, 189, 248, 0.12)',
+                                                color: active ? '#a7f3d0' : '#bae6fd',
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            🧾 {opt}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
                         {smartTypedMatchesFormObs.length > 0 && (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.4rem' }}>
                                 {smartTypedMatchesFormObs.map(c => {

@@ -2,6 +2,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const {
     PAYMENT_METHODS,
@@ -17,8 +18,17 @@ const {
     deleteReceiptFile,
     sanitizeIsoDate,
     matchExtractedReceiptToCatalog,
+    findPortalPedidoForDte,
+    findPossibleDuplicateRecordatorios,
     PAGOS_UPLOADS_DIR
 } = require('../services/recordatoriosPagosService');
+const {
+    extractCompactDteRef,
+    extractPumaInternalRef,
+    extractPdfTextHints,
+    isOwnTaxpayerName,
+    enrichDteAnalysis
+} = require('../utils/dteDocumentAnalyzer');
 
 describe('Control de Pagos Avanzado: Abonos Parciales, Sugerencias Inteligentes y Comprobantes', () => {
     describe('1. Catálogo y Normalización de Métodos de Pago y Tipo de Operación', () => {
@@ -319,6 +329,317 @@ describe('Control de Pagos Avanzado: Abonos Parciales, Sugerencias Inteligentes 
             const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
             assert.ok(serverSrc.includes("'/api/operaciones/recordatorios'"), 'Falta registrar /api/operaciones/recordatorios en largePayloadPrefixes');
             assert.ok(serverSrc.includes("app.use('/api/operaciones/recordatorios/analizar-comprobante', aiLimiter)"), 'Falta aiLimiter en analizar-comprobante');
+        });
+    });
+
+    describe('7. ADM-0045: Extracción Inteligente de DTEs Puma, Generales, Portal Pedidos y Duplicados', () => {
+        const mockUbicaciones = [
+            { id: 1, descripcion: 'OFICINA CENTRAL' },
+            { id: 2, descripcion: 'ESTACION CHALCHUAPA' },
+            { id: 3, descripcion: 'ESTACION MIRAFLORES' },
+            { id: 4, descripcion: 'ESTACION SAN MARTIN' },
+            { id: 5, descripcion: 'ESTACION DESVIO' },
+            { id: 6, descripcion: 'PERSONAL' },
+            { id: 7, descripcion: 'SUPER EL PEDREGAL' },
+            { id: 8, descripcion: 'ENERGY GAS COSTA DEL SOL' },
+            { id: 9, descripcion: 'SHELL 14 AVENIDA' },
+            { id: 10, descripcion: 'ANDELSA' }
+        ];
+
+        it('debe resolver un DTE de pedido PUMA con descripción PEDIDO DD/MM/YYYY, vencimiento +5d, estación y referencia DTE# · RAS', () => {
+            const raw = {
+                es_factura_dte: true,
+                tipo_dte_codigo: '03',
+                tipo_documento: 'Comprobante de Crédito Fiscal',
+                metodo_pago: 'TRANSFERENCIA',
+                monto_usd: 37024.36,
+                fecha_emision: '2026-12-30',
+                fecha_vencimiento: '',
+                emisor_nombre: 'PUMA EL SALVADOR, S.A. DE C.V.',
+                receptor_nombre: 'INVERSIONES LIL, S.A. DE C.V.',
+                receptor_nit: '0614-270114-103-3',
+                estacion_entrega: 'PUMA LA LOMA SAN MARTIN KM 19',
+                numero_control_dte: 'DTE-03-M001P001-000000000074520',
+                codigo_generacion_dte: '81105111-1BA6-4A63-AD48-963B795F9180',
+                referencia_interna: 'RAS-R7218230',
+                productos_resumen: 'Gasolina Super y Diesel Ultra Bajo Azufre'
+            };
+            const baseMatched = matchExtractedReceiptToCatalog(raw, [], {});
+            const enriched = enrichDteAnalysis({
+                rawAnalysis: raw,
+                baseMatched,
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+
+            assert.equal(enriched.es_factura_dte, true);
+            assert.equal(enriched.categoria_documento, 'PEDIDO_COMBUSTIBLE');
+            assert.equal(enriched.descripcion_sugerida, 'PEDIDO 30/12/2026');
+            assert.equal(isOwnTaxpayerName(enriched.descripcion_sugerida), false);
+            assert.equal(enriched.fecha_emision, '2026-12-30');
+            assert.equal(enriched.fecha_vencimiento, '2027-01-04');
+            assert.equal(enriched.vencimiento_fuente, 'regla_puma_5d');
+            assert.equal(enriched.id_ubicacion_sugerida, 4);
+            assert.equal(enriched.ubicacion_sugerida, 'ESTACION SAN MARTIN');
+            assert.equal(enriched.ubicacion_ambigua, false);
+            assert.equal(enriched.dte_corto, 'DTE#74520');
+            assert.equal(enriched.referencia_interna, 'RAS-R7218230');
+            assert.equal(enriched.observacion_sugerida, 'DTE#74520 · RAS-R7218230');
+            assert.deepEqual(enriched.observacion_opciones, ['DTE#74520 · RAS-R7218230', 'DTE#74520', 'RAS-R7218230']);
+            assert.ok(enriched.nota_comprobante_sugerida.includes('DTE#74520'));
+            assert.ok(enriched.nota_comprobante_sugerida.includes('RAS-R7218230'));
+        });
+
+        it('debe priorizar fecha_vencimiento explícita del DTE y descartar fechas corruptas anteriores a emisión', () => {
+            const rawExplicit = {
+                es_factura_dte: true,
+                emisor_nombre: 'PUMA EL SALVADOR, S.A. DE C.V.',
+                fecha_emision: '2026-12-30',
+                fecha_vencimiento: '06/01/2027',
+                numero_control_dte: 'DTE-03-M001P001-000000000074521',
+                productos_resumen: 'Diesel'
+            };
+            const resExplicit = enrichDteAnalysis({
+                rawAnalysis: rawExplicit,
+                baseMatched: matchExtractedReceiptToCatalog(rawExplicit, [], {}),
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resExplicit.fecha_vencimiento, '2027-01-06');
+            assert.equal(resExplicit.vencimiento_fuente, 'documento');
+
+            const rawCorrupt = { ...rawExplicit, fecha_vencimiento: '2026-12-01' };
+            const resCorrupt = enrichDteAnalysis({
+                rawAnalysis: rawCorrupt,
+                baseMatched: matchExtractedReceiptToCatalog(rawCorrupt, [], {}),
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resCorrupt.fecha_vencimiento, '2027-01-04');
+            assert.equal(resCorrupt.vencimiento_fuente, 'regla_puma_5d');
+        });
+
+        it('debe clasificar correctamente DTE de Franquicia (+15d) y Nota de Crédito DTE-05', () => {
+            const rawFranq = {
+                es_factura_dte: true,
+                emisor_nombre: 'PUMA EL SALVADOR, S.A. DE C.V.',
+                receptor_nombre: 'INVERSIONES LIL, S.A. DE C.V.',
+                estacion_entrega: 'SHELL 14 AVENIDA ZURITA',
+                fecha_emision: '2026-12-15',
+                numero_control_dte: 'DTE-03-M001P001-000000000068694',
+                productos_resumen: 'Canon de franquicia mensual noviembre'
+            };
+            const resFranq = enrichDteAnalysis({
+                rawAnalysis: rawFranq,
+                baseMatched: matchExtractedReceiptToCatalog(rawFranq, [], {}),
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resFranq.categoria_documento, 'FRANQUICIA');
+            assert.equal(resFranq.descripcion_sugerida, 'FRANQUICIA 15/12/2026');
+            assert.equal(resFranq.fecha_vencimiento, '2026-12-30');
+            assert.equal(resFranq.vencimiento_fuente, 'regla_puma_15d');
+            assert.equal(resFranq.id_ubicacion_sugerida, 9);
+
+            const rawNc = {
+                es_factura_dte: true,
+                tipo_dte_codigo: '05',
+                tipo_documento: 'Nota de Crédito',
+                emisor_nombre: 'PUMA EL SALVADOR, S.A. DE C.V.',
+                fecha_emision: '2026-12-28',
+                numero_control_dte: 'DTE-05-M001P001-000000000009112',
+                productos_resumen: 'Descuento comercial saldo a favor'
+            };
+            const resNc = enrichDteAnalysis({
+                rawAnalysis: rawNc,
+                baseMatched: matchExtractedReceiptToCatalog(rawNc, [], {}),
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resNc.es_nota_credito, true);
+            assert.equal(resNc.categoria_documento, 'NOTA_CREDITO');
+        });
+
+        it('debe manejar DTEs generales sin colocar nuestro contribuyente en descripción y aplicando plazo_dias y NIT', () => {
+            const rawGen = {
+                es_factura_dte: true,
+                tipo_documento: 'Comprobante de Crédito Fiscal',
+                emisor_nombre: 'AES CLESA Y CIA, S.A. DE C.V.',
+                receptor_nombre: 'ANDELSA, S.A. DE C.V.',
+                receptor_nit: '0614-070513-102-1',
+                fecha_emision: '2026-12-20',
+                plazo_dias: 30,
+                numero_control_dte: 'DTE-03-M001P001-000000000000056',
+                concepto: 'ENERGIA ELECTRICA PLANTA'
+            };
+            const resGen = enrichDteAnalysis({
+                rawAnalysis: rawGen,
+                baseMatched: matchExtractedReceiptToCatalog(rawGen, [], {}),
+                ubicaciones: mockUbicaciones,
+                catalogoConceptos: [{ id: 1, descripcion: 'ENERGIA ELECTRICA' }],
+                sanitizeIsoDate
+            });
+
+            assert.equal(resGen.categoria_documento, 'FACTURA_DTE');
+            assert.equal(isOwnTaxpayerName(resGen.descripcion_sugerida), false);
+            assert.equal(resGen.descripcion_sugerida, 'ENERGIA ELECTRICA PLANTA');
+            assert.equal(resGen.id_ubicacion_sugerida, 10);
+            assert.equal(resGen.ubicacion_sugerida, 'ANDELSA');
+            assert.equal(resGen.ubicacion_ambigua, false);
+            assert.equal(resGen.fecha_vencimiento, '2027-01-19');
+            assert.equal(resGen.vencimiento_fuente, 'plazo_dias');
+            assert.equal(resGen.observacion_sugerida, 'DTE#56');
+        });
+
+        it('debe ofrecer alternativas cuando el contribuyente comparte estaciones y desambiguar con Portal de Pedidos', () => {
+            const rawShared = {
+                es_factura_dte: true,
+                emisor_nombre: 'PUMA EL SALVADOR, S.A. DE C.V.',
+                receptor_nombre: 'CORINA MARGARITA MENDEZ DE SOSA',
+                receptor_nit: '0614-250667-002-8',
+                fecha_emision: '2026-12-28',
+                numero_control_dte: 'DTE-03-M001P001-000000000073379',
+                referencia_interna: 'RAS-R7209353',
+                productos_resumen: 'Gasolina Regular y Diesel'
+            };
+
+            const resAmbig = enrichDteAnalysis({
+                rawAnalysis: rawShared,
+                baseMatched: matchExtractedReceiptToCatalog(rawShared, [], {}),
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resAmbig.ubicacion_ambigua, true);
+            assert.deepEqual(resAmbig.ubicacion_alternativas.map((a) => a.id), [3, 8]);
+
+            const resPortal = enrichDteAnalysis({
+                rawAnalysis: rawShared,
+                baseMatched: matchExtractedReceiptToCatalog(rawShared, [], {}),
+                ubicaciones: mockUbicaciones,
+                portalPedidoMatch: {
+                    id: 107694,
+                    numero_orden: '30244326',
+                    id_estacion: '002',
+                    estacion_nombre: 'PUMA MIRAFLORES',
+                    factura_numero: 'RAS-R7209353',
+                    factura_fecha_vencimiento: '2027-01-02',
+                    galones_total: 8500
+                },
+                sanitizeIsoDate
+            });
+            assert.equal(resPortal.ubicacion_ambigua, false);
+            assert.equal(resPortal.id_ubicacion_sugerida, 3);
+            assert.equal(resPortal.ubicacion_sugerida, 'ESTACION MIRAFLORES');
+            assert.equal(resPortal.fecha_vencimiento, '2027-01-02');
+            assert.equal(resPortal.vencimiento_fuente, 'portal_pedidos');
+        });
+
+        it('no debe reclasificar una Transferencia bancaria (Transfer365) como Factura DTE aunque el concepto cite DTE#73637', () => {
+            const rawTrf = {
+                es_factura_dte: false,
+                tipo_documento: 'Transferencia Bancaria',
+                metodo_pago: 'TRANSFERENCIA',
+                monto_usd: 27822.07,
+                fecha: '29/12/2026',
+                banco_origen: 'Promerica',
+                cuenta_origen: '10000046000186',
+                beneficiario: 'PUMA EL SALVADOR',
+                pagador: 'INVERSIONES LIL, S.A. DE C.V.',
+                referencia: '14968916',
+                concepto: 'PIPA LA LOMA DTE#73637'
+            };
+            const base = matchExtractedReceiptToCatalog(rawTrf, [], {});
+            const enriched = enrichDteAnalysis({
+                rawAnalysis: rawTrf,
+                baseMatched: base,
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(enriched.es_factura_dte, false);
+            assert.equal(enriched.categoria_documento, 'COMPROBANTE_PAGO');
+            assert.equal(enriched.referencia_doc, '14968916');
+            assert.equal(enriched.fecha_pago, '2026-12-29');
+            assert.equal(enriched.id_ubicacion_sugerida, 4);
+        });
+
+        it('debe extraer pistas deterministas desde un PDF comprimido FlateDecode y detectar duplicados sin falsos positivos', async () => {
+            const streamBody = 'BT /F1 10 Tf (PUMA EL SALVADOR S.A. DE C.V.) Tj (DTE-03-M001P001-000000000074520) Tj (RAS-R7218230) Tj (NIT 0614-270114-103-3) Tj (81105111-1BA6-4A63-AD48-963B795F9180) Tj ET';
+            const compressed = zlib.deflateSync(Buffer.from(streamBody, 'latin1'));
+            const syntheticPdf = Buffer.concat([
+                Buffer.from('%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n', 'latin1'),
+                compressed,
+                Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1')
+            ]);
+
+            const hints = extractPdfTextHints(syntheticPdf, '81105111-1BA6-4A63-AD48-963B795F9180.pdf');
+            assert.equal(hints.dteShort, 'DTE#74520');
+            assert.equal(hints.pumaRef, 'RAS-R7218230');
+            assert.equal(hints.dteUuid, '81105111-1BA6-4A63-AD48-963B795F9180');
+            assert.ok(hints.nits.includes('06142701141033'));
+            assert.equal(hints.hasPumaSignal, true);
+            assert.equal(extractCompactDteRef('DTE-03-M001P001-000000000074520').shortRef, 'DTE#74520');
+            assert.equal(extractPumaInternalRef('Factura RAS-R7218230 emitida'), 'RAS-R7218230');
+
+            // Mock portal_pedidos lookup
+            const mockDb = {
+                query: async () => [[{
+                    id: 107694,
+                    numero_orden: '30244326',
+                    id_estacion: '014',
+                    estacion_nombre: 'PUMA LA LOMA',
+                    galones_diesel: 4500,
+                    galones_regular: 2000,
+                    galones_super: 2000,
+                    galones_ion: 0,
+                    factura_numero: 'RAS-R7218230',
+                    factura_monto: 37024.36,
+                    factura_fecha_emision: '2026-12-30',
+                    factura_fecha_vencimiento: '2027-01-04'
+                }]]
+            };
+            const portalMatch = await findPortalPedidoForDte(mockDb, { referenciaInterna: 'RAS-R7218230' });
+            assert.equal(portalMatch.numero_orden, '30244326');
+            assert.equal(portalMatch.galones_total, 8500);
+
+            // Mock duplicate lookup: must match DTE#74520 exact and NOT DTE#745200
+            const mockExtDb = {
+                query: async (sql) => {
+                    if (sql.includes('LIKE')) {
+                        return [[
+                            { id_recordatorio: 14820, descripcion: 'PEDIDO 30/12/2026', ubicacion: 'ESTACION SAN MARTIN', iniciar: '2027-01-04', monto: 37024.36, forma_pago: 'DTE#74520 · RAS-R7218230', estado: 'P' },
+                            { id_recordatorio: 14821, descripcion: 'PEDIDO 31/12/2026', ubicacion: 'ESTACION SAN MARTIN', iniciar: '2027-01-05', monto: 12000.00, forma_pago: 'DTE#745200', estado: 'P' }
+                        ]];
+                    }
+                    return [[]];
+                }
+            };
+            const dups = await findPossibleDuplicateRecordatorios(mockExtDb, {
+                dteCorto: 'DTE#74520',
+                referenciaInterna: null,
+                monto: 37024.36,
+                idUbicacion: 4,
+                fechaReferencia: '2027-01-04'
+            });
+            assert.equal(dups.length, 1);
+            assert.equal(dups[0].id_recordatorio, 14820);
+        });
+
+        it('debe reflejar en ControlRecordatorios.jsx los campos y alertas de ADM-0045', () => {
+            const uiSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'pages', 'ControlRecordatorios.jsx'), 'utf8');
+            for (const token of [
+                'an.descripcion_sugerida',
+                'an.id_ubicacion_sugerida',
+                'an.fecha_vencimiento',
+                'an.observacion_sugerida',
+                'observacion_opciones',
+                'descripcion_opciones',
+                'posibles_duplicados',
+                'portal_pedido_match',
+                'ubicacion_alternativas',
+                'es_nota_credito'
+            ]) {
+                assert.ok(uiSrc.includes(token), `Falta soporte UI para ${token} en ControlRecordatorios.jsx`);
+            }
         });
     });
 });
