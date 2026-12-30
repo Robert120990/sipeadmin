@@ -23,6 +23,7 @@ const PUMA_SUPPLIER_RE = /\b(PUMA\s+EL\s+SALVADOR|PUMA\s+ENERGY|PUMA\s+S\.?\s*A)
 
 // Indicadores de combustible / pedido / flete vs franquicia / nota de crédito
 const FUEL_PRODUCT_RE = /\b(DIESEL|GASOLINA|SUPER|REGULAR|ION\s*DIESEL|COMBUSTIBLE|GALON(?:ES)?|PIPA|CISTERNA|FLETE\s+DE?\s*COMBUSTIBLE|TRANSPORTE\s+DE\s+COMBUSTIBLE|CARGA\s+DE\s+COMBUSTIBLE)\b/i;
+const NON_FUEL_PUMA_PRODUCT_RE = /\b(CARR(?:O|ITO)S?\s+PROMOCIONAL(?:ES)?|PROMOCIONAL(?:ES)?|MERCHANDISING|PUBLICIDAD|UNIFORME(?:S)?|GORRA(?:S)?|CAMISA(?:S)?|LUBRICANTE(?:S)?|ACEITE(?:S)?\s+DE\s+MOTOR|ADITIVO(?:S)?|REPUESTO(?:S)?|EQUIPO(?:S)?|MANTENIMIENTO|MATERIAL\s+POP|ARTICULO(?:S)?\s+PROMOCIONAL(?:ES)?|TIENDA|CONVENIENCIA|ALQUILER|ARRENDAMIENTO|SEGURO|CAPACITACION)\b/i;
 const FRANCHISE_RE = /\b(FRANQUICIA|REGALIA(?:S)?|ROYALTY|ROYALTIES|CANON\s+DE\s+MARCA|DERECHO\s+DE\s+MARCA|FEE\s+MENSUAL|ARRENDAMIENTO\s+DE\s+ESTACION|USO\s+DE\s+MARCA|RENTA\s+DE\s+ESTACION)\b/i;
 const CREDIT_NOTE_RE = /\b(NOTA\s+DE\s+CREDITO|SALDO\s+A\s+FAVOR|DESCUENTO\s+COMERCIAL|AJUSTES?\s+A\s+CLIENTES|OTROS\s+AJUSTES|CREDIT\s+MEMO|DTE-05-)\b/i;
 
@@ -901,13 +902,26 @@ function enrichDteAnalysis({
         pdfHints?.textSample
     ].filter(Boolean).join(' '));
 
-    const esNotaCredito = Boolean(
-        tipoDteCodigo === '05'
-        || dteParsed?.tipoDte === '05'
-        || baseMatched.metodo_pago === 'NOTA_CREDITO'
-        || /^SAL-/i.test(String(referenciaInterna || ''))
-        || CREDIT_NOTE_RE.test(combinedSignalText)
+    const rawTipoDte = String(tipoDteCodigo || dteParsed?.tipoDte || '').trim();
+    const resolvedTipoDte = rawTipoDte ? rawTipoDte.padStart(2, '0').slice(-2) : '';
+    const hasExplicitNonCreditDteCode = Boolean(
+        resolvedTipoDte && ['01', '03', '04', '06', '07', '11', '14'].includes(resolvedTipoDte)
     );
+    const isExplicitNonCreditDocType = Boolean(
+        /\b(COMPROBANTE\s+DE\s+CREDITO\s+FISCAL|CREDITO\s+FISCAL|CCF|FACTURA\s+DE\s+CONSUMIDOR|FACTURA\s+DE\s+EXPORTACION|FACTURA\s+DE\s+SUJETO\s+EXCLUIDO|NOTA\s+DE\s+DEBITO)\b/i.test(tipoDocNorm)
+        && !/\bNOTA\s+DE\s+CREDITO\b/i.test(tipoDocNorm)
+    );
+
+    // Regla oficial Hacienda El Salvador:
+    // - DTE-05 siempre es Nota de Crédito.
+    // - DTE-01 / DTE-03 (CCF) / DTE-06 / DTE-14 son documentos por pagar, NUNCA Nota de Crédito
+    //   (Puma también usa prefijo SAL- para facturas de ventas generales como Carritos Promocionales o lubricantes).
+    // - Solo cuando NO hay código DTE de factura/CCF explícito se evalúa CREDIT_NOTE_RE / metodo_pago.
+    const esNotaCredito = resolvedTipoDte === '05'
+        ? true
+        : (hasExplicitNonCreditDteCode || isExplicitNonCreditDocType)
+            ? false
+            : Boolean(baseMatched.metodo_pago === 'NOTA_CREDITO' || CREDIT_NOTE_RE.test(combinedSignalText));
 
     const isPumaSupplier = Boolean(
         PUMA_SUPPLIER_RE.test(normalizeText(emisorNombre || rawAnalysis.beneficiario || ''))
@@ -921,13 +935,21 @@ function enrichDteAnalysis({
         || FUEL_SUPPLIER_RE.test(normalizeText(emisorNombre || rawAnalysis.beneficiario || ''))
     );
 
+    const hasFuelProductSignal = FUEL_PRODUCT_RE.test(combinedSignalText);
+    const hasNonFuelProductSignal = NON_FUEL_PUMA_PRODUCT_RE.test(combinedSignalText);
+    const isRasFuelRef = /^RAS-/i.test(String(referenciaInterna || ''));
+
     const isFranchiseDte = Boolean(esFacturaDte && isFuelSupplier && !esNotaCredito && FRANCHISE_RE.test(combinedSignalText));
     const isFuelOrderDte = Boolean(
         esFacturaDte
         && isFuelSupplier
         && !esNotaCredito
         && !isFranchiseDte
-        && (FUEL_PRODUCT_RE.test(combinedSignalText) || Boolean(extractPumaInternalRef(internalRefSources)) || Boolean(portalPedidoMatch) || isPumaSupplier)
+        && (
+            Boolean(portalPedidoMatch)
+            || hasFuelProductSignal
+            || (isRasFuelRef && !hasNonFuelProductSignal)
+        )
     );
 
     // Fechas: emisión vs vencimiento (respetando plazo_dias y regla Puma 5d / 15d)
@@ -1165,8 +1187,11 @@ function enrichDteAnalysis({
 
     // Congruencia de método de pago y cuentas bancarias:
     // - En Notas de Crédito / Saldo a Favor siempre forzar NOTA_CREDITO sin cuenta bancaria ni tarjeta.
-    // - En Facturas/CCF impagas nunca clasificar como TARJETA_CREDITO por la palabra "Crédito Fiscal" ni arrastrar cuentas del pie del PDF.
-    const rawMetodoNorm = (esFacturaDte && !esNotaCredito && baseMatched.metodo_pago === 'TARJETA_CREDITO' && !rawAnalysis.tarjeta_ultimos4)
+    // - En Facturas/CCF impagas nunca clasificar como TARJETA_CREDITO por "Crédito Fiscal" ni como NOTA_CREDITO si es DTE-01/03.
+    const rawMetodoNorm = (esFacturaDte && !esNotaCredito && (
+        (baseMatched.metodo_pago === 'TARJETA_CREDITO' && !rawAnalysis.tarjeta_ultimos4)
+        || baseMatched.metodo_pago === 'NOTA_CREDITO'
+    ))
         ? 'TRANSFERENCIA'
         : baseMatched.metodo_pago;
     const finalMetodoPago = esNotaCredito ? 'NOTA_CREDITO' : rawMetodoNorm;

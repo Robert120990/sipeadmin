@@ -729,6 +729,65 @@ describe('Control de Pagos Avanzado: Abonos Parciales, Sugerencias Inteligentes 
                 monto: 268.80
             });
             assert.equal(noFalsePos.length, 0, 'DTE#161 de distinto proveedor y monto no debe marcar falso duplicado');
+
+            // 5. ADM-0046: DTE Puma Carritos Promocionales (CCF DTE-03 con referencia SAL-7406458) NO debe detectarse como Nota de Crédito ni Pedido de Combustible
+            const rawCarritos = {
+                es_factura_dte: true,
+                tipo_dte_codigo: '03',
+                tipo_documento: 'Comprobante de Crédito Fiscal',
+                metodo_pago: 'NOTA_CREDITO', // incluso si IA se confundiera por el prefijo SAL-
+                monto_usd: 1240.01,
+                fecha_emision: '2026-12-30',
+                fecha_vencimiento: '2027-01-14',
+                emisor_nombre: 'Puma El Salvador, S.A. de C.V.',
+                receptor_nombre: 'Raul Rafael Sosa Castellanos',
+                receptor_nit: '0614-140268-004-3',
+                estacion_entrega: 'ESTACION CHALCHUAPA',
+                numero_control_dte: 'DTE-03-M001P001-000000000074608',
+                referencia_interna: 'SAL-7406458',
+                productos_resumen: 'CARRITOS PROMOCIONALES',
+                concepto: 'CARRITOS PROMOCIONALES'
+            };
+            const resCarritos = enrichDteAnalysis({
+                rawAnalysis: rawCarritos,
+                baseMatched: matchExtractedReceiptToCatalog(rawCarritos, [], {}),
+                nombreOriginal: 'CARRITOS PROMOCIONALES DTE#74608.pdf',
+                pdfHints: { textSample: 'COMPROBANTE DE CREDITO FISCAL DTE-03-M001P001-000000000074608 SAL-7406458 CARRITOS PROMOCIONALES DESCUENTO COMERCIAL $0.00' },
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resCarritos.es_nota_credito, false, 'DTE-03 Puma con SAL- nunca debe clasificarse como Nota de Crédito');
+            assert.equal(resCarritos.categoria_documento, 'FACTURA_DTE', 'Carritos promocionales no debe clasificarse como PEDIDO_COMBUSTIBLE ni NOTA_CREDITO');
+            assert.equal(resCarritos.metodo_pago, 'TRANSFERENCIA');
+            assert.equal(resCarritos.descripcion_sugerida, 'CARRITOS PROMOCIONALES');
+            assert.equal(resCarritos.observacion_sugerida, 'DTE#74608 · SAL-7406458');
+            assert.equal(resCarritos.fecha_vencimiento, '2027-01-14');
+            assert.equal(resCarritos.id_ubicacion_sugerida, 2);
+
+            // 5b. Incluso sin prefijo DTE-03- extraído, SAL-7406458 con Carritos Promocionales NO es Nota de Crédito
+            const rawCarritosNoCode = {
+                es_factura_dte: true,
+                tipo_documento: 'Factura / DTE',
+                metodo_pago: 'TRANSFERENCIA',
+                monto_usd: 1240.01,
+                fecha_emision: '2026-12-30',
+                fecha_vencimiento: '2027-01-14',
+                emisor_nombre: 'Puma El Salvador, S.A. de C.V.',
+                estacion_entrega: 'ESTACION CHALCHUAPA',
+                referencia: 'DTE#74608',
+                referencia_interna: 'SAL-7406458',
+                concepto: 'CARRITOS PROMOCIONALES'
+            };
+            const resCarritosNoCode = enrichDteAnalysis({
+                rawAnalysis: rawCarritosNoCode,
+                baseMatched: matchExtractedReceiptToCatalog(rawCarritosNoCode, [], {}),
+                nombreOriginal: 'CARRITOS PROMOCIONALES DTE#74608.pdf',
+                ubicaciones: mockUbicaciones,
+                sanitizeIsoDate
+            });
+            assert.equal(resCarritosNoCode.es_nota_credito, false);
+            assert.equal(resCarritosNoCode.categoria_documento, 'FACTURA_DTE');
+            assert.equal(resCarritosNoCode.descripcion_sugerida, 'CARRITOS PROMOCIONALES');
         });
 
         it('debe reflejar en ControlRecordatorios.jsx los campos y alertas de ADM-0045', () => {
