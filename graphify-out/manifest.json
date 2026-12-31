@@ -18,9 +18,9 @@
     "semantic_hash": "7beccc830c416d1a5d5a99d5fa6988b0"
   },
   "backend/db.js": {
-    "mtime": 1798578400.0847037,
-    "seen": 1798578443.2200017,
-    "ast_hash": "45da0680d0ba3868df247ef1ba207a18",
+    "mtime": 1798730020.8580818,
+    "seen": 1798730078.6220162,
+    "ast_hash": "2e497c213d9365dd043d31397d438d01",
     "semantic_hash": ""
   },
   "backend/middleware/auth.js": {
@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "backend/routes/operaciones.js": {
-    "mtime": 1797868911.2043662,
-    "seen": 1797868956.6490395,
-    "ast_hash": "402a94fa293f8d701746db9b52d24b63",
+    "mtime": 1798730020.8652923,
+    "seen": 1798730078.6220162,
+    "ast_hash": "4aa0b68517c5dfecab50972a9be3587e",
     "semantic_hash": ""
   },
   "backend/routes/rrhh.js": {
@@ -414,9 +414,9 @@
     "semantic_hash": "24b627d2d3bd35d6b635f2dc41da149b"
   },
   "frontend/package.json": {
-    "mtime": 1798580424.9238584,
-    "seen": 1798590764.5495002,
-    "ast_hash": "438f112329646de0e2232247bfa900f5",
+    "mtime": 1798730029.0531266,
+    "seen": 1798730078.6230142,
+    "ast_hash": "5380621a8f069c502584f69f80d7211b",
     "semantic_hash": ""
   },
   "frontend/public/sw.js": {
@@ -450,9 +450,9 @@
     "semantic_hash": "e68ed8ead8fbff681c3a8c5023860771"
   },
   "frontend/src/components/ConfirmDialog.jsx": {
-    "mtime": 1796789559.88754,
-    "seen": 1796789782.1875355,
-    "ast_hash": "34049a3d5826d5a860e928605b57a033",
+    "mtime": 1798730021.1464849,
+    "seen": 1798730078.6230142,
+    "ast_hash": "cdc05aa85a5caaf5f998f22eb0a429eb",
     "semantic_hash": ""
   },
   "frontend/src/components/ErrorBoundary.jsx": {
@@ -468,9 +468,9 @@
     "semantic_hash": "87c39d4ecd7b9b3137a4201b035956ed"
   },
   "frontend/src/components/Modal.jsx": {
-    "mtime": 1796789558.9290423,
-    "seen": 1796789782.1875355,
-    "ast_hash": "accbe84a284c31a51a4c92db76ed5f54",
+    "mtime": 1798730021.1486065,
+    "seen": 1798730078.6230142,
+    "ast_hash": "65d31891447ecbdc54260e8c017d5424",
     "semantic_hash": ""
   },
   "frontend/src/components/NotificationBell.jsx": {
@@ -480,9 +480,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/ReportPreviewModal.jsx": {
-    "mtime": 1798221664.771563,
-    "seen": 1798221954.497067,
-    "ast_hash": "638d81f81c0f4c617be3100d33251324",
+    "mtime": 1798730021.1503077,
+    "seen": 1798730078.6230142,
+    "ast_hash": "f4356a3f1e3807a23aaec431e172c78c",
     "semantic_hash": ""
   },
   "frontend/src/components/ThemeModal.jsx": {
@@ -498,15 +498,15 @@
     "semantic_hash": "9750762d6668bcbabdaff41cd97116fc"
   },
   "frontend/src/components/Toast.jsx": {
-    "mtime": 1795208160.8190033,
-    "seen": 1795208310.036208,
-    "ast_hash": "27726268b89451deb5f5792ac41f4b45",
+    "mtime": 1798730020.9062262,
+    "seen": 1798730078.6230142,
+    "ast_hash": "99a6d00436e016b4e8c48fa8cb7e4ba0",
     "semantic_hash": ""
   },
   "frontend/src/components/UpdateNotifier.jsx": {
-    "mtime": 1796944907.1467602,
-    "seen": 1796944973.3557527,
-    "ast_hash": "660641be252fb4e9fe015ca2d8803d6c",
+    "mtime": 1798730020.9072256,
+    "seen": 1798730078.6230142,
+    "ast_hash": "82733d55183f2f1f2b74fb31efc8d14c",
     "semantic_hash": ""
   },
   "frontend/src/components/ventas/CorteTiendaModal.jsx": {
@@ -678,9 +678,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ConciliacionBancaria.jsx": {
-    "mtime": 1798578399.86121,
-    "seen": 1798578443.2214177,
-    "ast_hash": "7d78bc83fa585e4b50e52bb5e06996aa",
+    "mtime": 1798730020.9364328,
+    "seen": 1798730078.6240118,
+    "ast_hash": "0e275f50e7abe9a06e08d30f0ca823f8",
     "semantic_hash": ""
   },
   "frontend/src/pages/ConfiguracionContabilidad.jsx": {
@@ -732,9 +732,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/ControlRecordatorios.jsx": {
-    "mtime": 1797541089.8352592,
-    "seen": 1797541375.2218912,
-    "ast_hash": "9d589c971bae60be37ebd58b814bb2ca",
+    "mtime": 1798730020.9390166,
+    "seen": 1798730078.6240118,
+    "ast_hash": "10ce91334957e5e9c07149816ba7ad2b",
     "semantic_hash": ""
   },
   "frontend/src/pages/CuentasBancarias.jsx": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/DashboardLayout.jsx": {
-    "mtime": 1798590733.8055549,
-    "seen": 1798590764.5495002,
-    "ast_hash": "7b83e878a505ebb0200e2386dea77107",
+    "mtime": 1798730020.9432137,
+    "seen": 1798730078.6240118,
+    "ast_hash": "5cb26e4cc4168f726dd48b60295e35a7",
     "semantic_hash": ""
   },
   "frontend/src/pages/DiferenciasCombustible.jsx": {
@@ -924,9 +924,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/Users.jsx": {
-    "mtime": 1796703601.952531,
-    "seen": 1796771221.8301573,
-    "ast_hash": "9d088e9255667d928046571d02437ab4",
+    "mtime": 1798730021.169657,
+    "seen": 1798730078.6240118,
+    "ast_hash": "f1de1e4dad09db4f9c173c6b227c98ec",
     "semantic_hash": ""
   },
   "frontend/src/pages/VentasEstaciones.jsx": {
@@ -1326,39 +1326,39 @@
     "semantic_hash": ""
   },
   "frontend/src/components/CommandPalette.jsx": {
-    "mtime": 1796789558.72354,
-    "seen": 1796789782.1875355,
-    "ast_hash": "0f00300a358727e2113d4aef66db6b7f",
+    "mtime": 1798730021.1449249,
+    "seen": 1798730078.6230142,
+    "ast_hash": "0564dd60586f1302a5f34e0a5929f072",
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/QuickTicketModal.jsx": {
-    "mtime": 1796789580.144397,
-    "seen": 1796789782.1875355,
-    "ast_hash": "6e2d075e8bb459c118616d126c272423",
+    "mtime": 1798730021.1556795,
+    "seen": 1798730078.6230142,
+    "ast_hash": "5f435e721f22fc734a5cd39e9e8c0000",
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/ScreenshotAnnotatorModal.jsx": {
-    "mtime": 1796789580.3516088,
-    "seen": 1796789782.1875355,
-    "ast_hash": "9c3286e574375f28bb6acf775d910a55",
+    "mtime": 1798730021.1561933,
+    "seen": 1798730078.6230142,
+    "ast_hash": "926b35a7d421db57ae7066e12f6a7fd0",
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/TicketAgyFlowModal.jsx": {
-    "mtime": 1796789558.0090928,
-    "seen": 1796789782.1875355,
-    "ast_hash": "691ccfed3de904cb6a72af1146cbaf7d",
+    "mtime": 1798730021.1573217,
+    "seen": 1798730078.6230142,
+    "ast_hash": "22882bf8381e84161f5a704f2f1293fd",
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/TicketAiBundleModal.jsx": {
-    "mtime": 1796789558.177858,
-    "seen": 1796789782.1875355,
-    "ast_hash": "db35a6b03c85aec4cd4940c84a21e608",
+    "mtime": 1798730021.1583524,
+    "seen": 1798730078.6230142,
+    "ast_hash": "e2cadf54581727698a8143d8ac1518c9",
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/TicketDetailModal.jsx": {
-    "mtime": 1796789558.3515172,
-    "seen": 1796789782.1875355,
-    "ast_hash": "23b2c847030744b123cbdfa2ecf72779",
+    "mtime": 1798730021.1593847,
+    "seen": 1798730078.6230142,
+    "ast_hash": "b7403be1252652cb7041fe80a64c5341",
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/TicketDiagnosticsPanel.jsx": {
@@ -1374,9 +1374,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/TicketResolvedModal.jsx": {
-    "mtime": 1796789558.5383935,
-    "seen": 1796789782.1875355,
-    "ast_hash": "d80dd5994be6a315572ee22fd0572e14",
+    "mtime": 1798730021.1609237,
+    "seen": 1798730078.6240118,
+    "ast_hash": "11482583e403863c67227c9027af99f0",
     "semantic_hash": ""
   },
   "frontend/src/components/tickets/TicketSummaryCards.jsx": {
@@ -1392,9 +1392,9 @@
     "semantic_hash": ""
   },
   "frontend/src/context/TicketContext.jsx": {
-    "mtime": 1795484629.3098752,
-    "seen": 1795698614.210545,
-    "ast_hash": "a82a5c6ade7ba1017ac73c51ab001dcc",
+    "mtime": 1798730020.9296126,
+    "seen": 1798730078.6240118,
+    "ast_hash": "5aec5801356fa33e1a1039111150ba1b",
     "semantic_hash": ""
   },
   "frontend/src/pages/SupportTickets.jsx": {
@@ -1566,15 +1566,15 @@
     "semantic_hash": ""
   },
   "backend/services/recordatoriosPagosService.js": {
-    "mtime": 1797541089.8315692,
-    "seen": 1797541375.2218912,
-    "ast_hash": "caa59637227649585eddab2c2249fc2d",
+    "mtime": 1798730020.869939,
+    "seen": 1798730078.6220162,
+    "ast_hash": "7063a0758b35d058a58cd8442f07fa7a",
     "semantic_hash": ""
   },
   "backend/test/recordatoriosPagos.test.js": {
-    "mtime": 1795213430.9421108,
-    "seen": 1795213536.396619,
-    "ast_hash": "14aec10142be30c3d60ef3740dd9f14d",
+    "mtime": 1798730020.8739934,
+    "seen": 1798730078.6230142,
+    "ast_hash": "c8b8f6df71506924d6ea6777de5632c1",
     "semantic_hash": ""
   },
   "backend/test/telegramSecurity.test.js": {
@@ -1584,9 +1584,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/ControlPagosModal.jsx": {
-    "mtime": 1796944909.3990662,
-    "seen": 1796944973.3557527,
-    "ast_hash": "33c7aad1e694605225fbcb3e5170c92b",
+    "mtime": 1798730020.8977878,
+    "seen": 1798730078.6230142,
+    "ast_hash": "36fbdb97b0925c8d0f6d60c093480d02",
     "semantic_hash": ""
   },
   "frontend/src/components/ReceiptViewerModal.jsx": {
@@ -1962,9 +1962,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/workspace/SplitPaneFrame.jsx": {
-    "mtime": 1796771070.457393,
-    "seen": 1796771221.8301573,
-    "ast_hash": "1bc8de195b3093af93d097900f445d16",
+    "mtime": 1798730021.1635509,
+    "seen": 1798730078.6240118,
+    "ast_hash": "4de26fc1e4522267b564d5c5e41f3f7c",
     "semantic_hash": ""
   },
   "frontend/src/components/workspace/SplitScreenPicker.jsx": {
@@ -2832,9 +2832,9 @@
     "semantic_hash": ""
   },
   "backend/routes/email.js": {
-    "mtime": 1798578400.0871947,
-    "seen": 1798578443.2200017,
-    "ast_hash": "562eda48221c2d7148f5900733785d7f",
+    "mtime": 1798730020.8592198,
+    "seen": 1798730078.6220162,
+    "ast_hash": "450ff01b56edf0186ab3c1a5d3427f77",
     "semantic_hash": ""
   },
   "backend/services/emailAiService.js": {
@@ -2844,45 +2844,45 @@
     "semantic_hash": ""
   },
   "backend/services/emailService.js": {
-    "mtime": 1798578693.9471495,
-    "seen": 1798578746.1513155,
-    "ast_hash": "a6fefeba71bfa3a919a163216f0f639c",
+    "mtime": 1798730020.8673499,
+    "seen": 1798730078.6220162,
+    "ast_hash": "d7d9876db14338d1204e6c186c4bf8af",
     "semantic_hash": ""
   },
   "backend/services/rrsMovementsSyncService.js": {
-    "mtime": 1798578399.8391132,
-    "seen": 1798578443.2200017,
-    "ast_hash": "5c746ac91ba17a1aa2276f5a324e6238",
+    "mtime": 1798730020.870938,
+    "seen": 1798730078.6220162,
+    "ast_hash": "891913a78a63ec91efb9bd1a699f944c",
     "semantic_hash": ""
   },
   "backend/test/emailModule.test.js": {
-    "mtime": 1798580297.647002,
-    "seen": 1798580345.500317,
-    "ast_hash": "e51fbe9c63b57a35de28aa0cbe993587",
+    "mtime": 1798730020.8729324,
+    "seen": 1798730078.6230142,
+    "ast_hash": "ea1dd554f5bf98040c8f314b68b1be16",
     "semantic_hash": ""
   },
   "backend/test/rrsMovementsSync.test.js": {
-    "mtime": 1798578399.840619,
-    "seen": 1798578443.2200017,
-    "ast_hash": "568287a499f372e08df5fff9c7cb7f18",
+    "mtime": 1798730020.8765638,
+    "seen": 1798730078.6230142,
+    "ast_hash": "7ab557ec61784f9246b2435b60643d53",
     "semantic_hash": ""
   },
   "frontend/src/components/conciliacion/SyncRrsMovementsModal.jsx": {
-    "mtime": 1798578399.8424578,
-    "seen": 1798578443.2200017,
-    "ast_hash": "c0dc9f32d5f22e48d532a3ede952ba4d",
+    "mtime": 1798730020.9098177,
+    "seen": 1798730078.6230142,
+    "ast_hash": "6a331d6804a74dcd34d05b5c8a0db794",
     "semantic_hash": ""
   },
   "frontend/src/components/email/ComposeEmailModal.jsx": {
-    "mtime": 1798578400.0980425,
-    "seen": 1798578443.2200017,
-    "ast_hash": "23fe51bfa2c322a012fd9597e33cb9d7",
+    "mtime": 1798730020.9128098,
+    "seen": 1798730078.6230142,
+    "ast_hash": "f44bc00d15af0a5527d7b80c1a7b2eae",
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailAttachmentPreviewModal.jsx": {
-    "mtime": 1798578400.0987668,
-    "seen": 1798578443.2200017,
-    "ast_hash": "8f06c761d807c315c81e6ea58b1ec662",
+    "mtime": 1798730020.9138672,
+    "seen": 1798730078.6230142,
+    "ast_hash": "afb9b0921ee226233c9581cdad097229",
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailAttachmentsBox.jsx": {
@@ -2898,9 +2898,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailPushWatcher.jsx": {
-    "mtime": 1798580272.1075606,
-    "seen": 1798580345.5013149,
-    "ast_hash": "7bedf42d5a33ec4d24177127d8970853",
+    "mtime": 1798730020.9199104,
+    "seen": 1798730078.6230142,
+    "ast_hash": "3bb1a5da7e0bc3967bfdb4a1160322ef",
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailRecipientsInput.jsx": {
@@ -2910,9 +2910,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/email/EmailSettingsPanel.jsx": {
-    "mtime": 1798580290.884924,
-    "seen": 1798580345.5013149,
-    "ast_hash": "0556c547243a7383fd421a2f79a0face",
+    "mtime": 1798730020.9210346,
+    "seen": 1798730078.6230142,
+    "ast_hash": "dff870d36df3dad802ffbc0d7c1c296a",
     "semantic_hash": ""
   },
   "frontend/src/components/email/RichEmailEditor.jsx": {
@@ -2922,21 +2922,21 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/CorreoCorporativo.jsx": {
-    "mtime": 1798580290.3150773,
-    "seen": 1798580345.5013149,
-    "ast_hash": "1dcf4bc5ad950b289ed4f27735ea95fa",
+    "mtime": 1798730020.941136,
+    "seen": 1798730078.6240118,
+    "ast_hash": "f9801796927baa32acf2c5cb45a4f6c1",
     "semantic_hash": ""
   },
   "frontend/src/utils/emailAttachmentPreviewUtils.js": {
-    "mtime": 1798578400.111211,
-    "seen": 1798578443.2214177,
-    "ast_hash": "c623f2a0762b35cbe3c0edcb2224856f",
+    "mtime": 1798730020.9489083,
+    "seen": 1798730078.6240118,
+    "ast_hash": "324a7727df7309085922338e28ca4337",
     "semantic_hash": ""
   },
   "frontend/src/utils/emailHtmlUtils.js": {
-    "mtime": 1798578400.111725,
-    "seen": 1798578443.2214177,
-    "ast_hash": "36dcce3a178fbb8fcfbfd33a30a92aa9",
+    "mtime": 1798730020.9504378,
+    "seen": 1798730078.6240118,
+    "ast_hash": "fe68cbbdc5468f561ea388ec172a49e5",
     "semantic_hash": ""
   },
   "frontend/src/utils/emailPushNotifications.js": {
@@ -2946,9 +2946,81 @@
     "semantic_hash": ""
   },
   "frontend/src/utils/emailSettingsUtils.js": {
-    "mtime": 1798578694.0744457,
-    "seen": 1798578746.1513155,
-    "ast_hash": "45fc8bf2cf46cbd9710fc99200b3af24",
+    "mtime": 1798730020.9525433,
+    "seen": 1798730078.6240118,
+    "ast_hash": "b2fb87bc87932714f6be93b93e9dbccf",
+    "semantic_hash": ""
+  },
+  "backend/services/microsoftMailService.js": {
+    "mtime": 1798730020.8687174,
+    "seen": 1798730078.6220162,
+    "ast_hash": "c5f449007828acdd98c75394ca648d46",
+    "semantic_hash": ""
+  },
+  "backend/test/ticketScreenCapture.test.js": {
+    "mtime": 1798730020.8793888,
+    "seen": 1798730078.6230142,
+    "ast_hash": "f46c6fc7630a32cb13307e5d1c5ba61e",
+    "semantic_hash": ""
+  },
+  "backend/utils/dteDocumentAnalyzer.js": {
+    "mtime": 1798730020.880484,
+    "seen": 1798730078.6230142,
+    "ast_hash": "245305c6e274ada558d7e72db7d84e81",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/AplicarComprobanteModal.jsx": {
+    "mtime": 1798730020.888785,
+    "seen": 1798730078.6230142,
+    "ast_hash": "020069f9a3a2d2a633cdedbcc13b9c56",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/DteBatchImportModal.jsx": {
+    "mtime": 1798730020.9026577,
+    "seen": 1798730078.6230142,
+    "ast_hash": "850feb6a911f6a3416ae7ab12edddb17",
+    "semantic_hash": ""
+  },
+  "frontend/src/components/email/EmailOnboardingModal.jsx": {
+    "mtime": 1798730020.9169188,
+    "seen": 1798730078.6230142,
+    "ast_hash": "f47dd77ab47109060471694a0a700955",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/dteHandoff.js": {
+    "mtime": 1798730020.9462852,
+    "seen": 1798730078.6240118,
+    "ast_hash": "b77235bf6fe7fdf7a3fdc274b204ee4c",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/emailOnboardingUtils.js": {
+    "mtime": 1798730020.951538,
+    "seen": 1798730078.6240118,
+    "ast_hash": "a5f3d02039e9e87d42ee85bb1f0da477",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/emailSecurityUtils.js": {
+    "mtime": 1798730020.951538,
+    "seen": 1798730078.6240118,
+    "ast_hash": "b27b2d2424506d60b378376a30408848",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/emailWorkflowTags.js": {
+    "mtime": 1798730020.9525433,
+    "seen": 1798730078.6240118,
+    "ast_hash": "02808b3b3632df1296968805f74b0c74",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/microsoftOAuthPopup.js": {
+    "mtime": 1798730020.9525433,
+    "seen": 1798730078.6240118,
+    "ast_hash": "febde43bc61421fa15d134e384757180",
+    "semantic_hash": ""
+  },
+  "frontend/src/utils/ticketScreenCapture.js": {
+    "mtime": 1798730020.9536324,
+    "seen": 1798730078.6240118,
+    "ast_hash": "031534f8929bbafdc05c53b4aff85243",
     "semantic_hash": ""
   }
 }
