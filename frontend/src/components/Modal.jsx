@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 export default function Modal({ open, isOpen, onClose, title, size = 'md', footer, children }) {
@@ -28,7 +29,7 @@ export default function Modal({ open, isOpen, onClose, title, size = 'md', foote
 
     const sizeClass = size === 'sm' ? 'modal-sm' : size === 'lg' ? 'modal-lg' : size === 'xl' ? 'modal-xl' : '';
 
-    return (
+    const modalNode = (
         <div className="modal-overlay" role="dialog" aria-modal="true" onClick={onClose}>
             <div className={`modal-content ${sizeClass}`} onClick={e => e.stopPropagation()}>
                 <div className="modal-header">
@@ -42,4 +43,6 @@ export default function Modal({ open, isOpen, onClose, title, size = 'md', foote
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

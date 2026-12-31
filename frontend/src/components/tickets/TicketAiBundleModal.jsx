@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
     X, Bot, Copy, Check, Sparkles, Trash2, CheckCircle2,
     FileCode2, AlertTriangle, Image as ImageIcon, RefreshCw, Upload, Terminal
@@ -169,7 +170,7 @@ export default function TicketAiBundleModal({ open, onClose, selectedIds = [], o
         }
     };
 
-    return (
+    const modalNode = (
         <div
             role="dialog"
             aria-modal="true"
@@ -182,7 +183,9 @@ export default function TicketAiBundleModal({ open, onClose, selectedIds = [], o
                 justifyContent: 'center',
                 background: 'rgba(2, 6, 23, 0.78)',
                 backdropFilter: 'blur(4px)',
-                padding: '0.75rem'
+                WebkitBackdropFilter: 'blur(4px)',
+                padding: '0.75rem',
+                overflowY: 'auto'
             }}
             onClick={onClose}
         >
@@ -190,7 +193,8 @@ export default function TicketAiBundleModal({ open, onClose, selectedIds = [], o
                 style={{
                     width: '100%',
                     maxWidth: '960px',
-                    maxHeight: '92vh',
+                    maxHeight: 'min(92vh, 92dvh)',
+                    margin: 'auto',
                     display: 'flex',
                     flexDirection: 'column',
                     background: 'var(--card-bg)',
@@ -509,4 +513,6 @@ export default function TicketAiBundleModal({ open, onClose, selectedIds = [], o
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

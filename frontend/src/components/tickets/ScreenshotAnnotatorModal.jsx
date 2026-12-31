@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Pen, Square, ArrowUpRight, Type, Undo2, Trash2, Check } from 'lucide-react';
 import { compressTicketImage } from '../../utils/ticketImageCompressor';
 
@@ -181,7 +182,7 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
         }
     };
 
-    return (
+    const modalNode = (
         <div
             role="dialog"
             aria-modal="true"
@@ -191,9 +192,11 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
                 zIndex: 10025,
                 background: 'rgba(2, 6, 23, 0.9)',
                 backdropFilter: 'blur(4px)',
+                WebkitBackdropFilter: 'blur(4px)',
                 display: 'flex',
                 flexDirection: 'column',
-                padding: '0.75rem'
+                padding: '0.75rem',
+                overflowY: 'auto'
             }}
             onClick={onClose}
         >
@@ -445,6 +448,8 @@ const ScreenshotAnnotatorModal = ({ open, imageSrc, onClose, onSave }) => {
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };
 
 export default ScreenshotAnnotatorModal;

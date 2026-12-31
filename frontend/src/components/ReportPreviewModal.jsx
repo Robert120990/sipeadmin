@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { FileText, Download, Printer, ExternalLink, X, ChevronLeft, ChevronRight } from 'lucide-react';
 
 /**
@@ -162,7 +163,7 @@ export default function ReportPreviewModal({
 
     const iframeSrc = blobUrl ? `${blobUrl}#page=${currentPage}&toolbar=1` : '';
 
-    return (
+    const modalNode = (
         <div
             role="dialog"
             aria-modal="true"
@@ -171,11 +172,13 @@ export default function ReportPreviewModal({
                 inset: 0,
                 backgroundColor: 'rgba(15, 23, 42, 0.75)',
                 backdropFilter: 'blur(4px)',
+                WebkitBackdropFilter: 'blur(4px)',
                 zIndex: 9999,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                padding: '1rem'
+                padding: '0.75rem',
+                overflowY: 'auto'
             }}
             onClick={onClose}
         >
@@ -184,7 +187,9 @@ export default function ReportPreviewModal({
                     backgroundColor: 'var(--card-bg)',
                     width: '95vw',
                     maxWidth: '1440px',
-                    height: '92vh',
+                    height: 'min(92vh, 92dvh)',
+                    maxHeight: 'calc(100dvh - 1.5rem)',
+                    margin: 'auto',
                     borderRadius: '14px',
                     boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
                     display: 'flex',
@@ -489,4 +494,6 @@ export default function ReportPreviewModal({
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

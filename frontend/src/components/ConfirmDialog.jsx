@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 const ConfirmContext = createContext();
 
@@ -56,31 +57,33 @@ export const ConfirmProvider = ({ children }) => {
         ? { background: 'var(--danger)', color: '#fff', border: 'none', padding: '0.6rem 1.5rem', borderRadius: 'var(--border-radius)', cursor: 'pointer', fontWeight: 600, fontSize: '0.85rem' }
         : {};
 
+    const dialogNode = state.show ? (
+        <div className="modal-overlay confirm-dialog-overlay" role="dialog" aria-modal="true" onClick={handleCancel}>
+            <div className="modal-content" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '420px', padding: '1.5rem', borderRadius: '12px' }}>
+                <h3 style={{ margin: '0 0 0.75rem 0', fontSize: '1.15rem' }}>{options.title}</h3>
+                <p style={{ color: 'var(--text-muted)', margin: '0 0 1.5rem 0', lineHeight: 1.5, whiteSpace: 'pre-wrap', fontSize: '0.9rem' }}>
+                    {state.message}
+                </p>
+                <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <button onClick={handleCancel} className="btn-secondary" style={{ padding: '0.6rem 1.5rem', fontSize: '0.85rem' }}>
+                        {options.cancelText}
+                    </button>
+                    <button
+                        onClick={handleConfirm}
+                        className={options.variant === 'danger' ? '' : 'btn-primary'}
+                        style={options.variant === 'danger' ? btnStyle : { padding: '0.6rem 1.5rem', fontSize: '0.85rem' }}
+                    >
+                        {options.confirmText}
+                    </button>
+                </div>
+            </div>
+        </div>
+    ) : null;
+
     return (
         <ConfirmContext.Provider value={{ confirm }}>
             {children}
-            {state.show && (
-                <div className="modal-overlay confirm-dialog-overlay" role="dialog" aria-modal="true" onClick={handleCancel}>
-                    <div className="modal-content" onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: '420px', padding: '2rem', borderRadius: '12px' }}>
-                        <h3 style={{ margin: '0 0 0.75rem 0', fontSize: '1.15rem' }}>{options.title}</h3>
-                        <p style={{ color: 'var(--text-muted)', margin: '0 0 1.5rem 0', lineHeight: 1.5, whiteSpace: 'pre-wrap', fontSize: '0.9rem' }}>
-                            {state.message}
-                        </p>
-                        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-                            <button onClick={handleCancel} className="btn-secondary" style={{ padding: '0.6rem 1.5rem', fontSize: '0.85rem' }}>
-                                {options.cancelText}
-                            </button>
-                            <button
-                                onClick={handleConfirm}
-                                className={options.variant === 'danger' ? '' : 'btn-primary'}
-                                style={options.variant === 'danger' ? btnStyle : { padding: '0.6rem 1.5rem', fontSize: '0.85rem' }}
-                            >
-                                {options.confirmText}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {dialogNode && (typeof document !== 'undefined' ? createPortal(dialogNode, document.body) : dialogNode)}
         </ConfirmContext.Provider>
     );
 };

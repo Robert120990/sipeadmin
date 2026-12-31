@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { CheckCircle2, Sparkles, Eye, Check, GitCommit } from 'lucide-react';
 
 const TicketResolvedModal = ({ ticket, onAcknowledge, onViewDetail }) => {
@@ -7,7 +8,7 @@ const TicketResolvedModal = ({ ticket, onAcknowledge, onViewDetail }) => {
     const code = ticket.code || ticket.ticket_code || `#${ticket.id}`;
     const resolvedVersion = ticket.resolved_version || null;
 
-    return (
+    const modalNode = (
         <div
             role="dialog"
             aria-modal="true"
@@ -20,19 +21,23 @@ const TicketResolvedModal = ({ ticket, onAcknowledge, onViewDetail }) => {
                 justifyContent: 'center',
                 background: 'rgba(2, 6, 23, 0.72)',
                 backdropFilter: 'blur(4px)',
-                padding: '1rem'
+                WebkitBackdropFilter: 'blur(4px)',
+                padding: '0.75rem',
+                overflowY: 'auto'
             }}
         >
             <div
                 style={{
                     width: '100%',
                     maxWidth: '480px',
+                    maxHeight: 'min(92vh, 92dvh)',
+                    margin: 'auto',
+                    overflowY: 'auto',
                     background: 'var(--card-bg)',
                     color: 'var(--text)',
                     borderRadius: '18px',
                     border: '2px solid rgba(16, 185, 129, 0.45)',
-                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-                    overflow: 'hidden'
+                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
                 }}
             >
                 <div
@@ -169,6 +174,8 @@ const TicketResolvedModal = ({ ticket, onAcknowledge, onViewDetail }) => {
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };
 
 export default TicketResolvedModal;

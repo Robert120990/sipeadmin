@@ -240,10 +240,14 @@ select {
   bottom: 0;
   background-color: rgba(0, 0, 0, 0.75);
   backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0.75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-content {
@@ -875,6 +879,8 @@ td {
   width: 100%;
   max-width: 560px;
   max-height: 90vh;
+  max-height: 90dvh;
+  margin: auto;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -918,8 +924,9 @@ td {
 .mobile-shell {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .mobile-shell .main-content {
@@ -1604,9 +1611,14 @@ td {
     grid-column: span 1;
   }
 
+  .modal-overlay {
+    padding: max(0.5rem, env(safe-area-inset-top)) 0.5rem max(0.5rem, env(safe-area-inset-bottom));
+  }
+
   .modal-content {
     max-width: calc(100vw - 1rem);
-    max-height: 92vh;
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem);
   }
 
   .page-header { margin-bottom: 1.25rem; }

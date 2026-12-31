@@ -1,4 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
     X, Ticket, CheckCircle2, Clock, Play, Lock, Send, MessageSquare,
     Image as ImageIcon, User, Building2, Globe, Sparkles, Paperclip, Bot, Terminal
@@ -202,7 +203,7 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
     const inAiBundle = Boolean(ticket?.include_in_ai_prompt);
     const stMeta = STATUS_META[ticket?.status] || STATUS_META.abierto;
 
-    return (
+    const modalNode = (
         <div
             role="dialog"
             aria-modal="true"
@@ -215,6 +216,7 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
                 justifyContent: 'center',
                 background: 'rgba(2, 6, 23, 0.68)',
                 backdropFilter: 'blur(4px)',
+                WebkitBackdropFilter: 'blur(4px)',
                 padding: '0.75rem',
                 overflowY: 'auto'
             }}
@@ -224,7 +226,8 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
                 style={{
                     width: '100%',
                     maxWidth: '880px',
-                    maxHeight: '92vh',
+                    maxHeight: 'min(92vh, 92dvh)',
+                    margin: 'auto',
                     display: 'flex',
                     flexDirection: 'column',
                     background: 'var(--card-bg)',
@@ -614,6 +617,8 @@ const TicketDetailModal = ({ open, ticketId, onClose, onUpdated, canManage = fal
             )}
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };
 
 export default TicketDetailModal;

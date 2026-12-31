@@ -258,8 +258,35 @@ export default function Users() {
                 </table>
             </div>
 
-            <Modal open={showModal} onClose={() => setShowModal(false)} title={editingUser ? 'Editar Usuario' : 'Nuevo Usuario'} size="md">
-                <form onSubmit={handleSubmit} className="form-grid" autoComplete="off">
+            <Modal
+                open={showModal}
+                onClose={() => setShowModal(false)}
+                title={editingUser ? 'Editar Usuario' : 'Nuevo Usuario'}
+                size="md"
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => setShowModal(false)}
+                            disabled={submitting}
+                        >
+                            Cancelar
+                        </button>
+                        <button
+                            type="submit"
+                            form="user-modal-form"
+                            disabled={submitting}
+                            className="btn-primary"
+                            style={{ display: 'inline-flex', gap: '0.5rem', justifyContent: 'center', alignItems: 'center', opacity: submitting ? 0.7 : 1 }}
+                        >
+                            <Save size={18} />
+                            {submitting ? 'Guardando...' : (editingUser ? 'Actualizar' : 'Crear Usuario')}
+                        </button>
+                    </>
+                }
+            >
+                <form id="user-modal-form" onSubmit={handleSubmit} className="form-grid" autoComplete="off">
                     {formError && (
                         <div style={{
                             display: 'flex',
@@ -376,7 +403,7 @@ export default function Users() {
                             <option value="inactive">Inactivo</option>
                         </select>
                     </div>
-                    <div className="span-2" style={{ paddingTop: '0.25rem' }}>
+                    <div style={{ paddingTop: '0.25rem' }}>
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', userSelect: 'none', cursor: 'pointer', color: 'var(--text)' }}>
                             <input
                                 type="checkbox"
@@ -387,10 +414,6 @@ export default function Users() {
                             <span>Mostrar Cumpleañeros del Día en Dashboard</span>
                         </label>
                     </div>
-                    <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem', justifyContent: 'center', alignItems: 'center', opacity: submitting ? 0.7 : 1 }}>
-                        <Save size={18} />
-                        {submitting ? 'Guardando...' : (editingUser ? 'Actualizar' : 'Crear Usuario')}
-                    </button>
                 </form>
             </Modal>
         </div>

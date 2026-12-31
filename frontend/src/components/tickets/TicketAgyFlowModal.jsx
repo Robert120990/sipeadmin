@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Terminal, Sparkles, Play, XCircle, RefreshCw, Send, Settings2, Server, Cpu, MessageSquarePlus } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../Toast';
@@ -150,7 +151,7 @@ const TicketAgyFlowModal = ({ open, ticketId, onClose, onUpdated }) => {
     const statusBadge = AGY_STATUS_META[agyStatus] || AGY_STATUS_META.idle;
     const hasPlan = Boolean(ticket?.agy_plan_markdown);
 
-    return (
+    const modalNode = (
         <div
             role="dialog"
             aria-modal="true"
@@ -163,7 +164,9 @@ const TicketAgyFlowModal = ({ open, ticketId, onClose, onUpdated }) => {
                 justifyContent: 'center',
                 background: 'rgba(2, 6, 23, 0.75)',
                 backdropFilter: 'blur(4px)',
-                padding: '0.75rem'
+                WebkitBackdropFilter: 'blur(4px)',
+                padding: '0.75rem',
+                overflowY: 'auto'
             }}
             onClick={onClose}
         >
@@ -171,7 +174,8 @@ const TicketAgyFlowModal = ({ open, ticketId, onClose, onUpdated }) => {
                 style={{
                     width: '100%',
                     maxWidth: '820px',
-                    maxHeight: '90vh',
+                    maxHeight: 'min(90vh, 90dvh)',
+                    margin: 'auto',
                     display: 'flex',
                     flexDirection: 'column',
                     background: 'var(--card-bg)',
@@ -447,6 +451,8 @@ const TicketAgyFlowModal = ({ open, ticketId, onClose, onUpdated }) => {
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };
 
 export default TicketAgyFlowModal;

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
     Search, CornerDownLeft, ArrowRight, X, Calculator, Copy, Check,
     Ticket, Camera, FileText
@@ -160,7 +161,7 @@ const CommandPalette = ({ isOpen, onClose, navItems = [], onSelectItem }) => {
 
     if (!isOpen) return null;
 
-    return (
+    const modalNode = (
         <div
             role="dialog"
             aria-modal="true"
@@ -172,10 +173,13 @@ const CommandPalette = ({ isOpen, onClose, navItems = [], onSelectItem }) => {
                 alignItems: 'flex-start',
                 justifyContent: 'center',
                 paddingTop: '10vh',
+                paddingBottom: '1rem',
                 paddingLeft: '1rem',
                 paddingRight: '1rem',
+                overflowY: 'auto',
                 background: 'rgba(2, 6, 23, 0.65)',
-                backdropFilter: 'blur(4px)'
+                backdropFilter: 'blur(4px)',
+                WebkitBackdropFilter: 'blur(4px)'
             }}
             onClick={onClose}
         >
@@ -506,6 +510,8 @@ const CommandPalette = ({ isOpen, onClose, navItems = [], onSelectItem }) => {
             </div>
         </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };
 
 export default CommandPalette;

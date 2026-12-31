@@ -66,7 +66,6 @@ export default function SplitPaneFrame({
             style={{
                 ...(isSplitActive && widthStyle ? widthStyle : { width: '100%' }),
                 order,
-                transform: 'translateZ(0)',
             }}
             className={
                 isVisible

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
     X, Ticket, Camera, Upload, AlertTriangle, Lightbulb,
     Sparkles, HelpCircle, Send, Trash2, RefreshCw, Edit3, Plus
@@ -195,8 +196,7 @@ const QuickTicketModal = ({
 
     const currentAnnotating = annotatingIndex !== null ? attachments[annotatingIndex] : null;
 
-    return (
-        <>
+    const overlayNode = (
             <div
                 role="dialog"
                 aria-modal="true"
@@ -210,6 +210,7 @@ const QuickTicketModal = ({
                     justifyContent: 'center',
                     background: 'rgba(2, 6, 23, 0.68)',
                     backdropFilter: 'blur(4px)',
+                    WebkitBackdropFilter: 'blur(4px)',
                     padding: '0.75rem',
                     overflowY: 'auto',
                     visibility: hiddenForCapture ? 'hidden' : 'visible',
@@ -222,7 +223,8 @@ const QuickTicketModal = ({
                     style={{
                         width: '100%',
                         maxWidth: '760px',
-                        maxHeight: '92vh',
+                        maxHeight: 'min(92vh, 92dvh)',
+                        margin: 'auto',
                         display: 'flex',
                         flexDirection: 'column',
                         background: 'var(--card-bg)',
@@ -617,6 +619,11 @@ const QuickTicketModal = ({
                     </form>
                 </div>
             </div>
+    );
+
+    return (
+        <>
+            {typeof document !== 'undefined' ? createPortal(overlayNode, document.body) : overlayNode}
 
             <ScreenshotAnnotatorModal
                 open={annotatingIndex !== null && Boolean(currentAnnotating)}
